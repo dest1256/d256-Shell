@@ -569,6 +569,52 @@ impl Service {
         }
     }
 
+    /// Pack files and folders of this computer into one tar.gz in the temporary folder (for an upload): `archive_create`.
+    pub(super) fn archive_create(&self, params: &Value) -> Result<Value, ApiError> {
+        let invalid = |m: &str| ApiError::new("invalid", m.to_string());
+        let paths: Vec<String> = params
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if paths.is_empty() || paths.len() > 10_000 {
+            return Err(invalid("Nothing to pack."));
+        }
+        let wanted = params
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("files");
+        let mut real = Vec::new();
+        for p in &paths {
+            real.push(
+                localfs::real_path(p, cfg!(windows)).map_err(|m| ApiError::new("invalid", m))?,
+            );
+        }
+        let dir = self
+            .dirs
+            .staging()
+            .join(format!("arch-{}", crate::service::new_id()?));
+        std::fs::create_dir_all(&dir).map_err(|e| ApiError::new("io", e.to_string()))?;
+        let out = dir.join(crate::archive::archive_name(wanted));
+        let refs: Vec<&std::path::Path> = real.iter().map(|p| p.as_path()).collect();
+        match crate::archive::pack(&refs, &out) {
+            Ok(r) => Ok(json!({
+                "path": out.to_string_lossy(),
+                "dir": dir.to_string_lossy(),
+                "files": r.files, "dirs": r.dirs, "skipped": r.skipped,
+                "bytes_in": r.bytes_in, "bytes_out": r.bytes_out,
+            })),
+            Err(m) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                Err(ApiError::new("io", m))
+            }
+        }
+    }
+
     // ------------------------------------------------------------ notes
 
     pub(super) fn note_list(&self) -> Result<Value, ApiError> {

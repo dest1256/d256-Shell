@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, utimes
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
-import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc } from '../helpers';
+type XTerm = import('@xterm/xterm').Terminal;
+import { acceptHostKey, addServer, connectFirst, createVault, PASS, removeOnServer, rpc } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -73,63 +74,66 @@ test('the SFTP manager: two panes with trees, the status log, the function keys 
 
 test('F5 copies to the other pane both ways, F6 moves; the queue shows the jobs; a local delete goes to the trash', async ({ page }) => {
   await openManager(page);
+  const tag = `t${Date.now()}`; // the home of the test server is shared and grows: names of their own, and a filter to find them
+  await page.getByTestId('sm-filter').click();
+  await pane(page, 'remote').getByTestId('filter-remote').fill(tag);
   const up = scratch('up');
   const down = scratch('down');
-  writeFileSync(join(up, 'up-file.txt'), 'to the server');
-  writeFileSync(join(up, 'move-me.txt'), 'moved');
-  writeFileSync(join(up, 'trash-me.txt'), 'bye');
+  writeFileSync(join(up, `up-${tag}.txt`), 'to the server');
+  writeFileSync(join(up, `move-${tag}.txt`), 'moved');
+  writeFileSync(join(up, `trash-${tag}.txt`), 'bye');
   await goLocal(page, up);
-  await expect(row(page, 'local', 'up-file.txt')).toBeVisible();
+  await expect(row(page, 'local', `up-${tag}.txt`)).toBeVisible();
 
   // local -> server (F5)
-  await row(page, 'local', 'up-file.txt').click();
+  await row(page, 'local', `up-${tag}.txt`).click();
   await page.keyboard.press('F5');
   await page.getByTestId('sm-qtab-done').click();
   await expect(jobs(page, 'done')).toHaveCount(1, { timeout: 20_000 });
-  await expect(row(page, 'remote', 'up-file.txt')).toBeVisible({ timeout: 20_000 }); // the pane that received the file shows it
-  await expect(page.getByTestId('sm-log')).toContainText('Transfer finished: up-file.txt');
+  await expect(row(page, 'remote', `up-${tag}.txt`)).toBeVisible({ timeout: 20_000 }); // the pane that received the file shows it
+  await expect(page.getByTestId('sm-log')).toContainText(`Transfer finished: up-${tag}.txt`);
   await page.screenshot({ path: 'screenshots/90-sftp-queue.png' });
 
   // server -> this computer (F5 from the right pane), into the folder of the left pane
   await goLocal(page, down);
-  await row(page, 'remote', 'up-file.txt').click();
+  await row(page, 'remote', `up-${tag}.txt`).click();
   await page.keyboard.press('F5');
-  await expect.poll(() => existsSync(join(down, 'up-file.txt')), { timeout: 20_000 }).toBe(true);
-  expect(readFileSync(join(down, 'up-file.txt'), 'utf8')).toBe('to the server');
+  await expect.poll(() => existsSync(join(down, `up-${tag}.txt`)), { timeout: 20_000 }).toBe(true);
+  expect(readFileSync(join(down, `up-${tag}.txt`), 'utf8')).toBe('to the server');
 
   // F6: copied, then the original is gone (a local original goes to the trash)
   await goLocal(page, up);
-  await row(page, 'local', 'move-me.txt').click();
+  await row(page, 'local', `move-${tag}.txt`).click();
   await page.keyboard.press('F6');
   await expect(page.getByRole('dialog').filter({ hasText: 'moved to the trash here' })).toBeVisible();
   await page.getByTestId('confirm-ok').click();
-  await expect(row(page, 'remote', 'move-me.txt')).toBeVisible({ timeout: 20_000 });
-  await expect(row(page, 'local', 'move-me.txt')).toHaveCount(0, { timeout: 20_000 });
-  expect(existsSync(join(up, 'move-me.txt'))).toBe(false);
+  await expect(row(page, 'remote', `move-${tag}.txt`)).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, 'local', `move-${tag}.txt`)).toHaveCount(0, { timeout: 20_000 });
+  expect(existsSync(join(up, `move-${tag}.txt`))).toBe(false);
 
   // F6 from the server: the file arrives here, then it is deleted on the server
   await goLocal(page, down);
-  await row(page, 'remote', 'move-me.txt').click();
+  await row(page, 'remote', `move-${tag}.txt`).click();
   await page.keyboard.press('F6');
   await page.getByTestId('confirm-ok').click();
-  await expect.poll(() => existsSync(join(down, 'move-me.txt')), { timeout: 20_000 }).toBe(true);
-  await expect(row(page, 'remote', 'move-me.txt')).toHaveCount(0, { timeout: 20_000 });
+  await expect.poll(() => existsSync(join(down, `move-${tag}.txt`)), { timeout: 20_000 }).toBe(true);
+  await expect(row(page, 'remote', `move-${tag}.txt`)).toHaveCount(0, { timeout: 20_000 });
 
   // F8 on the left pane: to the trash, not for good
   await goLocal(page, up);
-  await row(page, 'local', 'trash-me.txt').click();
+  await row(page, 'local', `trash-${tag}.txt`).click();
   await page.keyboard.press('F8');
   await expect(page.getByRole('dialog').filter({ hasText: 'Moved to the trash' })).toBeVisible();
   await page.getByTestId('confirm-ok').click();
-  await expect(row(page, 'local', 'trash-me.txt')).toHaveCount(0, { timeout: 10_000 });
+  await expect(row(page, 'local', `trash-${tag}.txt`)).toHaveCount(0, { timeout: 10_000 });
   const trashed = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'Trash/files/trash-me.txt');
   expect(existsSync(trashed)).toBe(true);
   // the server side of F8 deletes for good (after a question)
-  await row(page, 'remote', 'up-file.txt').click();
+  await row(page, 'remote', `up-${tag}.txt`).click();
   await page.keyboard.press('F8');
   await expect(page.getByRole('dialog').filter({ hasText: 'Permanently deleted on the server' })).toBeVisible();
   await page.getByTestId('confirm-ok').click();
-  await expect(row(page, 'remote', 'up-file.txt')).toHaveCount(0, { timeout: 10_000 });
+  await expect(row(page, 'remote', `up-${tag}.txt`)).toHaveCount(0, { timeout: 10_000 });
 });
 
 test('F7 makes a folder, F2 renames, Insert selects several, a name typed jumps to it, F4 opens the editor', async ({ page }) => {
@@ -231,10 +235,10 @@ test('Settings has tabs; closing the manager tab keeps the SSH tab alive', async
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByTestId('settings-dialog')).toBeVisible();
   const tabs = await page.getByTestId('settings-tabs').locator('button').allTextContents();
-  expect(tabs).toEqual(['General', 'Terminal', 'Files and SFTP', 'Monitor', 'Security', 'About']);
+  expect(tabs).toEqual(['General', 'Appearance', 'Terminal', 'Files and SFTP', 'Monitor', 'Security', 'About']);
   await expect(page.getByTestId('settings-panel-general')).toBeVisible();
   await expect(page.getByTestId('settings-panel-terminal')).toBeHidden();
-  for (const id of ['terminal', 'files', 'monitor', 'security', 'about', 'general']) {
+  for (const id of ['appearance', 'terminal', 'files', 'monitor', 'security', 'about', 'general']) {
     await page.getByTestId(`settings-tab-${id}`).click();
     await expect(page.getByTestId(`settings-panel-${id}`)).toBeVisible();
   }
@@ -256,11 +260,15 @@ test('Settings has tabs; closing the manager tab keeps the SSH tab alive', async
 test('the server password stays encrypted: nowhere in the data folder in plain text, also after the manager worked', async ({ page }) => {
   await openManager(page);
   const dir = scratch('pw');
-  writeFileSync(join(dir, 'p.txt'), 'x');
+  const pname = `pw${Date.now()}.txt`;
+  writeFileSync(join(dir, pname), 'x');
+  await page.getByTestId('sm-filter').click();
+  await pane(page, 'remote').getByTestId('filter-remote').fill(pname);
   await goLocal(page, dir);
-  await row(page, 'local', 'p.txt').click();
+  await row(page, 'local', pname).click();
   await page.keyboard.press('F5');
-  await expect(row(page, 'remote', 'p.txt')).toBeVisible({ timeout: 20_000 });
+  await expect(row(page, 'remote', pname)).toBeVisible({ timeout: 20_000 });
+  await removeOnServer(bridge.url, `/home/tester/${pname}`);
   const files: string[] = [];
   const walk = (d: string) => {
     for (const e of readdirSync(d, { withFileTypes: true })) {
@@ -325,4 +333,113 @@ test('SFTP only: its own section in the left rail, a connection without a termin
   await expect(page.getByTestId('server-form')).toContainText('Edit SFTP connection');
   await page.getByTestId('form-save').click();
   expect(((await rpc(bridge.url, 'list_servers')) as { kind: string }[])[0].kind).toBe('sftp');
+});
+
+function bundle(name: string): { parent: string; dir: string; name: string } {
+  const parent = scratch(name);
+  const folder = `bundle${Date.now()}`; // the home of the test server is shared: a name of its own
+  const dir = join(parent, folder);
+  mkdirSync(join(dir, 'sub'), { recursive: true });
+  writeFileSync(join(dir, 'a.txt'), 'alpha');
+  writeFileSync(join(dir, 'b.txt'), 'beta');
+  writeFileSync(join(dir, 'sub', 'c.txt'), 'gamma');
+  return { parent, dir, name: folder };
+}
+
+test('a folder goes as one tar.gz: compressed here, uploaded, unpacked by a command typed into the terminal of the server', async ({ page }) => {
+  await openManager(page);
+  const { parent, name: folder } = bundle('arch');
+  await page.getByTestId('sm-filter').click();
+  await pane(page, 'remote').getByTestId('filter-remote').fill(folder);
+  await goLocal(page, parent);
+  await row(page, 'local', folder).click();
+  await page.keyboard.press('F5');
+  // the offer: what is sent and how
+  await expect(page.getByTestId('archive-dialog')).toBeVisible();
+  await expect(page.getByTestId('archive-dialog')).toContainText('2 folders and 3 files will be sent.');
+  await page.screenshot({ path: 'screenshots/100-archive-offer.png' });
+  await page.getByTestId('archive-yes').click();
+  // the archive is on the server: the command is shown and typed only after a click
+  await expect(page.getByTestId('unpack-dialog')).toBeVisible({ timeout: 30_000 });
+  const cmd = (await page.getByTestId('unpack-command').textContent()) ?? '';
+  expect(cmd).toMatch(/^tar -xzf '\/home\/tester\/bundle\d+-\d{14}\.tar\.gz' -C '\/home\/tester' && rm -- '\/home\/tester\/bundle\d+-\d{14}\.tar\.gz'$/);
+  await expect(row(page, 'remote', cmd.match(/bundle\d+-\d{14}\.tar\.gz/)![0])).toBeVisible();
+  await page.screenshot({ path: 'screenshots/101-archive-unpack.png' });
+  await page.getByTestId('unpack-go').click();
+  // the SSH tab came to the front: the command ran in the user's own shell
+  await expect(page.getByTestId('tab-s1')).toHaveAttribute('aria-selected', 'true');
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const e = document.querySelector('[data-testid="terminal"]') as unknown as { __term: XTerm };
+          const b = e.__term.buffer.active;
+          let s = '';
+          for (let i = 0; i < b.length; i++) s += b.getLine(i)?.translateToString(true) + '\n';
+          return s;
+        }),
+      { timeout: 20_000 },
+    )
+    .toContain('tar -xzf');
+  await page.getByTestId('tab-sftp1').click();
+  await page.getByTestId('sm-refresh').click();
+  await expect(row(page, 'remote', folder)).toBeVisible({ timeout: 20_000 });
+  await expect(pane(page, 'remote').locator('[data-testid="explorer-row"][data-name$=".tar.gz"]')).toHaveCount(0, { timeout: 20_000 }); // the archive was removed by the command
+  await row(page, 'remote', folder).dblclick();
+  await pane(page, 'remote').getByTestId('filter-remote').fill('');
+  await expect(row(page, 'remote', 'a.txt')).toBeVisible();
+  await expect(row(page, 'remote', 'sub')).toBeVisible();
+  await expect(page.getByTestId('sm-log')).toContainText('Compressed: 3 files');
+  // nothing stays in the temporary folder of the program
+  const staged = readdirSync(join(bridge.dataDir, 'staging')).filter((n) => n.startsWith('arch-'));
+  expect(staged).toEqual([]);
+  await removeOnServer(bridge.url, `/home/tester/${folder}`);
+});
+
+test('"one by one" with "do not offer again": the folder goes as before and the question is off', async ({ page }) => {
+  await openManager(page);
+  const { parent, name: folder } = bundle('plain');
+  await page.getByTestId('sm-filter').click();
+  await pane(page, 'remote').getByTestId('filter-remote').fill(folder);
+  await goLocal(page, parent);
+  await row(page, 'local', folder).click();
+  await page.keyboard.press('F5');
+  await page.getByTestId('archive-never').check();
+  await page.getByTestId('archive-plain').click();
+  await expect(row(page, 'remote', folder)).toBeVisible({ timeout: 20_000 });
+  expect(((await rpc(bridge.url, 'get_settings')) as { compress_uploads: boolean }).compress_uploads).toBe(false);
+  // a second folder: no question any more
+  await row(page, 'local', folder).click();
+  await page.keyboard.press('F5');
+  await expect(page.getByTestId('conflict-dialog')).toBeVisible(); // it exists now: the usual question, not the archive one
+  await expect(page.getByTestId('archive-dialog')).toHaveCount(0);
+  await page.getByTestId('conflict-cancel').click();
+  await removeOnServer(bridge.url, `/home/tester/${folder}`);
+  // Settings can switch the offer on again
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByTestId('settings-tab-files').click();
+  await expect(page.getByTestId('set-compress')).not.toBeChecked();
+});
+
+test('small selections and SFTP-only connections go as before: no archive question', async ({ page }) => {
+  bridge = await startBridge();
+  await page.goto(bridge.url);
+  await createVault(page);
+  await page.getByTestId('rail-sftp').click();
+  await page.getByTestId('sftp-new').click();
+  await page.getByTestId('f-name').fill('Files only');
+  await page.getByTestId('f-host').fill('sshd-password');
+  await page.getByTestId('f-user').fill('tester');
+  await page.getByTestId('f-password').fill(PASS);
+  await page.getByTestId('form-save').click();
+  await page.getByTestId('sftp-item').first().dblclick();
+  await acceptHostKey(page);
+  await expect(page.getByTestId('tab-sftp1')).toBeVisible({ timeout: 20_000 });
+  const { parent, name: folder } = bundle('sftponly');
+  await goLocal(page, parent);
+  await row(page, 'local', folder).click();
+  await page.keyboard.press('F5'); // a folder, but there is no terminal of this server to unpack in
+  await expect(page.getByTestId('archive-dialog')).toHaveCount(0);
+  await expect(row(page, 'remote', folder)).toBeVisible({ timeout: 20_000 });
+  await removeOnServer(bridge.url, `/home/tester/${folder}`);
 });

@@ -61,6 +61,10 @@ One window for everything command-line. The left column switches between **Sessi
 
 ![Notes](docs/screenshots/notes.png)
 
+### Themes, remembered tabs, archives
+
+**15 program themes** and **28 terminal colour schemes** (Settings → Appearance) with a live preview, a follow-the-system mode and a mode that takes the program colours from the terminal scheme. **Remember the tabs** like a browser: SSH sessions, SFTP managers (with the open files), notes and scripts come back at the next start; a server connects when you open its tab. A **folder or many files** from the SFTP manager can be sent as one `tar.gz` and unpacked by a command typed into your own terminal (you see and confirm it).
+
 ### SFTP manager
 
 A tab with **two panes**: this computer (tree of the drives and folders) and the server (tree and list with the owner of every file). **F5** copies to the other pane, **F6** moves, **F7** new folder, **F8** delete, **F2** rename, **F3 / F4** the built-in editor, **F9** the terminal, **Tab** switches the pane; the status log, the folder trees and the function key bar can be hidden. Compare the two folders, filter by name, watch the transfer queue (queued / failed / successful). Deleting on your own computer goes to the recycle bin.
@@ -107,12 +111,12 @@ Prebuilt packages are available on the [Releases](../../releases) page.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.6.1_amd64.deb
+sudo apt install ./d256shell_1.7.0_amd64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.6.1-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
+Put `PKGBUILD`, `d256shell-1.7.0-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
 
 ```bash
 makepkg -si
@@ -121,7 +125,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.6.1-linux-x86_64.tar.gz && ./d256shell/d256shell
+tar xzf d256shell-1.7.0-linux-x86_64.tar.gz && ./d256shell/d256shell
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.

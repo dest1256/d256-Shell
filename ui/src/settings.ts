@@ -33,6 +33,12 @@ const DEFAULTS: Settings = {
   sftp_log: true,
   sftp_trees: true,
   sftp_keys: true,
+  app_theme: 'dark',
+  app_theme_auto: false,
+  app_theme_match: false,
+  restore_tabs: false,
+  saved_tabs: [],
+  compress_uploads: true,
   paste_warn_lines: 2,
   paste_warn_bytes: 5 * 1024,
 };

@@ -136,6 +136,13 @@ export interface Settings {
   sftp_log: boolean;
   sftp_trees: boolean;
   sftp_keys: boolean;
+  app_theme: string;
+  app_theme_auto: boolean;
+  app_theme_match: boolean;
+  restore_tabs: boolean;
+  /** Tabs of the last run (see tabstate.ts). */
+  saved_tabs: Record<string, unknown>[];
+  compress_uploads: boolean;
   paste_warn_lines: number;
   paste_warn_bytes: number;
 }
@@ -207,6 +214,8 @@ export const api = {
   termWrite: (term_id: string, bytes: Uint8Array) => call<object>('term_write', { term_id, data_b64: toBase64(bytes) }),
   termResize: (term_id: string, cols: number, rows: number) => call<object>('term_resize', { term_id, cols, rows }),
   termClose: (term_id: string) => call<object>('term_close', { term_id }),
+  /** Pack files / folders of this computer (UI paths) into one tar.gz in the temporary folder. */
+  archiveCreate: (paths: string[], name: string) => call<{ path: string; dir: string; files: number; dirs: number; skipped: number; bytes_in: number; bytes_out: number }>('archive_create', { paths, name }),
   lfsList: (path?: string) => call<Listing>('lfs_list', { path }),
   lfs: <T = Record<string, never>>(op: string, params: Record<string, unknown> = {}) => call<T>('lfs', { op, ...params }),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),

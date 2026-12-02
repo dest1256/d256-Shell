@@ -432,6 +432,14 @@ export class TerminalView {
     this.send(enc.encode(d));
   }
 
+  /** Type a line into the shell as if the user typed it (the caller has shown it and got a confirmation). False when the
+   * terminal is not running. */
+  typeLine(text: string): boolean {
+    if (!this.termId || this.exited) return false;
+    this.send(enc.encode(text + '\r'));
+    return true;
+  }
+
   /** Input is queued and sent strictly in order (IPC calls may otherwise overtake each other). */
   private send(b: Uint8Array): void {
     if (!this.termId || this.exited) return;

@@ -2,6 +2,25 @@
 
 The versioning scheme is described in [VERSIONING.md](VERSIONING.md).
 
+## 1.7.0 — 2026-12-02
+Themes for the program and the terminal, remembered tabs, folders sent as one archive.
+
+**Added**
+- **Program themes (15):** Windows Dark (the look of every earlier version), Graphite, Midnight, Nord, Dracula, Solarized Dark, Gruvbox, Forest, Rosé Pine, Tokyo Night, High contrast, Windows Light, Paper, Solarized Light, Ice. Settings → **Appearance**: a card with a small preview per theme; a click shows the theme at once, “Cancel” puts the saved one back. Options: **follow the system** (the light theme by day, the chosen dark one by night) and **take the colours from the terminal scheme** (the tabs, the panels and the accent follow the scheme).
+- **Terminal colour schemes: 28** (five before, 23 new): Dracula, Nord, Gruvbox Dark / Light, Solarized Light, Monokai, Tokyo Night, Catppuccin Mocha / Latte, GitHub Dark / Light, Tomorrow Night, Material Ocean, Ayu Dark / Light, Everforest Dark, Rosé Pine, Zenburn, Cobalt2, Night Owl, Oceanic Next, Matrix, Amber. Cards with a strip of the colours and a search (“dark”, “light”, a name) in the same Appearance tab; the scheme applies to the open terminals on Save.
+- **Remember the tabs, like a browser** (Settings → General → At start: “Start with a clean slate” or “Remember the tabs”; the default is a clean slate). Remembered: SSH sessions and SFTP managers of saved servers (the folder, the left folder of the manager and the **open files**), notes and scripts, in the same order, with the same active tab. A server is connected to **when its tab is opened for the first time**, not all at once: until then the tab is grey and says so (“Connect now” does it at once; a failed connection leaves the tab to try again). Local terminals and script runs are never started by themselves; a quick connection (not a saved server) cannot be restored. The list is written to `settings.json` while you work (a server id, titles, folders and file names; no secrets) and survives a lock and unlock of the vault. A deleted server is skipped. Switching to a clean slate forgets the list.
+- **Folders and many files go as one tar.gz** (SFTP manager, **F5 from this computer to a server**): when the selection has a folder or 20 or more files and the terminal tab of that server is open, the program offers to pack it into one archive here, upload one file and then **type the unpack command into your own terminal** (`tar -xzf '…' -C '…' && rm -- '…'`; you see it and confirm it: the program itself runs nothing on the server). The archive is made in the temporary folder and removed afterwards; owners are not carried over, permissions and times are. “Do not offer again” and a check box in Settings → Files and SFTP switch the offer off. A move (F6), a single file, downloads and SFTP-only connections (no terminal) go as before.
+
+**Changed**
+- The scheme choice moved from the Terminal tab of Settings to the new **Appearance** tab; the colours of the program are variables that every theme sets.
+
+**Security**
+- `curve25519-dalek` updated to 5.1.0 (RUSTSEC-2026-0620, a transitive dependency of the SSH library).
+
+**Notes**
+- New libraries: `tar` and `flate2` (creating the archive only; no unpacking code in the program).
+- Not included: progress of the compression (a message is shown), packing for downloads (the server cannot pack without a command).
+
 ## 1.6.1 — 2026-11-27
 **Added**
 - **SFTP-only connections.** A new section **SFTP** in the left rail (the fifth icon, an arrow up) lists connections made for files only: address, port, user, password or key and a start folder, like a session, but **no terminal is ever opened** for them and they do not appear among the sessions. A double click (or Enter, or the “Open” button) opens the SFTP manager of that server directly; “New SFTP connection” adds one (the “+” of the toolbar adds an SFTP connection while the SFTP section is open). Edit, duplicate, change icon and delete work as for sessions. The password is kept in the encrypted vault like every other one, and the host key is verified as always. In the manager F9 on the server side explains that there is no terminal.

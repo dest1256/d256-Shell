@@ -3,11 +3,11 @@
 // explorer as everywhere else; this file adds the trees, the log, the queue, copy / move between the panes, comparison
 // of the two folders and the quick filter.
 import { api, ApiError, DirEntry, TransferView, transfers } from './api';
-import { clear, confirmDialog, h, toast } from './dom';
+import { clear, confirmDialog, h, modal, toast } from './dom';
 import { EditorPane, pickEncoding } from './editor';
 import { Explorer, formatSize, Mark } from './explorer';
 import { icon } from './icons';
-import { t, tm } from './i18n';
+import { locale, t, tm } from './i18n';
 import { ScriptPane } from './localedit';
 import { PaneSet } from './panes';
 import { getSettings, onSettings, updateSettings } from './settings';
@@ -288,7 +288,13 @@ export interface SftpManagerOpts {
   openTerminal: (side: 'local' | 'remote') => void;
   /** Alt+X. */
   closeTab: () => void;
+  /** The terminal tab of this server (the user's own shell), if one is open: where the unpack command is typed. */
+  terminalFor?: () => { type: (line: string) => boolean; show: () => void } | null;
+  /** The folder of the server the right pane starts in. */
   initialDir?: string | null;
+  /** Restoring a tab: the folder of the left pane and the files that were open. */
+  initialLocal?: string;
+  openFiles?: { side: 'L' | 'R'; path: string }[];
 }
 
 const FKEYS: { key: string; label: () => string }[] = [
@@ -362,8 +368,13 @@ export class SftpManager {
     this.markActive();
     this.log.add(t('SFTP session open'), 'ok');
     // the left pane starts where it was last time (the home folder at the first start)
-    void this.ui.L.explorer.load(pref.get('sftp-local') || undefined);
-    void this.ui.R.explorer.load(o.initialDir || undefined);
+    const loaded = [this.ui.L.explorer.load(o.initialLocal || pref.get('sftp-local') || undefined), this.ui.R.explorer.load(o.initialDir || undefined)];
+    if (o.openFiles?.length) {
+      void Promise.all(loaded).then(async () => {
+        for (const f of o.openFiles ?? []) await this.openFile(f.side, f.path);
+        this.panes.activate('files');
+      });
+    }
     void this.queue.kick();
   }
 
@@ -590,6 +601,11 @@ export class SftpManager {
       if (!ok) return;
     }
     const dest = to.explorer.currentPath;
+    if (upload && !move && getSettings().compress_uploads && this.o.terminalFor?.()) {
+      const how = await this.offerArchive(items.map((i) => i.path));
+      if (how === 'cancel') return;
+      if (how === 'archive') return void (await this.uploadArchive(items.map((i) => i), dest));
+    }
     const id = upload ? await startTransfer(this.session, 'upload', items.map((i) => osPath(i.path)), dest) : await startTransfer(this.session, 'download', items.map((i) => i.path), osPath(dest));
     if (!id) return;
     this.log.add(upload ? t('Queued for upload: {0}', names) : t('Queued for download: {0}', names));
@@ -606,6 +622,89 @@ export class SftpManager {
     } catch (e) {
       toast(e instanceof ApiError ? e.message : String(e instanceof Error ? e.message : e));
     }
+  }
+
+  // ---------------------------------------------------------- an upload as one archive
+
+  /** Folders or many files: ask whether to send them as one tar.gz. 'plain' without a question when the selection is small. */
+  private async offerArchive(paths: string[]): Promise<'archive' | 'plain' | 'cancel'> {
+    let c: { files: number; dirs: number };
+    try {
+      c = await api.lfs<{ files: number; dirs: number }>('count', { paths });
+    } catch {
+      return 'plain';
+    }
+    if (c.dirs === 0 && c.files < 20) return 'plain';
+    const n = (v: number) => v.toLocaleString(locale());
+    const answer = await modal<'archive' | 'plain' | 'cancel'>((close) => {
+      const never = h('input', { type: 'checkbox', 'data-testid': 'archive-never' }) as HTMLInputElement;
+      const pick = (v: 'archive' | 'plain' | 'cancel') => {
+        if (v === 'plain' && never.checked) void updateSettings({ compress_uploads: false });
+        close(v);
+      };
+      return h(
+        'div',
+        { role: 'dialog', 'data-testid': 'archive-dialog' },
+        h('h3', {}, t('Compress before sending?')),
+        h('p', {}, t('{0} folders and {1} files will be sent.', n(c.dirs), n(c.files))),
+        h('p', { class: 'muted' }, t('They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.')),
+        h('label', { class: 'check' }, never, ' ' + t('Do not offer again (it can be switched on in Settings)')),
+        h('div', { class: 'row end wrap' }, h('button', { type: 'button', 'data-testid': 'archive-cancel', onclick: () => pick('cancel') }, t('Cancel')), h('button', { type: 'button', 'data-testid': 'archive-plain', onclick: () => pick('plain') }, t('Send the files one by one')), h('button', { type: 'button', class: 'primary', 'data-testid': 'archive-yes', onclick: () => pick('archive') }, t('Compress and send'))),
+      );
+    });
+    return answer ?? 'cancel';
+  }
+
+  /** Pack the selection here, upload the archive, then offer the unpack command for the user's terminal. */
+  private async uploadArchive(items: { path: string; entry: DirEntry }[], dest: string): Promise<void> {
+    const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+    const base = items.length === 1 ? items[0].entry.name : 'files';
+    const overlay = h('div', { class: 'stage-overlay', 'data-testid': 'archive-progress' }, h('div', {}, h('strong', {}, t('Compressing…')), h('div', { class: 'muted' }, t('Packing the selection into one archive. This can take a while.'))));
+    document.body.append(overlay);
+    let packed: Awaited<ReturnType<typeof api.archiveCreate>>;
+    try {
+      packed = await api.archiveCreate(items.map((i) => i.path), `${base}-${stamp}`);
+    } catch (e) {
+      overlay.remove();
+      this.log.add(t('Could not pack: {0}', e instanceof ApiError ? e.message : String(e)), 'err');
+      return void toast(e instanceof ApiError ? e.message : String(e));
+    }
+    overlay.remove();
+    const name = packed.path.slice(Math.max(packed.path.lastIndexOf('/'), packed.path.lastIndexOf('\\')) + 1);
+    this.log.add(t('Compressed: {0} files, {1} → {2}', packed.files, formatSize(packed.bytes_in), formatSize(packed.bytes_out)));
+    const id = await startTransfer(this.session, 'upload', [packed.path], dest);
+    if (!id) {
+      await transfers.stageClear(packed.dir).catch(() => undefined);
+      return;
+    }
+    this.queue.kick();
+    let ok = false;
+    try {
+      ok = (await TransferPanel.wait(id)).state === 'done';
+    } catch {
+      ok = false;
+    }
+    await transfers.stageClear(packed.dir).catch(() => undefined); // the archive on this computer is not needed any more
+    if (!ok) return void this.log.add(t('The archive was not uploaded'), 'err');
+    await this.ui.R.explorer.reload();
+    const remote = dest === '/' ? `/${name}` : `${dest}/${name}`;
+    const q = (p: string) => `'${p.replace(/'/g, "'\\''")}'`;
+    const cmd = `tar -xzf ${q(remote)} -C ${q(dest)} && rm -- ${q(remote)}`;
+    const go = await modal<boolean>((close) =>
+      h(
+        'div',
+        { role: 'dialog', 'data-testid': 'unpack-dialog' },
+        h('h3', {}, t('The archive is on the server')),
+        h('p', {}, t('“{0}” ({1}) was uploaded to {2}. This command is typed into the terminal of the server to unpack it (make sure the terminal is at the prompt):', name, formatSize(packed.bytes_out), dest)),
+        h('code', { 'data-testid': 'unpack-command', class: 'block' }, cmd),
+        h('div', { class: 'row end' }, h('button', { type: 'button', 'data-testid': 'unpack-leave', onclick: () => close(false) }, t('Leave the archive')), h('button', { type: 'button', class: 'primary', 'data-testid': 'unpack-go', onclick: () => close(true) }, t('Type it in the terminal'))),
+      ),
+    );
+    if (!go) return void this.log.add(t('Archive left on the server: {0}', remote));
+    const term = this.o.terminalFor?.();
+    if (!term || !term.type(cmd)) return void toast(t('The terminal of this server is not open: type the command yourself.'), cmd);
+    term.show();
+    this.log.add(t('The unpack command was typed into the terminal'));
   }
 
   // ---------------------------------------------------------- editors
@@ -703,6 +802,15 @@ export class SftpManager {
 
   dirty(): boolean {
     return this.panes.anyDirty();
+  }
+
+  /** Where the tab is now, for restoring it at the next start. */
+  snapshot(): { local: string; remote: string; files: { side: 'L' | 'R'; path: string }[] } {
+    const files = this.panes
+      .ids()
+      .filter((i) => i.startsWith('f:L:') || i.startsWith('f:R:'))
+      .map((i) => ({ side: i[2] as 'L' | 'R', path: i.slice(4) }));
+    return { local: this.ui.L.explorer.currentPath, remote: this.ui.R.explorer.currentPath, files };
   }
 
   show(): void {

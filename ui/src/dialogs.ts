@@ -2,6 +2,7 @@ import { api, ServerView, Settings, SshInfo } from './api';
 import { connectFlow } from './connect';
 import { clear, h, modal, toast } from './dom';
 import { SCHEMES } from './schemes';
+import { APP_THEMES, applyTheme, themeName } from './themes';
 import { getSettings, updateSettings } from './settings';
 import { aboutDialog } from './about';
 import { native } from './native';
@@ -191,7 +192,52 @@ export async function settingsDialog(): Promise<void> {
   const sshPath = text('set-ssh-path', cur.ssh_path);
   sshPath.placeholder = t('empty: detect automatically');
   const mode = sel('set-auto', AUTO_MODES, cur.auto_password);
-  const scheme = sel('set-scheme', SCHEMES.map((s) => [s.id, s.name] as [string, string]), cur.scheme);
+  // appearance: the cards set these (the program theme is previewed at once, a cancel puts the saved one back)
+  let pickedScheme = cur.scheme;
+  let pickedTheme = cur.app_theme;
+  const themeAuto = h('input', { type: 'checkbox', id: 'set-theme-auto', 'data-testid': 'set-theme-auto' }) as HTMLInputElement;
+  themeAuto.checked = cur.app_theme_auto;
+  const themeMatch = h('input', { type: 'checkbox', id: 'set-theme-match', 'data-testid': 'set-theme-match' }) as HTMLInputElement;
+  themeMatch.checked = cur.app_theme_match;
+  const preview = () => applyTheme({ app_theme: pickedTheme, app_theme_auto: themeAuto.checked, app_theme_match: themeMatch.checked, scheme: pickedScheme });
+  const themeGrid = h('div', { class: 'themes', 'data-testid': 'theme-grid' });
+  const drawThemes = () => {
+    clear(themeGrid);
+    for (const th of APP_THEMES) {
+      const [bg, chrome, , , fg, muted, accent] = th.c;
+      themeGrid.append(
+        h(
+          'button',
+          { type: 'button', class: 'theme-card' + (th.id === pickedTheme ? ' on' : ''), 'data-testid': `theme-${th.id}`, 'aria-pressed': String(th.id === pickedTheme), onclick: () => ((pickedTheme = th.id), (themeMatch.checked = false), drawThemes(), preview()) },
+          h('div', { class: 'pv', style: `background:${bg}` }, h('i', { style: `background:${chrome}` }), h('b', {}, h('u', { style: `background:${fg};opacity:.8` }), h('u', { style: `background:${accent};width:45%` }), h('u', { style: `background:${muted};width:60%` }))),
+          h('span', {}, themeName(th)),
+        ),
+      );
+    }
+  };
+  const schemeFind = h('input', { type: 'search', class: 'scheme-find', 'data-testid': 'scheme-find', placeholder: t('Search: dark, light, nord, solarized …'), 'aria-label': t('Search: dark, light, nord, solarized …') }) as HTMLInputElement;
+  const schemeGrid = h('div', { class: 'schemes', 'data-testid': 'scheme-grid' });
+  const drawSchemes = () => {
+    clear(schemeGrid);
+    const q = schemeFind.value.trim().toLowerCase();
+    for (const sc of SCHEMES.filter((x) => !q || x.name.toLowerCase().includes(q) || (q === 'light' && lightScheme(x.theme.background)) || (q === 'dark' && !lightScheme(x.theme.background)))) {
+      const th = sc.theme;
+      const sw = [th.red, th.green, th.yellow, th.blue, th.magenta, th.cyan, th.brightRed, th.brightGreen, th.brightYellow, th.brightBlue, th.brightMagenta, th.brightCyan];
+      schemeGrid.append(
+        h(
+          'button',
+          { type: 'button', class: 'scheme-card' + (sc.id === pickedScheme ? ' on' : ''), 'data-testid': `scheme-${sc.id}`, 'aria-pressed': String(sc.id === pickedScheme), onclick: () => ((pickedScheme = sc.id), drawSchemes(), themeMatch.checked && preview()) },
+          h('div', { class: 'sc-top' }, h('b', {}, sc.name), h('small', {}, lightScheme(th.background) ? t('light') : t('dark'))),
+          h('div', { class: 'sw', style: `background:${th.background}` }, ...sw.map((c) => h('i', { style: `background:${c}` }))),
+        ),
+      );
+    }
+  };
+  schemeFind.addEventListener('input', drawSchemes);
+  themeAuto.addEventListener('change', preview);
+  themeMatch.addEventListener('change', preview);
+  drawThemes();
+  drawSchemes();
   const cursor = sel('set-cursor', [['bar', t('Bar')], ['block', t('Block')], ['underline', t('Underline')]], cur.cursor_style);
   const rclick = sel('set-rclick', [['copy-paste', t('Copy the selection / paste')], ['menu', t('Browser context menu')]], cur.right_click);
   const wheel = sel('set-wheel', [['arrows', t('Up/down arrows (btop, htop, mc)')], ['mouse', t('Mouse events (tmux, vim with mouse)')]], cur.wheel_mode);
@@ -217,6 +263,12 @@ export async function settingsDialog(): Promise<void> {
     else if (r.state === 'error') updMsg.textContent = t('Could not check for updates: {0}', r.message);
     else updMsg.append(t('Version {0} is available.', r.latest) + ' ', h('button', { type: 'button', class: 'link', 'data-testid': 'update-open', onclick: () => void openRelease(r.url) }, t('Release page')));
   } }, t('Check now'));
+  const startClean = h('input', { type: 'radio', name: 'set-start', id: 'set-start-clean', 'data-testid': 'set-start-clean' }) as HTMLInputElement;
+  const startRemember = h('input', { type: 'radio', name: 'set-start', id: 'set-start-remember', 'data-testid': 'set-start-remember' }) as HTMLInputElement;
+  startClean.checked = !cur.restore_tabs;
+  startRemember.checked = cur.restore_tabs;
+  const compress = h('input', { type: 'checkbox', id: 'set-compress', 'data-testid': 'set-compress' }) as HTMLInputElement;
+  compress.checked = cur.compress_uploads;
   const askRestart = h('input', { type: 'checkbox', id: 'set-ask-restart', 'data-testid': 'set-ask-restart' }) as HTMLInputElement;
   askRestart.checked = cur.confirm_restart;
   const sftpLog = h('input', { type: 'checkbox', id: 'set-sftp-log', 'data-testid': 'set-sftp-log' }) as HTMLInputElement;
@@ -236,7 +288,7 @@ export async function settingsDialog(): Promise<void> {
   /** The settings are grouped in tabs; every field stays in the form (all of them are saved together). */
   const panels = new Map<string, HTMLElement>();
   const buttons = new Map<string, HTMLElement>();
-  const names: [string, string][] = [['general', t('General')], ['terminal', t('Terminal')], ['files', t('Files and SFTP')], ['monitor', t('Monitor')], ['security', t('Security')], ['about', t('About')]];
+  const names: [string, string][] = [['general', t('General')], ['appearance', t('Appearance')], ['terminal', t('Terminal')], ['files', t('Files and SFTP')], ['monitor', t('Monitor')], ['security', t('Security')], ['about', t('About')]];
   const show = (id: string) => {
     for (const [k, p] of panels) p.classList.toggle('on', k === id);
     for (const [k, b] of buttons) b.classList.toggle('on', k === id);
@@ -255,7 +307,7 @@ export async function settingsDialog(): Promise<void> {
   };
   queueMicrotask(() => show('general'));
 
-  await modal<boolean>((close) =>
+  const done = await modal<boolean>((close) =>
     h(
       'form',
       {
@@ -266,7 +318,10 @@ export async function settingsDialog(): Promise<void> {
             await updateSettings({
               ssh_path: sshPath.value.trim(),
               auto_password: mode.value as Settings['auto_password'],
-              scheme: scheme.value,
+              scheme: pickedScheme,
+              app_theme: pickedTheme,
+              app_theme_auto: themeAuto.checked,
+              app_theme_match: themeMatch.checked,
               cursor_style: cursor.value as Settings['cursor_style'],
               right_click: rclick.value as Settings['right_click'],
               wheel_mode: wheel.value as Settings['wheel_mode'],
@@ -285,6 +340,8 @@ export async function settingsDialog(): Promise<void> {
               tabs_position: tabsPos.value,
               check_updates: updOn.checked,
               confirm_restart: askRestart.checked,
+              restore_tabs: startRemember.checked,
+              compress_uploads: compress.checked,
               sftp_log: sftpLog.checked,
               sftp_trees: sftpTrees.checked,
               sftp_keys: sftpKeys.checked,
@@ -304,6 +361,10 @@ export async function settingsDialog(): Promise<void> {
         field(t('Language'), lang),
         h('h4', {}, t('Tabs and start')),
         h('div', { class: 'row' }, field(t('Tabs'), tabsPos), field(t('Open at start'), startup)),
+        h('h4', {}, t('At start')),
+        h('label', { class: 'check' }, startClean, ' ' + t('Start with a clean slate')),
+        h('label', { class: 'check' }, startRemember, ' ' + t('Remember the tabs, like a browser')),
+        h('p', { class: 'muted small' }, t('Remembered: SSH sessions and SFTP managers (the folder and the open files), notes and scripts. A server is connected to when you open its tab, not all at once. Local terminals and script runs are never started by themselves.')),
         h('label', { class: 'check' }, askRestart, ' ' + t('Ask before restarting a running tab')),
         h('h4', {}, t('Updates')),
         h('label', { class: 'check' }, updOn, ' ' + t('Check for updates at start')),
@@ -311,8 +372,19 @@ export async function settingsDialog(): Promise<void> {
         h('div', { class: 'row' }, updBtn, updMsg),
       ),
       tabs.panel(
+        'appearance',
+        h('h4', {}, t('Program theme')),
+        h('label', { class: 'check' }, themeAuto, ' ' + t('Follow the system (light by day, dark by night)')),
+        themeGrid,
+        h('h4', {}, t('Terminal colour scheme')),
+        schemeFind,
+        schemeGrid,
+        h('label', { class: 'check' }, themeMatch, ' ' + t('Take the program theme from the terminal scheme')),
+        h('p', { class: 'muted small' }, t('The tabs, the panels and the accent follow the colours of the chosen scheme.')),
+      ),
+      tabs.panel(
         'terminal',
-        h('div', { class: 'row' }, field(t('Colour scheme'), scheme), field(t('Cursor'), cursor)),
+        field(t('Cursor'), cursor),
         h('div', { class: 'row' }, field(t('Font size'), size), field(t('Scrollback lines'), scroll)),
         field(t('Font'), family),
         field(t('Right mouse button'), rclick),
@@ -329,6 +401,7 @@ export async function settingsDialog(): Promise<void> {
         h('div', { class: 'row' }, field(t('Parallel transfers'), parallel), field(t('Drag-out limit, MB'), dragLimit)),
         field(t('File size limit in the editor, MB'), editLimit),
         h('label', { class: 'check' }, keepMtime, ' ' + t('Keep the modification time of files on transfer')),
+        h('label', { class: 'check' }, compress, ' ' + t('Offer to compress folders and many files into one tar.gz before sending')),
       ),
       tabs.panel(
         'monitor',
@@ -349,4 +422,11 @@ export async function settingsDialog(): Promise<void> {
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false), 'data-testid': 'settings-cancel' }, t('Cancel')), h('button', { type: 'submit', class: 'primary', 'data-testid': 'settings-save' }, t('Save'))),
     ),
   );
+  if (!done) applyTheme(); // a cancel puts the saved theme back
 }
+
+/** Is the scheme light (its background)? */
+const lightScheme = (bg?: string): boolean => {
+  const n = parseInt((bg ?? '#000000').replace('#', '').slice(0, 6), 16);
+  return (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255 > 0.5;
+};

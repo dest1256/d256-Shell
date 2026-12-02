@@ -56,8 +56,24 @@ interface Tab {
   duplicate?: () => void | Promise<void>;
   /** Stop what runs in the terminal of this tab and start it again (a script is read from its file again). */
   restart?: () => Promise<void>;
+  /** Type a line into the shell of this SSH tab (the manager's unpack command, after the user confirmed it). */
+  typeLine?: (line: string) => boolean;
+  /** The tab as it is written down for the next start (null: not restored). */
+  saved?: () => SavedTab | null;
   /** How this SSH tab was connected: the SFTP manager of the same server logs in the same way. */
   connect?: { opts: Parameters<typeof connectFlow>[0]; initialDir?: string | null };
+}
+
+/** One tab of the last run, as written to settings.json (nothing secret: a server id, titles, folders and file names). */
+export interface SavedTab {
+  kind: 'ssh' | 'sftp' | 'note' | 'script';
+  /** server id (ssh, sftp), note id or script id */
+  id: string;
+  title: string;
+  dir?: string;
+  localDir?: string;
+  files?: string[] | { side: 'L' | 'R'; path: string }[];
+  active?: boolean;
 }
 
 /** `user@host[:port]` -> parts, or null. */
@@ -90,6 +106,35 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   const statusUpdate = h('span', { class: 'st-update', 'data-testid': 'update-banner' });
   statusUpdate.style.display = 'none';
 
+  // ---------- remembered tabs ----------
+  let lastSaved = JSON.stringify(getSettings().saved_tabs);
+  let saveTimer = 0;
+  /** The open tabs in a form that can be written down. */
+  function snapshotTabs(): SavedTab[] {
+    const out: SavedTab[] = [];
+    for (const tb of tabs) {
+      let rec: SavedTab | null = tb.saved?.() ?? null;
+      if (!rec && tb.id.startsWith('script:')) rec = { kind: 'script', id: tb.id.slice(7), title: tb.title.replace(/ ●$/, '') };
+      else if (!rec && tb.id.startsWith('note:') && !tb.id.startsWith('note:new')) rec = { kind: 'note', id: tb.id.slice(5), title: tb.title };
+      if (rec) out.push({ ...rec, active: tb.id === activeId });
+    }
+    return out;
+  }
+  function scheduleSave(): void {
+    if (locking || !shellReady) return;
+    window.clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => {
+      const st = getSettings();
+      if (!st.restore_tabs && !st.saved_tabs.length) return;
+      const list = st.restore_tabs ? snapshotTabs() : [];
+      const text = JSON.stringify(list);
+      if (text === lastSaved) return;
+      lastSaved = text;
+      void updateSettings({ saved_tabs: list as unknown as Record<string, unknown>[] }).catch(() => undefined);
+    }, 400);
+  }
+  let shellReady = false;
+
   // ---------- tabs ----------
   const homeTab: Tab = { id: 'home', title: t('Home'), icon: 'home', view: home, closable: false };
   tabs.push(homeTab);
@@ -102,6 +147,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       { onSelect: activate, onAdd: () => void add(), onClose: (id) => void closeTab(id), onRename: (id) => void renameTab(id), onContext: (id, x, y) => tabMenu(id, x, y) },
     );
     renderOpenTabs();
+    scheduleSave();
     const n = tabs.filter((t) => t.state === 'ok').length;
     statusSessions.textContent = n ? t('Connected: {0}', n) : '';
   }
@@ -473,7 +519,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   }
 
   // ---------- connecting ----------
-  async function openSession(s: ConnectOpts, info: Connected, initialDir?: string | null): Promise<void> {
+  async function openSession(s: ConnectOpts, info: Connected, initialDir?: string | null, restoreFiles: string[] = []): Promise<void> {
     const id = `s${++counter}`;
     const explorer = new Explorer(info.session_id, {
       onOpenFile: (path) => void openFile(path, false),
@@ -514,6 +560,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.dirty = () => panes.anyDirty();
     tab.restart = () => terminal.restart();
     tab.connect = { opts: s, initialDir };
+    tab.typeLine = (line) => terminal.typeLine(line);
+    tab.saved = () => (s.serverId ? { kind: 'ssh', id: s.serverId, title: tab.title, dir: explorer.currentPath, files: panes.ids().filter((i) => i.startsWith('f:')).map((i) => i.slice(2)) } : null);
     // Duplicate: a second LIVE shell next to the first one (right column), started where the source is: same folder,
     // virtualenv and foreground program (found on the server, shown to the user before it is typed into the copy).
     const side = new PaneSet(true, () => setSide(false));
@@ -683,6 +731,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     if (info.sftp_error) explorer.showUnavailable(info.sftp_error);
     else {
       await explorer.load(initialDir || undefined);
+      for (const p of restoreFiles) await openFile(p, false); // the files that were open at the last run
+      if (restoreFiles.length) panes.activate('term');
     }
   }
 
@@ -691,7 +741,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   /** The SFTP manager of a server in a tab of its own: it logs in again (a saved server shares the live connection, so no
    * second password or code is asked) and owns its session; closing the tab closes only that session. */
   let sftpCounter = 0;
-  async function openSftpManager(opts: ConnectOpts, initialDir?: string | null, from?: Tab, sftpOnly = false): Promise<void> {
+  async function openSftpManager(opts: ConnectOpts, initialDir?: string | null, from?: Tab, sftpOnly = false, restore?: { local?: string; files?: { side: 'L' | 'R'; path: string }[] }): Promise<void> {
     const info = await connectFlow(opts);
     if (!info) return;
     if (info.sftp_error) {
@@ -703,6 +753,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const mgr = new SftpManager({
       sessionId: info.session_id,
       initialDir,
+      initialLocal: restore?.local,
+      openFiles: restore?.files,
       reconnect: async () => {
         const r = await connectFlow(opts);
         if (!r || r.sftp_error) return null;
@@ -710,6 +762,11 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         return r.session_id;
       },
       closeTab: () => void closeTab(id),
+      terminalFor: () => {
+        // the user's own terminal of this server (an SSH tab of the same saved server)
+        const ssh = opts.serverId ? tabs.find((x) => x.typeLine && x.connect?.opts.serverId === opts.serverId) : undefined;
+        return ssh ? { type: (line) => ssh.typeLine!(line), show: () => activate(ssh.id) } : null;
+      },
       openTerminal: (side) => {
         if (side === 'local') {
           void api.shellProfiles().then((r) => {
@@ -731,6 +788,11 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.onShow = () => mgr.show();
     tab.dispose = () => mgr.dispose();
     tab.dirty = () => mgr.dirty();
+    tab.saved = () => {
+      if (!opts.serverId) return null;
+      const sn = mgr.snapshot();
+      return { kind: 'sftp', id: opts.serverId, title: tab.title, dir: sn.remote, localDir: sn.local, files: sn.files };
+    };
     tabs.push(tab);
     work.append(tab.view);
     activate(id);
@@ -785,8 +847,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     await api.deleteServer(s.id);
     await reload();
   };
+  let locking = false;
   const lock = async (silent = false) => {
     if (!silent && tabs.some((t) => t.sessions?.length) && !(await confirmDialog(t('Lock the vault?'), t('The open sessions will be closed and the programs running in them will be interrupted.'), t('Lock'), true))) return;
+    locking = true; // the tabs written down stay: they come back after the unlock
     for (const t of tabs) {
       t.dispose?.();
       for (const s of t.sessions ?? []) void api.disconnect(s).catch(() => undefined);
@@ -1026,6 +1090,86 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   screen.append(toolbar, h('div', { class: 'body' }, rail, sidebar, splitter, work), status);
   renderTabs();
 
+  /** A tab of a server that is not connected yet: it connects when it is opened for the first time. */
+  function lazyTab(rec: SavedTab, sv: ServerView): void {
+    const id = `lazy${++sftpCounter}`;
+    const msg = h('div', { class: 'muted', 'data-testid': 'lazy-msg' }, t('It was open when the program was closed. It connects when you open it.'));
+    const btn = h('button', { class: 'primary', type: 'button', 'data-testid': 'lazy-connect', onclick: () => void wake() }, t('Connect now'));
+    const tab: Tab = {
+      id,
+      title: rec.title,
+      icon: rec.kind === 'sftp' ? 'upload' : 'terminal',
+      iconKey: iconKey('server', sv.id),
+      closable: true,
+      state: 'off',
+      view: h('div', { class: 'session lazy', 'data-testid': 'lazy-tab' }, h('div', { class: 'ph' }, h('h3', {}, t('{0} is not connected yet', rec.title)), msg, btn)),
+      saved: () => rec,
+    };
+    let waking = false;
+    const wake = async () => {
+      if (waking || !tabs.includes(tab)) return;
+      waking = true;
+      const before = new Set(tabs);
+      const opts: ConnectOpts = { label: sv.name, serverId: sv.id };
+      try {
+        if (rec.kind === 'sftp') {
+          const files = (rec.files ?? []) as { side: 'L' | 'R'; path: string }[];
+          await openSftpManager(opts, rec.dir ?? sv.initial_dir, undefined, sv.kind === 'sftp', { local: rec.localDir, files });
+        } else {
+          const info = await connectFlow(opts);
+          if (info) await openSession(opts, info, rec.dir ?? sv.initial_dir, (rec.files ?? []) as string[]);
+        }
+      } finally {
+        waking = false;
+      }
+      const made = tabs.find((x) => !before.has(x));
+      if (!made) return void (msg.textContent = t('The connection was not made.')); // the placeholder stays, the button tries again
+      // the real tab takes the place of the placeholder
+      const at = tabs.indexOf(tab);
+      tabs.splice(tabs.indexOf(made), 1);
+      tabs.splice(at, 1, made);
+      tab.view.remove();
+      activate(made.id);
+    };
+    tab.onShow = () => void wake();
+    tabs.push(tab);
+    work.append(tab.view);
+  }
+
+  /** At start: the tabs of the last run come back (when Settings say so). Servers are connected to lazily. */
+  async function restoreTabs(): Promise<void> {
+    const st = getSettings();
+    if (!st.restore_tabs) {
+      if (st.saved_tabs.length) void updateSettings({ saved_tabs: [] }).catch(() => undefined); // nothing is remembered any more
+      return;
+    }
+    const list = st.saved_tabs as unknown as SavedTab[];
+    if (!list.length) return;
+    let wanted = '';
+    const scripts = list.some((x) => x.kind === 'script') ? await api.scriptsList().then((r) => r.scripts).catch(() => []) : [];
+    for (const rec of list) {
+      if (rec.kind === 'note') {
+        await openNoteTab(rec.id);
+        if (rec.active) wanted = 'note:' + rec.id;
+      } else if (rec.kind === 'script') {
+        const it = scripts.find((x) => x.id === rec.id);
+        if (it) {
+          await openScriptTab(it);
+          if (rec.active) wanted = 'script:' + it.id;
+        }
+      } else {
+        const sv = servers.find((x) => x.id === rec.id);
+        if (!sv) continue;
+        const before = tabs.length;
+        lazyTab(rec, sv);
+        if (rec.active) wanted = tabs[before].id;
+      }
+    }
+    renderTabs();
+    if (wanted) activate(wanted);
+    else activate('home');
+  }
+
   // Keyboard shortcuts. Ctrl+T / Ctrl+W / Ctrl+B are also readline/tmux keys, so while the terminal has
   // focus they go to the server; the Ctrl+Shift variants (like Windows Terminal) work everywhere.
   const onKey = (e: KeyboardEvent) => {
@@ -1085,6 +1229,16 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
 
   showSection('sessions');
   await reload();
+  await restoreTabs();
+  shellReady = true;
+  // the folders and the open files change without the tab list changing: look now and then
+  const saveTick = window.setInterval(scheduleSave, 3000);
+  new MutationObserver((_, obs) => {
+    if (!document.body.contains(toolbar)) {
+      clearInterval(saveTick);
+      obs.disconnect();
+    }
+  }).observe(screen, { childList: true });
   if (getSettings().check_updates) {
     void autoCheck().then((r) => {
       if (!r) return;

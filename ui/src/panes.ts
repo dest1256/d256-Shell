@@ -33,6 +33,11 @@ export class PaneSet {
     this.strip.style.display = 'none';
   }
 
+  /** The ids of the panes, in order. */
+  ids(): string[] {
+    return this.panes.map((p) => p.id);
+  }
+
   get count(): number {
     return this.panes.length;
   }

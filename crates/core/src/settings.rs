@@ -79,6 +79,18 @@ pub struct Settings {
     pub sftp_log: bool,
     pub sftp_trees: bool,
     pub sftp_keys: bool,
+    /// The program theme (an id of the UI); "dark" is the one of every earlier version.
+    pub app_theme: String,
+    /// Light by day, dark by night: follow the system instead of `app_theme`.
+    pub app_theme_auto: bool,
+    /// The program takes its colours from the terminal scheme.
+    pub app_theme_match: bool,
+    /// Open the tabs of the last run again at start (false: start with a clean slate).
+    pub restore_tabs: bool,
+    /// The tabs to restore (written by the UI; opaque to the core, no secrets).
+    pub saved_tabs: Vec<serde_json::Value>,
+    /// Offer to pack folders and many files into one tar.gz before sending them to a server.
+    pub compress_uploads: bool,
 }
 
 impl Default for Settings {
@@ -117,6 +129,12 @@ impl Default for Settings {
             sftp_log: true,
             sftp_trees: true,
             sftp_keys: true,
+            app_theme: "dark".into(),
+            app_theme_auto: false,
+            app_theme_match: false,
+            restore_tabs: false,
+            saved_tabs: Vec::new(),
+            compress_uploads: true,
         }
     }
 }
@@ -155,6 +173,12 @@ impl Settings {
             v.truncate(60);
         }
         self.monitor_col_target = self.monitor_col_target.chars().take(200).collect();
+        self.app_theme = self.app_theme.chars().take(64).collect();
+        if self.app_theme.is_empty() {
+            self.app_theme = "dark".into();
+        }
+        self.saved_tabs.retain(serde_json::Value::is_object);
+        self.saved_tabs.truncate(100);
         if self.monitor_col_target.is_empty() {
             self.monitor_col_target = "auto".into();
         }

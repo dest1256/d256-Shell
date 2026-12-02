@@ -459,6 +459,7 @@ impl Service {
             "set_settings" => self.set_settings(&params),
             "ssh_info" => Ok(self.ssh_info()),
             "shell_profiles" => Ok(self.shell_profiles()),
+            "archive_create" => self.archive_create(&params),
             "local_monitor_sample" => Ok(self.local_monitor_sample(&params)),
             "lfs_list" => self.lfs_list(&params),
             "lfs" => self.lfs(&params),

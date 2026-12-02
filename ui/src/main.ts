@@ -4,7 +4,8 @@ import { clear, h, toast } from './dom';
 import { icon } from './icons';
 import { showShell } from './shell';
 import { Titlebar } from './titlebar';
-import { getSettings, loadSettings } from './settings';
+import { getSettings, loadSettings, onSettings } from './settings';
+import { applyTheme } from './themes';
 import { applyLanguage, t } from './i18n';
 import { errText, pwField } from './util';
 
@@ -125,6 +126,9 @@ function showUnlock(backupExists: boolean, note = ''): void {
 
 async function start(): Promise<void> {
   await loadSettings().catch(() => undefined);
+  applyTheme();
+  onSettings(() => applyTheme());
+  matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
   if (applyLanguage(getSettings().language)) return location.reload();
   try {
     const st = await api.status();
