@@ -17,6 +17,7 @@ export interface ConnectOpts {
   /** Private key file / passphrase typed in the server form (before it is saved). */
   keyPath?: string;
   keyPassphrase?: string;
+  keyData?: string;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -227,6 +228,7 @@ export async function connectFlow(o: ConnectOpts): Promise<Connected | null> {
         test_only: o.testOnly,
         key_path: o.keyPath,
         key_passphrase: o.keyPassphrase,
+        key_data: o.keyData,
       });
     } catch (e) {
       stopWatch();

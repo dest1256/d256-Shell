@@ -781,5 +781,11 @@ const catalog: Record<string, string> = {
   "{0} is not connected yet": "「{0}」はまだ接続されていません",
   "The connection was not made.": "接続できませんでした。",
   "High contrast": "ハイコントラスト",
+  "A key is stored in the vault (encrypted). Paste another one to replace it.": "鍵は保管庫に暗号化して保存されています。置き換えるには別の鍵を貼り付けてください。",
+  "…or paste the private key here (-----BEGIN … PRIVATE KEY-----)": "…または秘密鍵をここに貼り付けてください（-----BEGIN … PRIVATE KEY-----）",
+  "The key is kept inside the program, encrypted with the vault.": "鍵はプログラム内に、保管庫と共に暗号化して保存されます。",
+  "Read the key from a file and keep it inside the program, encrypted in the vault": "ファイルから鍵を読み込み、保管庫に暗号化してプログラム内に保存する",
+  "Load into the vault…": "保管庫に読み込む…",
+  "The file stays where it is. Or take the key into the program:": "ファイルはそのままです。または鍵をプログラムに取り込みます：",
 };
 export default catalog;

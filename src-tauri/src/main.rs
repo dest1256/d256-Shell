@@ -152,6 +152,7 @@ fn main() {
         l.info("d256 Shell starting");
     }
     let webview_dir = dirs.webview();
+    let staging = dirs.staging();
     let service = Arc::new(Service::new(dirs));
 
     tauri::Builder::default()
@@ -172,6 +173,13 @@ fn main() {
                 .build()?;
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running d256 Shell");
+        .build(tauri::generate_context!())
+        .expect("error while running d256 Shell")
+        .run(move |_app, event| {
+            // a key kept in the vault is written to a private file in the staging folder while its terminal is
+            // open: none stays behind
+            if let tauri::RunEvent::Exit = event {
+                d256shell_core::keyfile::sweep(&staging);
+            }
+        });
 }

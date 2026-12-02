@@ -61,6 +61,10 @@ One window for everything command-line. The left column switches between **Sessi
 
 ![Notes](docs/screenshots/notes.png)
 
+### A private key inside the vault
+
+In the server form the private key can be pasted or loaded from a file: its text is stored encrypted in the vault, the file is not needed any more. A terminal gets a private copy in the staging folder of the program, removed when the terminal closes.
+
 ### Themes, remembered tabs, archives
 
 **15 program themes** and **28 terminal colour schemes** (Settings → Appearance) with a live preview, a follow-the-system mode and a mode that takes the program colours from the terminal scheme. **Remember the tabs** like a browser: SSH sessions, SFTP managers (with the open files), notes and scripts come back at the next start; a server connects when you open its tab. A **folder or many files** from the SFTP manager can be sent as one `tar.gz` and unpacked by a command typed into your own terminal (you see and confirm it).
@@ -111,12 +115,12 @@ Prebuilt packages are available on the [Releases](../../releases) page.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.7.1_amd64.deb
+sudo apt install ./d256shell_1.8.0_amd64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.7.1-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
+Put `PKGBUILD`, `d256shell-1.8.0-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
 
 ```bash
 makepkg -si
@@ -125,7 +129,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.7.1-linux-x86_64.tar.gz && ./d256shell/d256shell
+tar xzf d256shell-1.8.0-linux-x86_64.tar.gz && ./d256shell/d256shell
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.

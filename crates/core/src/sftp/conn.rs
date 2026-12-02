@@ -66,11 +66,13 @@ pub struct ConnectParams {
 pub struct KeyAuth {
     pub path: String,
     pub passphrase: Option<String>,
+    /// The text of the key, when it is kept in the vault (then `path` is empty).
+    pub data: Option<String>,
 }
 
 impl std::fmt::Debug for KeyAuth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // never print the passphrase
+        // never print the passphrase or the key
         write!(f, "KeyAuth({})", self.path)
     }
 }
@@ -728,17 +730,28 @@ async fn load_key(
     interaction: &Arc<Interaction>,
     waiting: &Arc<AtomicUsize>,
 ) -> Result<russh::keys::PrivateKey, ConnectError> {
-    use russh::keys::{load_secret_key, Error as KeyError};
-    let path = crate::keyfile::check(&k.path).map_err(ConnectError::KeyError)?;
+    use russh::keys::{decode_secret_key, load_secret_key, Error as KeyError};
+    // the key is either a file on disk or the text kept in the vault
+    let (label, text, path) = match k.data.as_deref().filter(|d| !d.is_empty()) {
+        Some(d) => ("stored in the vault".to_string(), Some(d), None),
+        None => {
+            let p = crate::keyfile::check(&k.path).map_err(ConnectError::KeyError)?;
+            (p.display().to_string(), None, Some(p))
+        }
+    };
+    let read = |pass: Option<&str>| match (&text, &path) {
+        (Some(d), _) => decode_secret_key(d, pass),
+        (None, Some(p)) => load_secret_key(p, pass),
+        _ => Err(KeyError::KeyIsEncrypted),
+    };
     let encrypted = |e: &KeyError| {
         matches!(e, KeyError::KeyIsEncrypted) || e.to_string().to_lowercase().contains("encrypt")
     };
-    match load_secret_key(&path, None) {
+    match read(None) {
         Ok(key) => return Ok(key),
         Err(e) if !encrypted(&e) => {
             return Err(ConnectError::KeyError(format!(
-                "Could not read the key {}: {e}. OpenSSH and PEM keys are supported (RSA, ECDSA, Ed25519).",
-                path.display()
+                "Could not read the key {label}: {e}. OpenSSH and PEM keys are supported (RSA, ECDSA, Ed25519)."
             )))
         }
         Err(_) => {}
@@ -746,7 +759,7 @@ async fn load_key(
     let mut candidate = k.passphrase.clone().filter(|p| !p.is_empty());
     for round in 0..4 {
         if let Some(pass) = candidate.take() {
-            if let Ok(key) = load_secret_key(&path, Some(&pass)) {
+            if let Ok(key) = read(Some(&pass)) {
                 return Ok(key);
             }
         }
@@ -755,7 +768,7 @@ async fn load_key(
         }
         let _g = WaitGuard::new(waiting);
         let ans = (interaction.prompt)(AuthPrompt {
-            text: format!("Passphrase for the key {}:", path.display()),
+            text: format!("Passphrase for the key {label}:"),
             echo: false,
             kind: PromptKind::Passphrase,
             saved_password_rejected: round > 0
@@ -766,8 +779,7 @@ async fn load_key(
         candidate = Some(ans);
     }
     Err(ConnectError::KeyError(format!(
-        "Wrong passphrase for the key {}.",
-        path.display()
+        "Wrong passphrase for the key {label}."
     )))
 }
 

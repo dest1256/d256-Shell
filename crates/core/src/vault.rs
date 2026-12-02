@@ -112,6 +112,10 @@ pub struct Server {
     /// Passphrase of that key, if the user chose to save it (encrypted with the rest of the vault).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub key_passphrase: String,
+    /// The private key itself (the text of the key file), when the user chose to keep it in the vault: it is then
+    /// encrypted with everything else and `key_path` is empty. Programs older than 1.8 ignore this field.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key_data: String,
     pub created: u64,
     pub updated: u64,
 }
@@ -128,6 +132,7 @@ impl Drop for Server {
     fn drop(&mut self) {
         self.password.zeroize();
         self.key_passphrase.zeroize();
+        self.key_data.zeroize();
     }
 }
 
@@ -455,6 +460,7 @@ mod tests {
             ssh_extra_args: None,
             key_path: None,
             key_passphrase: String::new(),
+            key_data: String::new(),
             created: 1,
             updated: 2,
         }

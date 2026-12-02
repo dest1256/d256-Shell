@@ -291,7 +291,10 @@ h4 { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: u
 /* ---------- copies of the terminal: right column ---------- */
 .side-col { flex: 1 1 0; min-width: 240px; display: flex; background: var(--term-bg); }
 .side-col .panes { flex: 1; }
-.key-box { gap: 6px; } .key-box .row input { flex: 1; } .small { font-size: 11px; }
+.key-box { gap: 6px; } .key-box .row input { flex: 1; }
+.key-box .key-text { width: 100%; resize: vertical; min-height: 64px; font-family: var(--mono, Consolas, monospace); font-size: 11px; box-sizing: border-box; }
+.key-box .key-text:focus { outline: none; border-color: var(--accent); }
+.key-box p:empty { display: none; } .small { font-size: 11px; }
 
 /* ---------- monitor tab: Windows task manager layout ---------- */
 .tm { display: flex; padding: 0; gap: 0; overflow: hidden; flex-direction: row; }
@@ -465,8 +468,7 @@ code.block { display: block; margin: 8px 0; padding: 9px 11px; white-space: pre-
 .lazy .ph { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--muted); min-height: 240px; }
 
 /* ---------- spacing pass (1.7.1): one rhythm for dialogs and the settings panels ---------- */
-.modal > h3, .modal form > h3 { margin: 0 0 6px; }
-.modal p { margin: 0; }
+.modal > h3, .modal form > h3 { margin: 0 0 6px; }.modal p { margin: 0; }
 .set-panel h4 { margin: 18px 0 6px; } .set-panel > h4:first-child { margin-top: 0; }
 .set-panel label { margin-bottom: 10px; } .set-panel label.check { margin: 4px 0 6px; }
 .set-panel .row { gap: 12px; margin-bottom: 4px; }

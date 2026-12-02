@@ -885,7 +885,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         },
       },
       h('span', { class: 'srv-ico' }, iconFor(iconKey('server', s.id), files ? 'upload' : 'terminal', 16)),
-      h('div', { class: 'grow' }, h('div', { class: 'srv-name' }, s.name), h('div', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${s.key_path ? ' ' + t('· key') : ''}`)),
+      h('div', { class: 'grow' }, h('div', { class: 'srv-name' }, s.name), h('div', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${(s.key_path || s.has_key_data) ? ' ' + t('· key') : ''}`)),
       h(
         'div',
         { class: 'srv-actions' },
@@ -927,7 +927,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
             'button',
             { class: 'card-srv', 'data-testid': 'sftp-card', ondblclick: () => void connectServer(s), onclick: () => ((selected = s.id), renderList()) },
             h('span', { class: 'srv-ico big' }, iconFor(iconKey('server', s.id), 'upload', 20)),
-            h('span', { class: 'grow left' }, h('strong', {}, s.name), h('span', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${s.key_path ? ' ' + t('· key') : ''}`)),
+            h('span', { class: 'grow left' }, h('strong', {}, s.name), h('span', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${(s.key_path || s.has_key_data) ? ' ' + t('· key') : ''}`)),
           ),
         );
       }
@@ -960,7 +960,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
           'button',
           { class: 'card-srv', 'data-testid': 'home-card', ondblclick: () => void connectServer(s), onclick: () => ((selected = s.id), renderList()) },
           h('span', { class: 'srv-ico big' }, iconFor(iconKey('server', s.id), 'terminal', 20)),
-          h('span', { class: 'grow left' }, h('strong', {}, s.name), h('span', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${s.key_path ? " " + t("· key") : ""}`)),
+          h('span', { class: 'grow left' }, h('strong', {}, s.name), h('span', { class: 'sub' }, `${s.username}@${s.host}:${s.port}${(s.key_path || s.has_key_data) ? " " + t("· key") : ""}`)),
         ),
       );
     }

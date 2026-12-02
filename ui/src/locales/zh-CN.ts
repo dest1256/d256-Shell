@@ -781,5 +781,11 @@ const catalog: Record<string, string> = {
   "{0} is not connected yet": "“{0}”尚未连接",
   "The connection was not made.": "未能建立连接。",
   "High contrast": "高对比度",
+  "A key is stored in the vault (encrypted). Paste another one to replace it.": "密钥已加密保存在保险库中。粘贴另一个密钥即可替换。",
+  "…or paste the private key here (-----BEGIN … PRIVATE KEY-----)": "…或在此粘贴私钥（-----BEGIN … PRIVATE KEY-----）",
+  "The key is kept inside the program, encrypted with the vault.": "密钥保存在程序内部，与保险库一起加密。",
+  "Read the key from a file and keep it inside the program, encrypted in the vault": "从文件读取密钥，并加密保存在程序的保险库中",
+  "Load into the vault…": "载入保险库…",
+  "The file stays where it is. Or take the key into the program:": "文件保留在原处。或者把密钥放进程序：",
 };
 export default catalog;

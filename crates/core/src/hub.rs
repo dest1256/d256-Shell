@@ -90,7 +90,16 @@ pub struct SessionInfo {
     /// Private key file of this session (key login), and its saved passphrase.
     pub key_path: Option<String>,
     key_passphrase: Option<String>,
+    /// The key itself when it is kept in the vault (the text of the key file).
+    key_data: Option<String>,
     password: Mutex<Option<String>>,
+}
+
+impl SessionInfo {
+    /// Does this session log in with a private key (a file or one kept in the vault)?
+    pub fn has_key(&self) -> bool {
+        self.key_path.is_some() || self.key_data.is_some()
+    }
 }
 
 impl SessionInfo {
@@ -125,6 +134,8 @@ pub struct ConnectArgs {
     /// Private key file and its saved passphrase (key login).
     pub key_path: Option<String>,
     pub key_passphrase: Option<String>,
+    /// The key kept in the vault (used instead of `key_path`).
+    pub key_data: Option<String>,
 }
 
 pub struct ConnectOk {
@@ -156,6 +167,19 @@ pub struct TermContext {
     pub known_hosts: PathBuf,
     /// Executable started by ssh as SSH_ASKPASS (this program in helper mode).
     pub askpass_exe: PathBuf,
+    /// The staging folder of the program: a key kept in the vault gets its private copy there while the terminal is open.
+    pub staging: PathBuf,
+}
+
+/// Removes the folder with a staged copy of a key unless it was handed over to the terminal entry.
+struct KeyDirGuard(Option<PathBuf>);
+
+impl Drop for KeyDirGuard {
+    fn drop(&mut self) {
+        if let Some(d) = self.0.take() {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
 }
 
 struct TermEntry {
@@ -258,6 +282,7 @@ impl Hub {
                     && s.info.port == a.port
                     && s.info.username == a.username
                     && s.info.key_path == a.key_path
+                    && s.info.key_data == a.key_data
                     && s.info.password() == password
                     && s.sftp.as_ref().is_some_and(|c| !c.is_closed())
             })
@@ -288,10 +313,19 @@ impl Hub {
             password: a.password.clone(),
             known_hosts: self.known_hosts.clone(),
             connect_timeout: CONNECT_TIMEOUT,
-            key: a.key_path.clone().map(|path| crate::sftp::KeyAuth {
-                path,
-                passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
-            }),
+            key: match (&a.key_data, &a.key_path) {
+                (Some(d), _) => Some(crate::sftp::KeyAuth {
+                    path: String::new(),
+                    passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
+                    data: Some(d.clone()),
+                }),
+                (None, Some(path)) => Some(crate::sftp::KeyAuth {
+                    path: path.clone(),
+                    passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
+                    data: None,
+                }),
+                _ => None,
+            },
         };
         let interaction = self.interaction(&a.attempt);
         let res = self.rt.block_on(async {
@@ -330,6 +364,7 @@ impl Hub {
             password: Mutex::new(a.password.filter(|p| !p.is_empty())),
             key_path: a.key_path,
             key_passphrase: a.key_passphrase.filter(|p| !p.is_empty()),
+            key_data: a.key_data.filter(|d| !d.is_empty()),
         });
         // Leftover temporary files of an earlier, dead session of the same server are cleaned by this one.
         if let Some(new_conn) = &sftp {
@@ -751,10 +786,20 @@ impl Hub {
             .get(session_id)
             .map(|s| s.info.clone())
             .ok_or_else(|| api_err("no_session", "The session is closed."))?;
-        // key login: check the file first, so that a wrong path is explained here and not as an ssh error in the terminal
-        let identity = match &info.key_path {
-            Some(p) => Some(crate::keyfile::check(p).map_err(|m| api_err("key_error", m))?),
-            None => None,
+        let term_id = new_id();
+        // key login: check the file first, so that a wrong path is explained here and not as an ssh error in the terminal.
+        // A key kept in the vault is written to a private file for this terminal only; the guard removes it when
+        // this function fails, the terminal entry removes it when the terminal closes.
+        let mut key_dir = KeyDirGuard(None);
+        let identity = match (&info.key_data, &info.key_path) {
+            (Some(d), _) => {
+                let f = crate::keyfile::stage(&ctx.staging, d, &term_id)
+                    .map_err(|e| api_err("key_error", format!("Could not prepare the key: {e}")))?;
+                key_dir.0 = f.parent().map(PathBuf::from);
+                Some(f)
+            }
+            (None, Some(p)) => Some(crate::keyfile::check(p).map_err(|m| api_err("key_error", m))?),
+            _ => None,
         };
         let args = build_args(
             &SshTarget {
@@ -768,7 +813,6 @@ impl Hub {
         )
         .map_err(|e| api_err("invalid_args", e.0))?;
 
-        let term_id = new_id();
         let mut env: Vec<(String, String)> = Vec::new();
         let mut expect_password = None;
         let mut server = None;
@@ -822,7 +866,7 @@ impl Hub {
                 session,
                 ssh_session: session_id.to_string(),
                 _askpass: server,
-                cleanup: None,
+                cleanup: key_dir.0.take(),
             }),
         );
         Ok(term_id)

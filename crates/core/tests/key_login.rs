@@ -18,6 +18,16 @@ fn key(name: &str, passphrase: Option<&str>) -> KeyAuth {
     KeyAuth {
         path: format!("{KEYS}/{name}"),
         passphrase: passphrase.map(str::to_string),
+        data: None,
+    }
+}
+
+/// The same key, but as the text that the vault keeps (no file path involved).
+fn key_text(name: &str, passphrase: Option<&str>) -> KeyAuth {
+    KeyAuth {
+        path: String::new(),
+        passphrase: passphrase.map(str::to_string),
+        data: Some(std::fs::read_to_string(format!("{KEYS}/{name}")).unwrap()),
     }
 }
 
@@ -103,6 +113,47 @@ async fn encrypted_key_uses_the_saved_passphrase_or_asks_for_it() {
     .await;
     r.expect("saved was wrong, typed is right").close().await;
     assert!(calls.prompts.lock().unwrap()[0].saved_password_rejected);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_kept_as_text_in_the_vault_logs_in_like_a_file() {
+    need_servers!();
+    for name in ["id_ed25519", "id_rsa", "id_rsa_pem", "id_ecdsa"] {
+        let (r, calls) = connect("sshd-key", Some(key_text(name, None)), None, |_| None).await;
+        let c = r.unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert!(calls.prompts.lock().unwrap().is_empty(), "{name}");
+        c.close().await;
+    }
+    // an encrypted one: the saved passphrase works, a typed one works, the question names no file
+    let (r, calls) = connect(
+        "sshd-key",
+        Some(key_text("id_enc", Some("keypass"))),
+        None,
+        |_| None,
+    )
+    .await;
+    r.expect("saved passphrase").close().await;
+    assert!(calls.prompts.lock().unwrap().is_empty());
+    let (r, calls) = connect("sshd-key", Some(key_text("id_enc", None)), None, |_| {
+        Some("keypass".into())
+    })
+    .await;
+    r.expect("typed passphrase").close().await;
+    {
+        let asked = calls.prompts.lock().unwrap();
+        assert!(
+            asked[0].text.contains("stored in the vault"),
+            "{}",
+            asked[0].text
+        );
+    }
+    // a text that is not a key is explained, not tried on the server
+    let mut bad = key_text("id_ed25519", None);
+    bad.data = Some(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nnonsense\n-----END OPENSSH PRIVATE KEY-----\n".into(),
+    );
+    let (r, _) = connect("sshd-key", Some(bad), None, |_| None).await;
+    assert!(matches!(r, Err(ConnectError::KeyError(_))));
 }
 
 #[tokio::test(flavor = "multi_thread")]

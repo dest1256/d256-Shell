@@ -691,6 +691,83 @@ fn key_login_in_the_terminal_needs_neither_password_nor_questions() {
 }
 
 #[test]
+fn a_key_kept_in_the_vault_works_in_the_terminal_is_encrypted_and_leaves_no_file_behind() {
+    need_servers!();
+    let svc = service("tl-key-vault", ASKPASS_EXE);
+    let text = std::fs::read_to_string("/testkeys/id_ed25519").unwrap();
+    // the server form pastes the text with Windows line ends: it is normalised when it is saved
+    let pasted = text.replace('\n', "\r\n");
+    let sid = svc
+        .call(
+            "save_server",
+            json!({"name": "vk", "host": "sshd-key", "port": 22, "username": USER,
+                   "password": "", "key_data": pasted}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // the UI never gets the key back, only the fact that there is one; no path is involved
+    let list = svc.call("list_servers", json!({})).unwrap();
+    let s = &list.as_array().unwrap()[0];
+    assert_eq!(s["has_key_data"], json!(true), "{s}");
+    assert!(s["key_path"].is_null(), "{s}");
+    assert!(
+        !s.to_string().contains("PRIVATE KEY"),
+        "the key leaked: {s}"
+    );
+    // the vault file holds it only encrypted
+    let prefix = format!("d256shell-it-tl-key-vault-{}-", std::process::id());
+    let root = std::fs::read_dir(std::env::temp_dir())
+        .unwrap()
+        .flatten()
+        .find(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+        .expect("the data folder of this test")
+        .path();
+    let vault = std::fs::read(root.join("vault.bin")).unwrap();
+    assert!(
+        !String::from_utf8_lossy(&vault).contains("OPENSSH PRIVATE KEY")
+            && !String::from_utf8_lossy(&vault).contains("b3BlbnNzaC1rZXk"),
+        "the key is in the vault in plain text"
+    );
+    // login: SFTP and the terminal use the key, no password
+    let before = log_count("sshd-key", &["Accepted publickey"]);
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let (mut t, _) = Term::open(&svc, &session);
+    let at = t.expect(READY, 0, T);
+    t.send("echo vault-key-$((20+22))\r");
+    t.expect("vault-key-42", at, T);
+    assert_eq!(log_count("sshd-key", &["Accepted publickey"]) - before, 2);
+    // ssh got a private file (mode 600) that is in the staging folder of the program, and it is gone when the terminal closes
+    let cmdline = std::fs::read(format!("/proc/{}/cmdline", svc.term_pid(&t.id).unwrap())).unwrap();
+    let cmd = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+    let file = cmd
+        .split(" -i ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        file.starts_with(&format!("{}/staging/keys-", root.display())),
+        "in the staging folder of the program, not in the system temp: {file}"
+    );
+    assert!(std::path::Path::new(&file).is_file(), "{file}");
+    svc.call("term_close", json!({"term_id": t.id})).unwrap();
+    assert!(
+        !std::path::Path::new(&file).exists(),
+        "{file} is still there"
+    );
+    // a pasted text that is not a private key is refused when saving
+    let e = svc
+        .call(
+            "save_server",
+            json!({"name": "bad", "host": "h", "port": 22, "username": "u", "key_data": "hello"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "key_error", "{e:?}");
+}
+
+#[test]
 fn encrypted_key_in_the_terminal_uses_the_saved_passphrase_once_otherwise_asks() {
     need_servers!();
     // saved passphrase: the user is not bothered (SFTP and terminal)

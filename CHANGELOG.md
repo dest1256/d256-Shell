@@ -2,6 +2,17 @@
 
 The versioning scheme is described in [VERSIONING.md](VERSIONING.md).
 
+## 1.8.0 — 2026-12-02
+A private key can be kept inside the program, encrypted in the vault.
+
+**Added**
+- **The key in the vault.** In the server form (new or edit) the key can be **pasted** into the new text field or **read from a file** with “Load into the vault…”. The text of the key is stored in `vault.bin` together with the passwords and is encrypted with the master password; the file on disk is not needed any more (it can be deleted). The form never shows a stored key again (it says that one is stored; paste another to replace it; unticking “Use a private key” removes it). A key file chosen with “Browse…” still works as before (only the path is stored); a path and a pasted key never mix. The text is checked when saved (PuTTY `.ppk`, a public key and anything that is not a private key are explained); line ends and the final newline are fixed.
+- “Test connection” uses a pasted key, or the stored one.
+
+**Notes**
+- SFTP reads the key from memory. The `ssh` program of a terminal needs a file, so the key is written to a private file **in the staging folder of the program** (`data/staging/`, mode 600; on Windows the access is limited to your user) when a terminal of that server starts and **removed when the terminal closes**; what is left after a crash is removed at the next start and at exit. Nothing is written to the system temporary folder.
+- Older programs ignore the new vault field (`key_data`); a vault written by this version opens in older ones, without the key.
+
 ## 1.7.1 — 2026-12-02
 **Fixed**
 - **The Settings window: the buttons “Cancel / Save” floated over the list of colour schemes** (a long tab squeezed the form over its own button row). The window now has a fixed title, a fixed tab strip, a body that scrolls and a fixed button row, at any window size and on every tab; it is wider (700 px) for the cards. A test checks every tab at two window sizes.

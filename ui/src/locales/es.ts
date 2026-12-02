@@ -781,5 +781,11 @@ const catalog: Record<string, string> = {
   "{0} is not connected yet": "«{0}» aún no está conectada",
   "The connection was not made.": "No se realizó la conexión.",
   "High contrast": "Alto contraste",
+  "A key is stored in the vault (encrypted). Paste another one to replace it.": "Hay una clave guardada en la bóveda (cifrada). Pegue otra para reemplazarla.",
+  "…or paste the private key here (-----BEGIN … PRIVATE KEY-----)": "…o pegue aquí la clave privada (-----BEGIN … PRIVATE KEY-----)",
+  "The key is kept inside the program, encrypted with the vault.": "La clave se guarda dentro del programa, cifrada junto con la bóveda.",
+  "Read the key from a file and keep it inside the program, encrypted in the vault": "Leer la clave de un archivo y guardarla dentro del programa, cifrada en la bóveda",
+  "Load into the vault…": "Cargar en la bóveda…",
+  "The file stays where it is. Or take the key into the program:": "El archivo se queda donde está. O traiga la clave al programa:",
 };
 export default catalog;

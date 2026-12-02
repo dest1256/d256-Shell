@@ -781,5 +781,11 @@ const catalog: Record<string, string> = {
   "{0} is not connected yet": "„{0}“ ist noch nicht verbunden",
   "The connection was not made.": "Die Verbindung kam nicht zustande.",
   "High contrast": "Hoher Kontrast",
+  "A key is stored in the vault (encrypted). Paste another one to replace it.": "Ein Schlüssel ist im Tresor gespeichert (verschlüsselt). Fügen Sie einen anderen ein, um ihn zu ersetzen.",
+  "…or paste the private key here (-----BEGIN … PRIVATE KEY-----)": "…oder fügen Sie den privaten Schlüssel hier ein (-----BEGIN … PRIVATE KEY-----)",
+  "The key is kept inside the program, encrypted with the vault.": "Der Schlüssel liegt im Programm, zusammen mit dem Tresor verschlüsselt.",
+  "Read the key from a file and keep it inside the program, encrypted in the vault": "Den Schlüssel aus einer Datei lesen und im Programm verschlüsselt im Tresor speichern",
+  "Load into the vault…": "In den Tresor laden …",
+  "The file stays where it is. Or take the key into the program:": "Die Datei bleibt, wo sie ist. Oder übernehmen Sie den Schlüssel ins Programm:",
 };
 export default catalog;

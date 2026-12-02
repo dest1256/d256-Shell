@@ -61,6 +61,8 @@ pub struct ServerView {
     pub has_password: bool,
     pub key_path: Option<String>,
     pub has_key_passphrase: bool,
+    /// The private key is kept in the vault (never sent to the UI).
+    pub has_key_data: bool,
 }
 
 impl From<&Server> for ServerView {
@@ -77,6 +79,7 @@ impl From<&Server> for ServerView {
             has_password: !s.password.is_empty(),
             key_path: s.key_path.clone(),
             has_key_passphrase: !s.key_passphrase.is_empty(),
+            has_key_data: !s.key_data.is_empty(),
         }
     }
 }
@@ -98,6 +101,9 @@ struct ServerInput {
     key_path: Option<String>,
     /// `None` keeps the stored passphrase (edit), `Some("")` clears it.
     key_passphrase: Option<String>,
+    /// The text of a private key to keep in the vault (encrypted). `None` keeps the stored one (edit),
+    /// `Some("")` removes it. Setting a `key_path` replaces a stored key.
+    key_data: Option<String>,
 }
 
 pub struct Service {
@@ -257,6 +263,7 @@ impl Service {
             mode,
             known_hosts: self.dirs.known_hosts(),
             askpass_exe: self.askpass_exe.clone(),
+            staging: self.dirs.staging(),
         };
         let term_id = self
             .hub
@@ -375,14 +382,40 @@ impl Service {
                         .map(|s| s.password.clone())))
                 })
             }
+            "key_read" => {
+                // the text of a private key file, for the server form (it is stored only when the form is saved)
+                let path = need("path")?;
+                let p = crate::keyfile::check(&path).map_err(|m| ApiError::new("key_error", m))?;
+                let len = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+                if len > crate::keyfile::MAX_KEY_TEXT as u64 {
+                    return Err(ApiError::new(
+                        "key_error",
+                        "This is not a private key file: it is too large.",
+                    ));
+                }
+                let text = std::fs::read_to_string(&p).map_err(|e| {
+                    ApiError::new("key_error", format!("Could not read the key: {e}"))
+                })?;
+                let text =
+                    crate::keyfile::check_text(&text).map_err(|m| ApiError::new("key_error", m))?;
+                Ok(json!(text))
+            }
             "save_server" => {
                 let input: ServerInput = serde_json::from_value(params.clone())
                     .map_err(|e| ApiError::new("invalid", e.to_string()))?;
                 validate(&input)?;
                 let id_new = new_id()?;
+                // a pasted key is checked (and its line ends fixed) before the vault is touched
+                let mut input = input;
+                let new_key = match input.key_data.take() {
+                    Some(d) if !d.trim().is_empty() => Some(
+                        crate::keyfile::check_text(&d)
+                            .map_err(|m| ApiError::new("key_error", m))?,
+                    ),
+                    other => other.map(|_| String::new()),
+                };
                 self.with_vault(|v| {
                     let t = now();
-                    let mut input = input;
                     let idx = input
                         .id
                         .as_ref()
@@ -405,10 +438,20 @@ impl Service {
                     let old_pp = idx
                         .map(|i| v.data.servers[i].key_passphrase.clone())
                         .unwrap_or_default();
-                    let key_passphrase = match (&key_path, input.key_passphrase.take()) {
-                        (None, _) => String::new(),
-                        (Some(_), Some(p)) => p,
-                        (Some(_), None) => old_pp,
+                    // the key: a file (path only) or the text kept in the vault, never both
+                    let old_data = idx
+                        .map(|i| v.data.servers[i].key_data.clone())
+                        .unwrap_or_default();
+                    let key_data = match new_key {
+                        _ if key_path.is_some() => String::new(),
+                        Some(d) => d,
+                        None => old_data,
+                    };
+                    let has_key = key_path.is_some() || !key_data.is_empty();
+                    let key_passphrase = match (has_key, input.key_passphrase.take()) {
+                        (false, _) => String::new(),
+                        (true, Some(p)) => p,
+                        (true, None) => old_pp,
                     };
                     let s = Server {
                         id: id.clone(),
@@ -426,6 +469,7 @@ impl Service {
                         ssh_extra_args: norm(input.ssh_extra_args),
                         key_path,
                         key_passphrase,
+                        key_data,
                         created,
                         updated: t,
                     };
@@ -771,42 +815,56 @@ impl Service {
         let attempt =
             s("attempt").ok_or_else(|| ApiError::new("invalid", "Missing parameter attempt"))?;
         let server_id = s("server_id");
-        let (name, host, port, user, saved, extra_args, saved_key, saved_key_pp) = match &server_id
-        {
-            Some(id) => self
-                .with_vault(|v| {
-                    Ok(v.data.servers.iter().find(|x| &x.id == id).map(|x| {
-                        (
-                            x.name.clone(),
-                            x.host.clone(),
-                            x.port,
-                            x.username.clone(),
-                            x.password.clone(),
-                            x.ssh_extra_args.clone().unwrap_or_default(),
-                            x.key_path.clone(),
-                            x.key_passphrase.clone(),
-                        )
-                    }))
-                })?
-                .ok_or_else(|| ApiError::new("not_found", "Server not found."))?,
-            None => {
-                let host = s("host").unwrap_or_default();
-                let user = s("username").unwrap_or_default();
-                let port = params.get("port").and_then(Value::as_u64).unwrap_or(22) as u16;
-                (
-                    format!("{user}@{host}"),
-                    host,
-                    port,
-                    user,
-                    String::new(),
-                    String::new(),
-                    None,
-                    String::new(),
-                )
+        let (name, host, port, user, saved, extra_args, saved_key, saved_key_pp, saved_key_data) =
+            match &server_id {
+                Some(id) => self
+                    .with_vault(|v| {
+                        Ok(v.data.servers.iter().find(|x| &x.id == id).map(|x| {
+                            (
+                                x.name.clone(),
+                                x.host.clone(),
+                                x.port,
+                                x.username.clone(),
+                                x.password.clone(),
+                                x.ssh_extra_args.clone().unwrap_or_default(),
+                                x.key_path.clone(),
+                                x.key_passphrase.clone(),
+                                x.key_data.clone(),
+                            )
+                        }))
+                    })?
+                    .ok_or_else(|| ApiError::new("not_found", "Server not found."))?,
+                None => {
+                    let host = s("host").unwrap_or_default();
+                    let user = s("username").unwrap_or_default();
+                    let port = params.get("port").and_then(Value::as_u64).unwrap_or(22) as u16;
+                    (
+                        format!("{user}@{host}"),
+                        host,
+                        port,
+                        user,
+                        String::new(),
+                        String::new(),
+                        None,
+                        String::new(),
+                        String::new(),
+                    )
+                }
+            };
+        // a key given with the request (quick connect, or testing a key before saving it) wins over the saved one;
+        // a path and a pasted key never mix: whichever came with the request replaces the saved one
+        let given_path = s("key_path").filter(|k| !k.trim().is_empty());
+        let given_data = match s("key_data").filter(|k| !k.trim().is_empty()) {
+            Some(d) => {
+                Some(crate::keyfile::check_text(&d).map_err(|m| ApiError::new("key_error", m))?)
             }
+            None => None,
         };
-        // a key given with the request (quick connect, or testing a key before saving it) wins over the saved one
-        let key_path = s("key_path").filter(|k| !k.trim().is_empty()).or(saved_key);
+        let (key_path, key_data) = match (given_path, given_data) {
+            (Some(p), _) => (Some(p), None),
+            (None, Some(d)) => (None, Some(d)),
+            (None, None) => (saved_key, Some(saved_key_data).filter(|d| !d.is_empty())),
+        };
         let key_passphrase = s("key_passphrase").or(if saved_key_pp.is_empty() {
             None
         } else {
@@ -828,6 +886,7 @@ impl Service {
             extra_args,
             key_path,
             key_passphrase,
+            key_data,
         })?;
         let (session_id, home) = (ok.session_id.clone(), ok.home.clone());
         if flag("save_password") {

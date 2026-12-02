@@ -781,5 +781,11 @@ const catalog: Record<string, string> = {
   "{0} is not connected yet": "«{0}» ещё не подключена",
   "The connection was not made.": "Подключение не выполнено.",
   "High contrast": "Высокая контрастность",
+  "A key is stored in the vault (encrypted). Paste another one to replace it.": "Ключ хранится в хранилище (в зашифрованном виде). Вставьте другой, чтобы заменить его.",
+  "…or paste the private key here (-----BEGIN … PRIVATE KEY-----)": "…или вставьте приватный ключ сюда (-----BEGIN … PRIVATE KEY-----)",
+  "The key is kept inside the program, encrypted with the vault.": "Ключ хранится внутри программы, зашифрованный вместе с хранилищем.",
+  "Read the key from a file and keep it inside the program, encrypted in the vault": "Прочитать ключ из файла и хранить его внутри программы, зашифрованным в хранилище",
+  "Load into the vault…": "Загрузить в хранилище…",
+  "The file stays where it is. Or take the key into the program:": "Файл остаётся на месте. Или перенесите ключ в программу:",
 };
 export default catalog;

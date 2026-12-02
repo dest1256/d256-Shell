@@ -40,6 +40,8 @@ export interface ConnectParams {
   test_only?: boolean;
   key_path?: string;
   key_passphrase?: string;
+  /** The text of a private key (a pasted one or one read from a file): used instead of key_path. */
+  key_data?: string;
 }
 
 export interface Connected {
@@ -85,6 +87,8 @@ export interface ServerView {
   has_password: boolean;
   key_path: string | null;
   has_key_passphrase: boolean;
+  /** The private key is kept (encrypted) in the vault. */
+  has_key_data: boolean;
 }
 
 export interface ServerInput {
@@ -102,6 +106,8 @@ export interface ServerInput {
   key_path?: string;
   /** omitted = keep the stored passphrase, empty = clear it */
   key_passphrase?: string;
+  /** The text of a private key to keep in the vault: omitted = keep the stored one, empty = remove it. */
+  key_data?: string;
 }
 
 export interface Settings {
@@ -193,6 +199,8 @@ export const api = {
   changeMaster: (old: string, nw: string) => call<object>('change_master', { old, new: nw }),
   listServers: () => call<ServerView[]>('list_servers'),
   getPassword: (id: string) => call<string | null>('get_password', { id }),
+  /** The text of a private key file (checked), to put into the server form. */
+  keyRead: (path: string) => call<string>('key_read', { path }),
   saveServer: (s: ServerInput) => call<{ id: string }>('save_server', { ...s }),
   duplicateServer: (id: string) => call<{ id: string } | null>('duplicate_server', { id }),
   deleteServer: (id: string) => call<object>('delete_server', { id }),

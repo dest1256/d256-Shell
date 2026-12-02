@@ -1,6 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
 import { Bridge, startBridge } from '../fixtures';
-import { acceptHostKey, createVault } from '../helpers';
+import * as fs from 'node:fs';
+import { acceptHostKey, createVault, rpc } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -49,6 +50,47 @@ test('key login without a password: SFTP and terminal, a key marker in the list'
   await page.keyboard.type('echo via-key-$((40+2))');
   await page.keyboard.press('Enter');
   await expect.poll(() => text(page)).toContain('via-key-42');
+});
+
+test('a key pasted into the form is kept in the vault: logs in, is never shown again, is replaced or removed from the form', async ({ page }) => {
+  await start(page);
+  const keyText = fs.readFileSync('/testkeys/id_ed25519', 'utf8');
+  // the file reader of the form returns the checked text of a key file; a wrong file is explained
+  expect(String(await rpc(bridge.url, 'key_read', { path: '/testkeys/id_ed25519' }))).toContain('PRIVATE KEY');
+  await expect(rpc(bridge.url, 'key_read', { path: '/testkeys/id_putty.ppk' })).rejects.toThrow(/PuTTY/);
+  await page.getByTestId('add').click();
+  await page.getByTestId('f-name').fill('Pasted');
+  await page.getByTestId('f-host').fill('sshd-key');
+  await page.getByTestId('f-user').fill('tester');
+  await page.getByTestId('f-usekey').check();
+  await page.getByTestId('f-keytext').fill('this is not a key');
+  await page.getByTestId('form-save').click();
+  await expect(page.getByTestId('form-error')).toContainText('not a private key'); // refused, nothing saved
+  await page.getByTestId('f-keytext').fill(keyText);
+  await page.screenshot({ path: 'screenshots/103-server-key-vault.png' });
+  await page.getByTestId('form-save').click();
+  await expect(page.getByTestId('server-item').filter({ hasText: 'Pasted' })).toContainText('· key');
+  // the form of a saved server does not show the key; it says that one is stored
+  await page.getByTestId('server-item').first().hover();
+  await page.getByTestId('server-item').first().getByTestId('edit').click();
+  await expect(page.getByTestId('f-usekey')).toBeChecked();
+  await expect(page.getByTestId('key-stored-note')).toContainText('kept inside the program');
+  await expect(page.getByTestId('f-keytext')).toHaveValue('');
+  await expect(page.getByTestId('f-keytext')).toHaveAttribute('placeholder', /stored in the vault/);
+  await page.getByTestId('form-cancel').click();
+  const list = (await rpc(bridge.url, 'list_servers')) as { has_key_data: boolean; key_path: string | null }[];
+  expect(list[0]).toMatchObject({ has_key_data: true, key_path: null });
+  expect(JSON.stringify(list)).not.toContain('PRIVATE KEY');
+  // login: neither a password nor a passphrase is asked for, the terminal works
+  await page.getByTestId('server-item').first().dblclick();
+  await acceptHostKey(page);
+  await expect(page.getByTestId('prompt-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('path-input')).toHaveValue('/home/tester');
+  await page.getByTestId('terminal').click();
+  await expect.poll(() => text(page), { timeout: 20_000 }).toMatch(/\$ $/m);
+  await page.keyboard.type('echo vault-$((40+2))');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => text(page)).toContain('vault-42');
 });
 
 test('key with a passphrase: a saved one is not asked for, an unsaved one is asked for and masked', async ({ page }) => {

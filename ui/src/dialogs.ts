@@ -46,18 +46,41 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
     );
     // private key login (like "Use private key" in MobaXterm): a checkbox, the key file and, if wanted, its passphrase
     const useKey = h('input', { type: 'checkbox', 'data-testid': 'f-usekey' }) as HTMLInputElement;
-    useKey.checked = !!existing?.key_path;
+    useKey.checked = !!existing?.key_path || !!existing?.has_key_data;
     const keyPath = h('input', { id: 'f-keypath', type: 'text', 'data-testid': 'f-keypath', value: existing?.key_path ?? '', spellcheck: 'false', placeholder: t('Private key file (id_ed25519, id_rsa, *.pem)'), autocomplete: 'off' }) as HTMLInputElement;
     const keyPass = h('input', { id: 'f-keypass', type: 'password', 'data-testid': 'f-keypass', autocomplete: 'new-password', placeholder: existing?.has_key_passphrase ? t('•••••••• (do not change)') : t('Key passphrase (optional)') }) as HTMLInputElement;
+    // the key can also live inside the program: its text is kept encrypted in the vault (never shown again)
+    const keyText = h('textarea', { id: 'f-keytext', 'data-testid': 'f-keytext', class: 'key-text', rows: '4', spellcheck: 'false', autocomplete: 'off', placeholder: existing?.has_key_data ? t('A key is stored in the vault (encrypted). Paste another one to replace it.') : t('…or paste the private key here (-----BEGIN … PRIVATE KEY-----)') }) as HTMLTextAreaElement;
+    const keyNote = h('p', { class: 'muted small', 'data-testid': 'key-stored-note' }, existing?.has_key_data ? t('The key is kept inside the program, encrypted with the vault.') : '');
+    keyText.addEventListener('input', () => {
+      if (keyText.value.trim()) keyPath.value = ''; // a file and a pasted key never mix
+    });
+    keyPath.addEventListener('input', () => {
+      if (keyPath.value.trim()) keyText.value = '';
+    });
     const browse = h('button', { type: 'button', class: 'btn', 'data-testid': 'f-keybrowse', onclick: async () => {
       const [p] = await native.pick('files');
       if (p) {
         keyPath.value = p;
+        keyText.value = '';
         useKey.checked = true;
         syncKey();
       }
     } }, t('Browse…'));
-    const keyBox = h('div', { class: 'col key-box', 'data-testid': 'key-box' }, h('div', { class: 'row' }, keyPath, browse), keyPass, h('p', { class: 'muted small' }, t('PuTTY files (.ppk) are not supported: export the key to OpenSSH format. The password, if given, is used only if the server rejects the key.')));
+    const load = h('button', { type: 'button', class: 'btn', 'data-testid': 'f-keyload', title: t('Read the key from a file and keep it inside the program, encrypted in the vault'), onclick: async () => {
+      const [p] = await native.pick('files');
+      if (!p) return;
+      err.textContent = '';
+      try {
+        keyText.value = await api.keyRead(p);
+        keyPath.value = '';
+        useKey.checked = true;
+        syncKey();
+      } catch (e) {
+        err.textContent = errText(e);
+      }
+    } }, t('Load into the vault…'));
+    const keyBox = h('div', { class: 'col key-box', 'data-testid': 'key-box' }, h('div', { class: 'row' }, keyPath, browse), h('div', { class: 'row' }, h('span', { class: 'muted small grow' }, t('The file stays where it is. Or take the key into the program:')), load), keyText, keyNote, keyPass, h('p', { class: 'muted small' }, t('PuTTY files (.ppk) are not supported: export the key to OpenSSH format. The password, if given, is used only if the server rejects the key.')));
     const syncKey = () => (keyBox.style.display = useKey.checked ? '' : 'none');
     useKey.addEventListener('change', syncKey);
     syncKey();
@@ -79,6 +102,8 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
           // unchecked = no key (the saved passphrase is dropped by the backend)
           key_path: useKey.checked ? keyPath.value.trim() : '',
           key_passphrase: useKey.checked && keyPass.value !== '' ? keyPass.value : undefined,
+          // a pasted / loaded key goes into the vault; no key or a file path removes a stored one; otherwise it stays
+          key_data: !useKey.checked || keyPath.value.trim() ? '' : keyText.value.trim() ? keyText.value : undefined,
         });
         close(true);
       } catch (e) {
@@ -116,7 +141,9 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
               const port = Number(val('f-port'));
               if (!host || !username || !port) return void (err.textContent = t('Fill in the address, port and user.'));
               const password = pwInput.value || (existing ? ((await api.getPassword(existing.id).catch(() => null)) ?? '') : '');
-              const r = await connectFlow({ label: `${username}@${host}`, host, port, username, password: password || undefined, testOnly: true, keyPath: useKey.checked ? keyPath.value.trim() : undefined, keyPassphrase: useKey.checked && keyPass.value ? keyPass.value : undefined });
+              // a key kept in the vault is used from the vault when nothing new was typed
+              const stored = useKey.checked && !!existing?.has_key_data && !keyText.value.trim() && !keyPath.value.trim();
+              const r = await connectFlow({ label: `${username}@${host}`, host, port, username, password: password || undefined, testOnly: true, serverId: stored ? existing!.id : undefined, keyPath: useKey.checked ? keyPath.value.trim() : undefined, keyData: useKey.checked && keyText.value.trim() ? keyText.value : undefined, keyPassphrase: useKey.checked && keyPass.value ? keyPass.value : undefined });
               if (r) toast(t('Connection successful: {0}@{1}', username, host));
             },
           },
