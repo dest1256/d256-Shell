@@ -759,7 +759,7 @@ const catalog: Record<string, string> = {
   "The tabs, the panels and the accent follow the colours of the chosen scheme.": "Les onglets, les panneaux et l’accent suivent les couleurs du jeu choisi.",
   "Offer to compress folders and many files into one tar.gz before sending": "Proposer de compresser dossiers et nombreux fichiers en un tar.gz avant l’envoi",
   "Compress before sending?": "Compresser avant l’envoi ?",
-  "{0} folders and {1} files will be sent.": "{0} dossiers et {1} fichiers seront envoyés.",
+  "Folders: {0}, files: {1}.": "Dossiers : {0}, fichiers : {1}.",
   "They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.": "Ils peuvent être regroupés dans un tar.gz sur cet ordinateur, envoyés en un seul fichier et décompressés par une commande saisie dans le terminal de ce serveur (vous la voyez et la confirmez). Des milliers de petits fichiers passent bien plus vite ainsi.",
   "Do not offer again (it can be switched on in Settings)": "Ne plus proposer (réactivable dans les Réglages)",
   "Send the files one by one": "Envoyer les fichiers un par un",

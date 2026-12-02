@@ -759,7 +759,7 @@ const catalog: Record<string, string> = {
   "The tabs, the panels and the accent follow the colours of the chosen scheme.": "Вкладки, панели и акцент берут цвета выбранной схемы.",
   "Offer to compress folders and many files into one tar.gz before sending": "Предлагать сжимать папки и много файлов в один tar.gz перед отправкой",
   "Compress before sending?": "Сжать перед отправкой?",
-  "{0} folders and {1} files will be sent.": "Будет отправлено папок: {0}, файлов: {1}.",
+  "Folders: {0}, files: {1}.": "Папок: {0}, файлов: {1}.",
   "They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.": "Их можно упаковать в один tar.gz на этом компьютере, отправить одним файлом и распаковать командой, которая набирается в терминале этого сервера (вы её видите и подтверждаете). Тысячи мелких файлов так идут намного быстрее.",
   "Do not offer again (it can be switched on in Settings)": "Больше не предлагать (можно включить в настройках)",
   "Send the files one by one": "Отправить файлы по одному",

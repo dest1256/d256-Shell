@@ -759,7 +759,7 @@ const catalog: Record<string, string> = {
   "The tabs, the panels and the accent follow the colours of the chosen scheme.": "タブ、パネル、アクセントは選んだ配色の色に従います。",
   "Offer to compress folders and many files into one tar.gz before sending": "送信前にフォルダーや多数のファイルを 1 つの tar.gz にまとめることを提案する",
   "Compress before sending?": "送信前に圧縮しますか？",
-  "{0} folders and {1} files will be sent.": "{0} 個のフォルダーと {1} 個のファイルを送信します。",
+  "Folders: {0}, files: {1}.": "フォルダー：{0}、ファイル：{1}。",
   "They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.": "このコンピューターで 1 つの tar.gz にまとめ、1 つのファイルとして送信し、このサーバーのターミナルに入力するコマンドで展開できます（コマンドは表示され、確認を求められます）。小さなファイルが何千もある場合、この方法のほうがはるかに速くなります。",
   "Do not offer again (it can be switched on in Settings)": "今後は提案しない（設定で再度オンにできます）",
   "Send the files one by one": "ファイルを 1 つずつ送信",

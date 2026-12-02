@@ -646,7 +646,7 @@ export class SftpManager {
         'div',
         { role: 'dialog', 'data-testid': 'archive-dialog' },
         h('h3', {}, t('Compress before sending?')),
-        h('p', {}, t('{0} folders and {1} files will be sent.', n(c.dirs), n(c.files))),
+        h('p', {}, t('Folders: {0}, files: {1}.', n(c.dirs), n(c.files))),
         h('p', { class: 'muted' }, t('They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.')),
         h('label', { class: 'check' }, never, ' ' + t('Do not offer again (it can be switched on in Settings)')),
         h('div', { class: 'row end wrap' }, h('button', { type: 'button', 'data-testid': 'archive-cancel', onclick: () => pick('cancel') }, t('Cancel')), h('button', { type: 'button', 'data-testid': 'archive-plain', onclick: () => pick('plain') }, t('Send the files one by one')), h('button', { type: 'button', class: 'primary', 'data-testid': 'archive-yes', onclick: () => pick('archive') }, t('Compress and send'))),

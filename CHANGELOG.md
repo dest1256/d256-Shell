@@ -2,6 +2,12 @@
 
 The versioning scheme is described in [VERSIONING.md](VERSIONING.md).
 
+## 1.7.1 — 2026-12-02
+**Fixed**
+- **The Settings window: the buttons “Cancel / Save” floated over the list of colour schemes** (a long tab squeezed the form over its own button row). The window now has a fixed title, a fixed tab strip, a body that scrolls and a fixed button row, at any window size and on every tab; it is wider (700 px) for the cards. A test checks every tab at two window sizes.
+- **Spacing:** one rhythm for the settings panels (headings, check boxes, notes, buttons), for the dialog titles and texts, wider dialogs for “Compress before sending?”, the unpack command and the restart question (the buttons no longer wrap onto a second line), a quieter header of the two panes of the SFTP manager.
+- The compression offer says “Folders: N, files: M.” instead of the clumsy “1 folders and 0 files will be sent”.
+
 ## 1.7.0 — 2026-12-02
 Themes for the program and the terminal, remembered tabs, folders sent as one archive.
 

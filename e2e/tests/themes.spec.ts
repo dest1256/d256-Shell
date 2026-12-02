@@ -92,3 +92,30 @@ test('the program can take its colours from the terminal scheme, or follow the s
   await page.emulateMedia({ colorScheme: 'light' });
   await expect.poll(() => cssVar(page, '--chrome')).toBe('#f3f3f3'); // follows while the program runs
 });
+
+test('the settings window: the title, the tabs and the buttons stay in place, only the body scrolls (any window size, any tab)', async ({ page }) => {
+  await start(page);
+  for (const size of [{ width: 1200, height: 800 }, { width: 760, height: 520 }]) {
+    await page.setViewportSize(size);
+    await openSettings(page, 'general');
+    for (const tab of ['general', 'appearance', 'terminal', 'files', 'monitor', 'security', 'about']) {
+      await page.getByTestId(`settings-tab-${tab}`).click();
+      const m = (await page.locator('.modal').boundingBox())!;
+      const body = (await page.getByTestId('settings-body').boundingBox())!;
+      const save = (await page.getByTestId('settings-save').boundingBox())!;
+      const head = (await page.getByTestId('settings-tabs').boundingBox())!;
+      expect(m.y).toBeGreaterThanOrEqual(0);
+      expect(m.y + m.height, `${tab}: the window fits the screen`).toBeLessThanOrEqual(size.height);
+      expect(head.y + head.height, `${tab}: the tabs are above the body`).toBeLessThanOrEqual(body.y + 1);
+      expect(body.y + body.height, `${tab}: the body ends above the buttons`).toBeLessThanOrEqual(save.y + 1);
+      expect(save.y + save.height, `${tab}: the buttons are inside the window`).toBeLessThanOrEqual(m.y + m.height);
+      expect(save.x + save.width).toBeLessThanOrEqual(m.x + m.width);
+    }
+    // the long list of schemes scrolls inside the body, the buttons stay visible
+    await page.getByTestId('settings-tab-appearance').click();
+    await page.getByTestId('scheme-amber').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('settings-save')).toBeInViewport();
+    await page.screenshot({ path: `screenshots/102-settings-${size.width}.png` });
+    await page.getByTestId('settings-cancel').click();
+  }
+});

@@ -759,7 +759,7 @@ const catalog: Record<string, string> = {
   "The tabs, the panels and the accent follow the colours of the chosen scheme.": "标签页、面板和强调色跟随所选方案的颜色。",
   "Offer to compress folders and many files into one tar.gz before sending": "发送前提示将文件夹和大量文件压缩为一个 tar.gz",
   "Compress before sending?": "发送前压缩？",
-  "{0} folders and {1} files will be sent.": "将发送 {0} 个文件夹和 {1} 个文件。",
+  "Folders: {0}, files: {1}.": "文件夹：{0}，文件：{1}。",
   "They can be packed into one tar.gz on this computer, sent as a single file and unpacked by a command typed into the terminal of this server (you see it and confirm it). Thousands of small files go much faster this way.": "它们可以在本机打包成一个 tar.gz，作为单个文件发送，再通过在该服务器终端中键入的命令解压（您会看到并确认该命令）。这样发送成千上万个小文件要快得多。",
   "Do not offer again (it can be switched on in Settings)": "不再提示（可在设置中重新开启）",
   "Send the files one by one": "逐个发送文件",

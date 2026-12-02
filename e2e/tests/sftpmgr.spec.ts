@@ -356,7 +356,7 @@ test('a folder goes as one tar.gz: compressed here, uploaded, unpacked by a comm
   await page.keyboard.press('F5');
   // the offer: what is sent and how
   await expect(page.getByTestId('archive-dialog')).toBeVisible();
-  await expect(page.getByTestId('archive-dialog')).toContainText('2 folders and 3 files will be sent.');
+  await expect(page.getByTestId('archive-dialog')).toContainText('Folders: 2, files: 3.');
   await page.screenshot({ path: 'screenshots/100-archive-offer.png' });
   await page.getByTestId('archive-yes').click();
   // the archive is on the server: the command is shown and typed only after a click

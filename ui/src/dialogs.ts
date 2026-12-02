@@ -356,6 +356,9 @@ export async function settingsDialog(): Promise<void> {
       },
       h('h3', {}, t('Settings')),
       tabs.bar,
+      h(
+        'div',
+        { class: 'set-body', 'data-testid': 'settings-body' },
       tabs.panel(
         'general',
         field(t('Language'), lang),
@@ -418,6 +421,7 @@ export async function settingsDialog(): Promise<void> {
         field(t('Auto-lock, minutes (0 = off)'), autoLock),
       ),
       tabs.panel('about', h('p', {}, t('Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).')), h('button', { type: 'button', onclick: () => void aboutDialog(), 'data-testid': 'open-about' }, t('About'))),
+      ),
       err,
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false), 'data-testid': 'settings-cancel' }, t('Cancel')), h('button', { type: 'submit', class: 'primary', 'data-testid': 'settings-save' }, t('Save'))),
     ),
