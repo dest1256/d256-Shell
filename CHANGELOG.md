@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.9.0 — 2026-12-13
+Folders for structuring, drag and drop between the two panes, change of owner, restoring running scripts.
+
+**Added**
+- **Folders.** A new section (the folder button in the left rail) holds common folders with nesting. A folder can contain anything: servers, SFTP connections, terminal profiles, scripts and notes. Items are placed by dragging them with the mouse (onto a folder in the tree, or onto the rail button, which opens the section after a short rest) and taken out by dragging to the top of the tree; there is also a folder button in the menu of an item. Deleting a folder lifts its content to the parent. The structure is stored in the vault (older programs ignore it).
+- **Drag and drop between the two panes of the SFTP manager** (copy, as with F5), in both directions, with a highlighted target folder.
+- **Owner and group** of the selected files and folders (menu “Owner and group…”): a field with names suggested by the server, names or numbers, a check box “include everything inside the folders”. It works through SFTP, no command is run on the server; symbolic links are not touched. The server usually allows this only to its administrator.
+- **Scripts come back after a restart.** A new check box in Settings (off by default) restores the scripts that were running when the program was closed, together with the remembered tabs. Finished scripts are not started again.
+
+**Changed**
+- The note in Settings says now that only local terminals are never started again by themselves.
+
+
 The versioning scheme is described in [VERSIONING.md](VERSIONING.md).
 
 ## 1.8.0 — 2026-12-02

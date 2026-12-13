@@ -380,4 +380,69 @@ impl SftpConnection {
             Ok(())
         })
     }
+
+    /// Change the owner and / or the group (numeric ids), optionally for everything inside a folder. Symlinks are never
+    /// touched. SFTP sets both ids together, so the one that is not changed is read from the entry first (it must not
+    /// become 0 = root). Returns how many entries were changed.
+    pub async fn chown_tree(
+        &self,
+        path: &str,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        recursive: bool,
+    ) -> R<u64> {
+        check_abs(path)?;
+        if uid.is_none() && gid.is_none() {
+            return Err("Give a user, a group or both.".into());
+        }
+        let mut n = 0;
+        self.chown_inner(path, uid, gid, recursive, 0, &mut n)
+            .await?;
+        Ok(n)
+    }
+
+    fn chown_inner<'a>(
+        &'a self,
+        path: &'a str,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        recursive: bool,
+        depth: usize,
+        n: &'a mut u64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = R<()>> + Send + 'a>> {
+        Box::pin(async move {
+            if depth > MAX_DEPTH {
+                return Err("Nesting is too deep.".into());
+            }
+            let m = self.sftp.symlink_metadata(path).await.map_err(describe)?;
+            let ft = m.file_type();
+            if ft.is_symlink() {
+                return Ok(());
+            }
+            let (cur_uid, cur_gid) = (m.uid, m.gid);
+            let (Some(u), Some(g)) = (uid.or(cur_uid), gid.or(cur_gid)) else {
+                return Err(format!(
+                    "The server does not tell the current owner of {path}: give both a user and a group."
+                ));
+            };
+            if (Some(u), Some(g)) != (cur_uid, cur_gid) {
+                let mut a = FileAttributes::empty();
+                a.uid = Some(u);
+                a.gid = Some(g);
+                self.sftp.set_metadata(path, a).await.map_err(describe)?;
+                *n += 1;
+            }
+            if ft.is_dir() && recursive {
+                for e in self.sftp.read_dir(path).await.map_err(describe)? {
+                    let name = e.file_name();
+                    if name.contains('\u{FFFD}') {
+                        continue;
+                    }
+                    self.chown_inner(&join(path, &name), uid, gid, recursive, depth + 1, n)
+                        .await?;
+                }
+            }
+            Ok(())
+        })
+    }
 }

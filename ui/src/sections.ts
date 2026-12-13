@@ -7,6 +7,7 @@ import { iconFor, iconKey, pickIcon } from './iconkit';
 import { icon } from './icons';
 import { native } from './native';
 import { getSettings, updateSettings } from './settings';
+import { decorateRows } from './folders';
 import { errText } from './util';
 
 export interface SectionCtx {
@@ -21,6 +22,8 @@ export interface SectionCtx {
   closeTabs: (prefix: string) => void;
   /** Re-render the home page. */
   refreshHome: () => void;
+  /** The folder button of an item: ask for a folder and put the item into it. */
+  putInFolder: (key: string, name: string) => void;
 }
 
 export interface Section {
@@ -95,6 +98,7 @@ export function createTerminals(ctx: SectionCtx): Section {
         ),
       );
     }
+    decorateRows(list, 'profile', ctx.putInFolder);
   }
 
   async function refresh(): Promise<void> {
@@ -311,6 +315,7 @@ export function createScripts(ctx: SectionCtx): Section {
         ),
       );
     }
+    decorateRows(list, 'script', ctx.putInFolder);
   }
 
   async function refresh(): Promise<void> {
@@ -408,6 +413,7 @@ export function createNotes(ctx: SectionCtx): Section {
         ),
       );
     }
+    decorateRows(list, 'note', ctx.putInFolder);
   }
 
   async function refresh(): Promise<void> {

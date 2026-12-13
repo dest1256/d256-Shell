@@ -664,6 +664,115 @@ async fn chmod_recursive_by_kind_leaves_symlinks_alone() {
     c.delete_entry(&w).await.unwrap();
 }
 
+/// root on the password test server (it permits root login for the tests only).
+async fn connect_root(name: &str) -> Arc<SftpConnection> {
+    let d = tmp(name);
+    let (i, _) = interaction(true, |_| None);
+    let mut p = params("sshd-password", Some("rootpass"), &d.join("kh"));
+    p.username = "root".into();
+    Arc::new(
+        SftpConnection::connect(p, i)
+            .await
+            .expect("connect as root"),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chown_by_name_or_number_recursive_keeps_the_other_id_and_leaves_links_alone() {
+    need_servers!();
+    let c = connect_root("chown").await;
+    let w = workdir(&c, "chown").await;
+    c.mkdir(&w, "d").await.unwrap();
+    c.mkdir(&format!("{w}/d"), "sub").await.unwrap();
+    mk(&c, &format!("{w}/d/f"), b"x").await;
+    mk(&c, &format!("{w}/d/sub/g"), b"x").await;
+    c.sftp
+        .symlink("/protected".to_string(), format!("{w}/d/p"))
+        .await
+        .unwrap();
+    let ids = |p: String, c: Arc<SftpConnection>| async move {
+        let m = c.sftp.metadata(p).await.unwrap();
+        (m.uid.unwrap(), m.gid.unwrap())
+    };
+    let prot_before = ids("/protected".into(), c.clone()).await;
+    // the names of this server are known (suggestions) and resolve to ids
+    let (users, groups) = c.id_lists().await;
+    let tester = users.iter().find(|(n, _)| n == "tester").expect("tester").1;
+    let other = users
+        .iter()
+        .find(|(n, _)| n == "otheruser")
+        .expect("otheruser")
+        .1;
+    assert!(groups.iter().any(|(n, _)| n == "root"));
+    assert_eq!(
+        c.resolve_ids("tester", "").await.unwrap(),
+        (Some(tester), None)
+    );
+    assert_eq!(c.resolve_ids("", "0").await.unwrap(), (None, Some(0)));
+    assert!(c
+        .resolve_ids("nosuchuser", "")
+        .await
+        .unwrap_err()
+        .contains("no user"));
+    assert!(c
+        .resolve_ids("", "nosuchgroup")
+        .await
+        .unwrap_err()
+        .contains("no group"));
+    // only the user, recursive: the group of every entry stays what it was
+    let g0 = ids(format!("{w}/d/f"), c.clone()).await.1;
+    let n = c
+        .chown_tree(&format!("{w}/d"), Some(tester), None, true)
+        .await
+        .unwrap();
+    assert_eq!(n, 4, "d, sub, f, g (the link is skipped)");
+    for p in ["d", "d/sub", "d/f", "d/sub/g"] {
+        assert_eq!(
+            ids(format!("{w}/{p}"), c.clone()).await,
+            (tester, g0),
+            "{p}"
+        );
+    }
+    // another user, not recursive: only that entry
+    assert_eq!(
+        c.chown_tree(&format!("{w}/d/f"), Some(other), None, false)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(ids(format!("{w}/d/f"), c.clone()).await.0, other);
+    assert_eq!(ids(format!("{w}/d/sub/g"), c.clone()).await.0, tester);
+    // the same owner again: nothing to do
+    assert_eq!(
+        c.chown_tree(&format!("{w}/d/f"), Some(other), None, false)
+            .await
+            .unwrap(),
+        0
+    );
+    // nothing given / a relative path are refused; the link target was not touched
+    assert!(c.chown_tree(&w, None, None, true).await.is_err());
+    assert!(c
+        .chown_tree("relative", Some(0), None, false)
+        .await
+        .is_err());
+    assert_eq!(ids("/protected".into(), c.clone()).await, prot_before);
+    c.delete_entry(&w).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn chown_without_the_right_is_explained_and_changes_nothing() {
+    need_servers!();
+    let c = connect("chown-no").await; // an ordinary user
+    let w = workdir(&c, "chown-no").await;
+    mk(&c, &format!("{w}/f"), b"x").await;
+    let before = c.sftp.metadata(format!("{w}/f")).await.unwrap();
+    let e = c.chown_tree(&format!("{w}/f"), Some(0), None, false).await;
+    assert!(e.is_err(), "an ordinary user cannot give files to root");
+    let after = c.sftp.metadata(format!("{w}/f")).await.unwrap();
+    assert_eq!((before.uid, before.gid), (after.uid, after.gid));
+    c.delete_entry(&w).await.unwrap();
+}
+
 /// Create (or truncate) a remote file with the given content. `SftpSession::write` only writes to existing files.
 async fn mk<D: AsRef<[u8]>>(c: &SftpConnection, path: &str, data: D) {
     use tokio::io::AsyncWriteExt;

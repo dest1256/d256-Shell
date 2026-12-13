@@ -292,8 +292,14 @@ export async function settingsDialog(): Promise<void> {
   } }, t('Check now'));
   const startClean = h('input', { type: 'radio', name: 'set-start', id: 'set-start-clean', 'data-testid': 'set-start-clean' }) as HTMLInputElement;
   const startRemember = h('input', { type: 'radio', name: 'set-start', id: 'set-start-remember', 'data-testid': 'set-start-remember' }) as HTMLInputElement;
+  const startScripts = h('input', { type: 'checkbox', id: 'set-start-scripts', 'data-testid': 'set-start-scripts' }) as HTMLInputElement;
+  startScripts.checked = cur.restore_scripts;
+  const syncScripts = () => (startScripts.disabled = !startRemember.checked);
+  startClean.addEventListener('change', syncScripts);
+  startRemember.addEventListener('change', syncScripts);
   startClean.checked = !cur.restore_tabs;
   startRemember.checked = cur.restore_tabs;
+  syncScripts();
   const compress = h('input', { type: 'checkbox', id: 'set-compress', 'data-testid': 'set-compress' }) as HTMLInputElement;
   compress.checked = cur.compress_uploads;
   const askRestart = h('input', { type: 'checkbox', id: 'set-ask-restart', 'data-testid': 'set-ask-restart' }) as HTMLInputElement;
@@ -368,6 +374,7 @@ export async function settingsDialog(): Promise<void> {
               check_updates: updOn.checked,
               confirm_restart: askRestart.checked,
               restore_tabs: startRemember.checked,
+              restore_scripts: startScripts.checked,
               compress_uploads: compress.checked,
               sftp_log: sftpLog.checked,
               sftp_trees: sftpTrees.checked,
@@ -394,7 +401,9 @@ export async function settingsDialog(): Promise<void> {
         h('h4', {}, t('At start')),
         h('label', { class: 'check' }, startClean, ' ' + t('Start with a clean slate')),
         h('label', { class: 'check' }, startRemember, ' ' + t('Remember the tabs, like a browser')),
-        h('p', { class: 'muted small' }, t('Remembered: SSH sessions and SFTP managers (the folder and the open files), notes and scripts. A server is connected to when you open its tab, not all at once. Local terminals and script runs are never started by themselves.')),
+        h('p', { class: 'muted small' }, t('Remembered: SSH sessions and SFTP managers (the folder and the open files), notes and scripts. A server is connected to when you open its tab, not all at once. Local terminals are never started by themselves.')),
+        h('label', { class: 'check' }, startScripts, ' ' + t('Start again the scripts that were running')),
+        h('p', { class: 'muted small' }, t('The scripts (.bat, .ps1, .sh …) that were running when the program was closed are started again at the next start, in the order of their tabs. A script that had finished is not started. Only your own scripts are run, never anything else.')),
         h('label', { class: 'check' }, askRestart, ' ' + t('Ask before restarting a running tab')),
         h('h4', {}, t('Updates')),
         h('label', { class: 'check' }, updOn, ' ' + t('Check for updates at start')),

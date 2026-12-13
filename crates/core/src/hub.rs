@@ -567,6 +567,32 @@ impl Hub {
                     .map(|n| json!({ "changed": n }))
                     .map_err(fail)
                 }
+                "owners" => {
+                    // names of the users and groups of the server, for the suggestions of the owner dialog
+                    let (users, groups) = conn.id_lists().await;
+                    let list = |v: Vec<(String, u32)>| {
+                        v.into_iter()
+                            .map(|(n, i)| json!({ "name": n, "id": i }))
+                            .collect::<Vec<_>>()
+                    };
+                    Ok(json!({ "users": list(users), "groups": list(groups) }))
+                }
+                "chown" => {
+                    let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                    let (uid, gid) = conn
+                        .resolve_ids(&text("user"), &text("group"))
+                        .await
+                        .map_err(|m| api_err("invalid", m))?;
+                    let recursive = p.get("recursive").and_then(Value::as_bool).unwrap_or(false);
+                    let mut changed = 0;
+                    for path in &paths {
+                        changed += conn
+                            .chown_tree(path, uid, gid, recursive)
+                            .await
+                            .map_err(fail)?;
+                    }
+                    Ok(json!({ "changed": changed }))
+                }
                 "count" => {
                     let mut files = 0;
                     let mut dirs = 0;

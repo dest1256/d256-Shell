@@ -1,7 +1,7 @@
 // Remote file explorer (SFTP): browse, create, rename, copy/move, delete, chmod. The list is virtualized: only visible rows exist in the DOM,
 // so folders with 10 000+ entries stay responsive.
 import { api, ApiError, DirEntry, transfers } from './api';
-import { chmodDialog, propertiesDialog } from './explorer-extra';
+import { chmodDialog, ownerDialog, propertiesDialog } from './explorer-extra';
 import { native } from './native';
 import { startTransfer, TransferPanel } from './transfers';
 import { clear, confirmDialog, h, modal, promptDialog, toast } from './dom';
@@ -75,6 +75,8 @@ export interface ExplorerHooks {
   /** Copy / move the selection to the other pane of the manager (F5 / F6). */
   onCopy?: () => void;
   onMove?: () => void;
+  /** The selection was dragged onto another explorer (the other pane of the manager): `dest` is the folder it was dropped on. */
+  onCrossDrop?: (target: Explorer, dest: string, items: { entry: DirEntry; path: string }[]) => void;
   /** One line for the status log of the manager. */
   onLog?: (msg: string) => void;
   /** The folder was read. */
@@ -680,6 +682,23 @@ export class Explorer {
     }
   }
 
+  /** Change the owner and the group of the selection (SFTP only, no command is run on the server). */
+  async ownerSelected(): Promise<void> {
+    const sel = this.usable(this.selectedEntries());
+    if (!sel.length || this.local) return;
+    const names = await this.fsx<{ users: { name: string }[]; groups: { name: string }[] }>('owners').catch(() => null);
+    const label = sel.length === 1 ? sel[0].name : t('{0} objects', sel.length);
+    const same = (k: 'owner' | 'group') => (sel.every((e) => e[k] === sel[0][k]) ? sel[0][k] : null);
+    const r0 = await ownerDialog(label, sel.some((e) => isDirLike(e)), same('owner'), same('group'), (names?.users ?? []).map((u) => u.name), (names?.groups ?? []).map((g) => g.name));
+    if (!r0) return;
+    const r = await this.run(() => this.fsx<{ changed: number }>('chown', { paths: sel.map((e) => this.join(e.name)), user: r0.user, group: r0.group, recursive: r0.recursive }));
+    if (!r) return;
+    const msg = t('Owner changed: {0}.', r.changed);
+    toast(msg);
+    this.hooks.onLog?.(msg);
+    await this.load(this.path);
+  }
+
   private async copyPath(): Promise<void> {
     const [e] = this.selectedEntries();
     const p = e ? this.join(e.name) : this.path;
@@ -745,6 +764,7 @@ export class Explorer {
       items.push(null);
       items.push([t('Rename'), 'F2', 'rename', one, () => void this.renameSelected()]);
       if (!this.local) items.push([t('Permissions…'), '', 'key', one, () => void this.chmodSelected()]);
+      if (!this.local) items.push([t('Owner and group…'), '', 'user', true, () => void this.ownerSelected()]);
       items.push([t('Copy path'), '', 'link', one, () => void this.copyPath()]);
       items.push([t('Properties'), '', 'info', one, () => void propertiesDialog(this.join(sel[0].name), sel[0])]);
       items.push(null);
@@ -882,6 +902,7 @@ export class Explorer {
       let names: string[] = [];
       let target: HTMLElement | null = null;
       let outside = false;
+      let cross = null as { inst: Explorer; dest: string } | null;
       const pid = e.pointerId;
       const clearTarget = () => target?.classList.remove('drop-target');
       const move = (ev: PointerEvent) => {
@@ -908,12 +929,21 @@ export class Explorer {
         const inside = ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
         clearTarget();
         target = null;
+        cross = null;
         if (inside) {
           const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('.vrow[data-droppable="1"], .crumb') as HTMLElement | null;
           if (el && !(el.classList.contains('vrow') && names.includes(el.dataset.name ?? ''))) {
             target = el;
             el.classList.add('drop-target');
           }
+        } else if (this.otherExplorerAt(ev.clientX, ev.clientY)) {
+          // over the other pane: a drop copies there
+          const under = document.elementFromPoint(ev.clientX, ev.clientY);
+          const inst = this.otherExplorerAt(ev.clientX, ev.clientY) as Explorer;
+          const mark = under?.closest('.vrow[data-droppable="1"], .crumb') as HTMLElement | null;
+          target = mark && inst.el.contains(mark) ? mark : inst.el;
+          target.classList.add('drop-target');
+          cross = { inst, dest: mark && inst.el.contains(mark) ? inst.destOf(mark) : inst.path };
         } else if (!outside && native.isTauri && !this.local) {
           outside = true;
           cleanup();
@@ -934,19 +964,29 @@ export class Explorer {
       };
       const up = () => {
         const wasDrag = !!ghost;
-        const dest = target ? this.destOf(target) : null;
+        const crossNow = cross;
+        const dest = target && !crossNow ? this.destOf(target) : null;
         cleanup();
         if (this.dragOutAbort) this.dragOutAbort.aborted = true;
         if (wasDrag) {
           this.suppressClick = true;
           setTimeout(() => (this.suppressClick = false), 0);
-          if (dest) void this.moveInto(names, dest);
+          if (crossNow) this.hooks.onCrossDrop?.(crossNow.inst, crossNow.dest, this.selectedItems());
+          else if (dest) void this.moveInto(names, dest);
         }
       };
       document.addEventListener('pointermove', move);
       document.addEventListener('pointerup', up);
       document.addEventListener('pointercancel', up);
     });
+  }
+
+  /** The explorer under the pointer when it is another one and this one has a hook for dropping there. */
+  private otherExplorerAt(x: number, y: number): Explorer | null {
+    if (!this.hooks.onCrossDrop) return null;
+    const ex = document.elementFromPoint(x, y)?.closest('.explorer');
+    const inst = ex ? Explorer.byEl.get(ex) : undefined;
+    return inst && inst !== this ? inst : null;
   }
 
   /** Drag inside the panel onto a folder = move (with a confirmation unless switched off for this session). */

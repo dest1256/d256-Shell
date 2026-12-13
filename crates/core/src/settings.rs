@@ -87,6 +87,8 @@ pub struct Settings {
     pub app_theme_match: bool,
     /// Open the tabs of the last run again at start (false: start with a clean slate).
     pub restore_tabs: bool,
+    /// With the remembered tabs: start again the scripts that were running when the program was closed.
+    pub restore_scripts: bool,
     /// The tabs to restore (written by the UI; opaque to the core, no secrets).
     pub saved_tabs: Vec<serde_json::Value>,
     /// Offer to pack folders and many files into one tar.gz before sending them to a server.
@@ -133,6 +135,7 @@ impl Default for Settings {
             app_theme_auto: false,
             app_theme_match: false,
             restore_tabs: false,
+            restore_scripts: false,
             saved_tabs: Vec::new(),
             compress_uploads: true,
         }

@@ -525,6 +525,85 @@ impl SftpConnection {
         }
     }
 
+    /// Read `/etc/passwd` and `/etc/group` (plain file reads, no command) when they are not loaded yet, are older than a
+    /// minute, or `force` says a name was not found in them.
+    async fn load_names(&self, force: bool) {
+        let mut n = self.names.lock().await;
+        let stale = n
+            .loaded
+            .is_none_or(|t| t.elapsed() > Duration::from_secs(60));
+        let forced = force
+            && n.loaded
+                .is_none_or(|t| t.elapsed() > Duration::from_secs(2));
+        if !(stale || forced) {
+            return;
+        }
+        let (p, g) = tokio::join!(
+            self.read_small("/etc/passwd", 1 << 20),
+            self.read_small("/etc/group", 1 << 20)
+        );
+        if let Some(p) = p {
+            n.users = parse_ids(&p);
+        }
+        if let Some(g) = g {
+            n.groups = parse_ids(&g);
+        }
+        n.loaded = Some(std::time::Instant::now());
+    }
+
+    /// The names of the users and groups of the server (for suggestions in the owner dialog), sorted by name.
+    pub async fn id_lists(&self) -> (Vec<(String, u32)>, Vec<(String, u32)>) {
+        self.load_names(false).await;
+        let n = self.names.lock().await;
+        let sorted = |m: &std::collections::HashMap<u32, String>| {
+            let mut v: Vec<(String, u32)> = m.iter().map(|(i, n)| (n.clone(), *i)).collect();
+            v.sort();
+            v
+        };
+        (sorted(&n.users), sorted(&n.groups))
+    }
+
+    /// A user and a group typed by the user (a name or a number; empty = leave as it is) -> ids.
+    pub async fn resolve_ids(
+        &self,
+        user: &str,
+        group: &str,
+    ) -> Result<(Option<u32>, Option<u32>), String> {
+        let find = |m: &std::collections::HashMap<u32, String>, name: &str| {
+            m.iter().find(|(_, n)| n.as_str() == name).map(|(i, _)| *i)
+        };
+        let mut out = [None, None];
+        for (slot, (text, is_user)) in [(user, true), (group, false)].into_iter().enumerate() {
+            let text = text.trim();
+            if text.is_empty() {
+                continue;
+            }
+            if text.chars().all(|c| c.is_ascii_digit()) {
+                out[slot] = Some(
+                    text.parse::<u32>()
+                        .map_err(|_| format!("“{text}” is not a valid number."))?,
+                );
+                continue;
+            }
+            let mut id = None;
+            for force in [false, true] {
+                self.load_names(force).await;
+                let n = self.names.lock().await;
+                id = find(if is_user { &n.users } else { &n.groups }, text);
+                if id.is_some() {
+                    break;
+                }
+            }
+            out[slot] = Some(id.ok_or_else(|| {
+                format!(
+                    "This server has no {} “{text}”. Type another name or a number.",
+                    if is_user { "user" } else { "group" }
+                )
+            })?);
+        }
+        Ok((out[0], out[1]))
+    }
+
     pub async fn close(self) {
         let _ = self.sftp.close().await;
         let _ = self

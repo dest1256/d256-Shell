@@ -146,6 +146,24 @@ pub struct VaultData {
     /// Programs older than 1.2 ignore this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scripts: Vec<VaultScript>,
+    /// Folders to organise anything (servers, SFTP connections, terminals, scripts, notes). Programs older than 1.9
+    /// ignore this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<Folder>,
+    /// Which folder an item is in: `kind:id` (`server:<id>`, `profile:<id>`, `script:<id>`, `note:<id>`) -> folder id.
+    /// An item that is in no folder has no entry.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub placement: std::collections::BTreeMap<String, String>,
+}
+
+/// A folder of the user (they nest).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Folder {
+    pub id: String,
+    pub name: String,
+    /// `None` = at the top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
 }
 
 /// A script of the user, kept as exact file bytes (encoding, BOM and line endings stay as they are).

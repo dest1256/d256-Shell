@@ -67,6 +67,44 @@ export function chmodDialog(name: string, isDir: boolean, current: number | null
   });
 }
 
+export interface OwnerResult {
+  user: string;
+  group: string;
+  recursive: boolean;
+}
+
+/** Owner and group of the selection: a name (suggested from the server) or a number; an empty field leaves it as it is. */
+export function ownerDialog(label: string, hasDir: boolean, owner: string | null, group: string | null, users: string[], groups: string[]): Promise<OwnerResult | null> {
+  return modal<OwnerResult>((close) => {
+    const err = h('div', { class: 'error', 'data-testid': 'owner-error' });
+    const list = (id: string, names: string[]) => h('datalist', { id }, ...names.map((n) => h('option', { value: n })));
+    const user = h('input', { type: 'text', list: 'owner-users', 'data-testid': 'owner-user', spellcheck: 'false', autocomplete: 'off', placeholder: owner ?? '', 'aria-label': t('Owner') }) as HTMLInputElement;
+    const grp = h('input', { type: 'text', list: 'owner-groups', 'data-testid': 'owner-group', spellcheck: 'false', autocomplete: 'off', placeholder: group ?? '', 'aria-label': t('Group') }) as HTMLInputElement;
+    const rec = h('input', { type: 'checkbox', 'data-testid': 'owner-recursive' }) as HTMLInputElement;
+    return h(
+      'form',
+      {
+        role: 'dialog',
+        'data-testid': 'owner-dialog',
+        onsubmit: (e) => {
+          e.preventDefault();
+          if (!user.value.trim() && !grp.value.trim()) return void (err.textContent = t('Give a user, a group or both.'));
+          close({ user: user.value.trim(), group: grp.value.trim(), recursive: rec.checked });
+        },
+      },
+      h('h3', {}, t('Owner and group: {0}', label)),
+      list('owner-users', users),
+      list('owner-groups', groups),
+      h('label', {}, t('Owner (user)'), user),
+      h('label', {}, t('Group'), grp),
+      h('p', { class: 'muted small' }, t('A name or a number. An empty field leaves it as it is. Names are taken from the server; the right to change the owner is usually only root’s.')),
+      hasDir ? h('label', { class: 'check' }, rec, ' ' + t('Include everything inside the folders (symbolic links are not touched)')) : null,
+      err,
+      h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(null), 'data-testid': 'owner-cancel' }, t('Cancel')), h('button', { type: 'submit', class: 'primary', 'data-testid': 'owner-ok' }, t('Apply'))),
+    );
+  });
+}
+
 export function propertiesDialog(path: string, e: DirEntry): Promise<unknown> {
   const row = (k: string, v: string) => h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, k), h('span', { class: 'sel' }, v));
   const kind = e.kind === 'dir' ? t('Folder') : e.kind === 'symlink' ? (e.target_is_dir ? t('Link to a folder') : t('Symbolic link')) : e.kind === 'file' ? t('File') : t('Special file');

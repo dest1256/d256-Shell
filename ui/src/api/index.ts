@@ -146,6 +146,8 @@ export interface Settings {
   app_theme_auto: boolean;
   app_theme_match: boolean;
   restore_tabs: boolean;
+  /** Start again the scripts that were running when the program was closed (needs restore_tabs). */
+  restore_scripts: boolean;
   /** Tabs of the last run (see tabstate.ts). */
   saved_tabs: Record<string, unknown>[];
   compress_uploads: boolean;
@@ -237,6 +239,12 @@ export const api = {
   scriptLinkAdd: (paths: string[]) => call<{ added: number; skipped: string[] }>('script_link_add', { paths }),
   scriptLinkMove: (old: string, next: string) => call<{ id: string }>('script_link_move', { old, new: next }),
   scriptRun: (id: string, cols: number, rows: number) => call<{ term_id: string }>('script_run', { id, cols, rows }),
+  foldersGet: () => call<FoldersData>('folders_get'),
+  folderSave: (p: { id?: string; name: string; parent?: string | null }) => call<{ id: string }>('folder_save', { ...p }),
+  folderDelete: (id: string) => call<{ ok: boolean }>('folder_delete', { id }),
+  folderMove: (id: string, parent: string | null) => call<{ id: string }>('folder_move', { id, parent: parent ?? '' }),
+  /** Put items (`kind:id`) into a folder; `null` takes them out of any folder. */
+  folderPlace: (keys: string[], folder: string | null) => call<{ ok: boolean }>('folder_place', { keys, folder: folder ?? '' }),
   noteList: () => call<{ notes: NoteItem[] }>('note_list'),
   noteGet: (id: string) => call<NoteFull>('note_get', { id }),
   noteSave: (p: { id?: string; title: string; text: string }) => call<{ id: string; updated: number }>('note_save', p),
@@ -429,6 +437,18 @@ export interface ScriptText {
   /** The encoding was guessed (not announced by a BOM, not plain UTF-8). */
   guessed: boolean;
 }
+export interface FolderRec {
+  id: string;
+  name: string;
+  parent: string | null;
+}
+
+/** The folders of the user and which folder each item (`server:<id>`, `profile:<id>`, `script:<id>`, `note:<id>`) is in. */
+export interface FoldersData {
+  folders: FolderRec[];
+  placement: Record<string, string>;
+}
+
 export interface NoteItem {
   id: string;
   title: string;

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
+mod folders;
 mod local;
 
 #[derive(Debug, Serialize)]
@@ -516,6 +517,11 @@ impl Service {
             "script_link_add" => self.script_link_add(&params),
             "script_link_move" => self.script_link_move(&params),
             "script_run" => self.script_run(&params),
+            "folders_get" => self.folders_get(),
+            "folder_save" => self.folder_save(&params),
+            "folder_delete" => self.folder_delete(&need("id")?),
+            "folder_move" => self.folder_move(&params),
+            "folder_place" => self.folder_place(&params),
             "note_list" => self.note_list(),
             "note_get" => self.note_get(&need("id")?),
             "note_save" => self.note_save(&params),
@@ -1081,6 +1087,97 @@ mod tests {
             "unknown_method"
         );
         assert_eq!(s.call("save_server", srv("a")).unwrap_err().code, "locked");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn folders_nest_hold_any_item_and_survive_a_restart() {
+        let (s, root) = svc("folders");
+        s.call("create_vault", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        let sid = s.call("save_server", srv("srv")).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let songs = s.call("folder_save", json!({"name": "  Songs "})).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let live = s
+            .call("folder_save", json!({"name": "Live", "parent": songs}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(
+            s.call("folder_save", json!({"name": "  "}))
+                .unwrap_err()
+                .code,
+            "invalid"
+        );
+        // anything goes in: a server, a script, a note, a terminal profile
+        let keys = [
+            format!("server:{sid}"),
+            "script:own:a.bat".into(),
+            "note:n1".into(),
+            "profile:pwsh".into(),
+        ];
+        s.call("folder_place", json!({"keys": keys, "folder": live}))
+            .unwrap();
+        assert_eq!(
+            s.call(
+                "folder_place",
+                json!({"keys": ["nonsense"], "folder": live})
+            )
+            .unwrap_err()
+            .code,
+            "invalid"
+        );
+        let g = s.call("folders_get", json!({})).unwrap();
+        assert_eq!(g["folders"].as_array().unwrap().len(), 2);
+        assert_eq!(g["folders"][1]["parent"], json!(songs));
+        assert_eq!(g["folders"][0]["name"], "Songs");
+        assert_eq!(g["placement"]["script:own:a.bat"], json!(live));
+        // a folder cannot go into itself or into its own child
+        assert!(s
+            .call("folder_move", json!({"id": songs, "parent": songs}))
+            .is_err());
+        assert!(s
+            .call("folder_move", json!({"id": songs, "parent": live}))
+            .is_err());
+        // the vault is encrypted: a restart (lock, unlock) keeps the structure
+        s.call("lock", json!({})).unwrap();
+        s.call("unlock", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        assert_eq!(
+            s.call("folders_get", json!({})).unwrap()["placement"]
+                .as_object()
+                .unwrap()
+                .len(),
+            4
+        );
+        // deleting a folder lifts what is inside to the parent; the items themselves stay
+        s.call("folder_delete", json!({"id": live})).unwrap();
+        let g = s.call("folders_get", json!({})).unwrap();
+        assert_eq!(g["folders"].as_array().unwrap().len(), 1);
+        assert_eq!(g["placement"]["note:n1"], json!(songs));
+        assert_eq!(
+            s.call("list_servers", json!({}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        // taking an item out, and removing the top folder: nothing is left placed
+        s.call("folder_place", json!({"keys": ["note:n1"], "folder": ""}))
+            .unwrap();
+        s.call("folder_delete", json!({"id": songs})).unwrap();
+        let g = s.call("folders_get", json!({})).unwrap();
+        assert!(
+            g["folders"].as_array().unwrap().is_empty()
+                && g["placement"].as_object().unwrap().is_empty(),
+            "{g}"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }

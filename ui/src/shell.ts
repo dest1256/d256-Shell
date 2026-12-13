@@ -6,6 +6,7 @@ import { api, ApiError, Connected, inTauri, ScriptItem, ServerView, ShellProfile
 import { iconFor, iconKey, pickIcon } from './iconkit';
 import { NotePane, ScriptPane } from './localedit';
 import { createNotes, createScripts, createTerminals, Section } from './sections';
+import { createFolders, decorateRows, registerSpring } from './folders';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { connectFlow } from './connect';
 import { changeMasterDialog, serverForm, settingsDialog } from './dialogs';
@@ -66,8 +67,8 @@ interface Tab {
 
 /** One tab of the last run, as written to settings.json (nothing secret: a server id, titles, folders and file names). */
 export interface SavedTab {
-  kind: 'ssh' | 'sftp' | 'note' | 'script';
-  /** server id (ssh, sftp), note id or script id */
+  kind: 'ssh' | 'sftp' | 'note' | 'script' | 'run';
+  /** server id (ssh, sftp), note id or script id (`run`: a script that was running, started again when Settings say so) */
   id: string;
   title: string;
   dir?: string;
@@ -90,7 +91,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   let servers: ServerView[] = [];
   let selected: string | null = null;
   const tabs: Tab[] = [];
-  type SectionName = 'sessions' | 'terminals' | 'scripts' | 'notes' | 'sftp';
+  type SectionName = 'sessions' | 'terminals' | 'scripts' | 'notes' | 'sftp' | 'folders';
   let section: SectionName = 'sessions';
   let activeId = 'home';
   let counter = 0;
@@ -289,12 +290,20 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       for (const tb of [...tabs]) if (tb.id.startsWith(prefix)) dropTab(tb);
     },
     refreshHome: () => renderHome(),
+    putInFolder: (key: string, name: string) => void sections.folders.putInFolder(key, name),
   };
-  const sections: Record<'terminals' | 'scripts' | 'notes', Section> = {
+  const sections = {
     terminals: createTerminals(sectionCtx),
     scripts: createScripts(sectionCtx),
     notes: createNotes(sectionCtx),
-  };
+    folders: createFolders({
+      connectServer: (s) => void connectServer(s),
+      openTerminal: (p) => openTerminal(p),
+      runScript: (it) => openRunTab(it),
+      openNote: (id) => void openNoteTab(id),
+      refreshHome: () => renderHome(),
+    }),
+  } satisfies Record<'terminals' | 'scripts' | 'notes' | 'folders', Section>;
 
   function addLocalTab(tab: Tab): void {
     tab.local = true;
@@ -363,6 +372,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.dirty = () => panes.anyDirty();
     tab.restart = () => term.restart();
     tab.duplicate = () => localTerminal(title, key, local, testid, runKey);
+    // a script that is running is written down (a finished one and a plain shell are not)
+    if (local.script) tab.saved = () => (tab.state === 'off' ? null : { kind: 'run', id: local.script as string, title: tab.title });
     addLocalTab(tab);
     requestAnimationFrame(() => void term.start());
     void explorer.load();
@@ -910,6 +921,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     for (const s of shown) list.append(serverRow(s));
     if (!files.length) sftpList.append(h('li', { class: 'empty' }, t('No SFTP connections yet. Click “New SFTP connection”.')));
     for (const s of files.filter(match)) sftpList.append(serverRow(s));
+    decorateRows(list, 'server', (k, n) => void sections.folders.putInFolder(k, n));
+    decorateRows(sftpList, 'server', (k, n) => void sections.folders.putInFolder(k, n));
   }
 
   function renderHome(): void {
@@ -1016,6 +1029,9 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   railBtn('scripts', t('Scripts'), 'script');
   railBtn('notes', t('Notes'), 'note');
   railBtn('sftp', t('SFTP'), 'upload');
+  railBtn('folders', t('Folders'), 'folders');
+  // something dragged over the Folders button for a moment opens the section, so that it can be dropped into a folder
+  registerSpring(railBtns.get('folders') as HTMLElement, () => showSection('folders'));
   const sessionsSide = h(
     'div',
     { class: 'side-section', 'data-testid': 'section-sessions' },
@@ -1146,11 +1162,20 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const list = st.saved_tabs as unknown as SavedTab[];
     if (!list.length) return;
     let wanted = '';
-    const scripts = list.some((x) => x.kind === 'script') ? await api.scriptsList().then((r) => r.scripts).catch(() => []) : [];
+    const started = new Set<string>();
+    const scripts = list.some((x) => x.kind === 'script' || x.kind === 'run') ? await api.scriptsList().then((r) => r.scripts).catch(() => []) : [];
     for (const rec of list) {
       if (rec.kind === 'note') {
         await openNoteTab(rec.id);
         if (rec.active) wanted = 'note:' + rec.id;
+      } else if (rec.kind === 'run') {
+        // only when Settings say so, only the user's own scripts that still exist, in the order of the tabs
+        const it = st.restore_scripts ? scripts.find((x) => x.id === rec.id && x.exists) : undefined;
+        if (!it) continue;
+        const before = tabs.length;
+        openRunTab(it, started.has(it.id));
+        started.add(it.id);
+        if (rec.active && tabs.length > before) wanted = tabs[tabs.length - 1].id;
       } else if (rec.kind === 'script') {
         const it = scripts.find((x) => x.id === rec.id);
         if (it) {

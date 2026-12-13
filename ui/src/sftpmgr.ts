@@ -393,6 +393,8 @@ export class SftpManager {
         onTransfer: () => this.queue.kick(),
         onCopy: () => void this.transfer(false),
         onMove: () => void this.transfer(true),
+        // dragged onto the other pane: copied there (into the folder it was dropped on)
+        onCrossDrop: (_t, dest, items) => void this.transfer(false, { from: side, items, dest }),
         onLog: (m) => this.log.add(m),
         onFocus: () => ((this.active = side), this.markActive()),
         onListed: () => this.afterListing(),
@@ -589,18 +591,19 @@ export class SftpManager {
   }
 
   /** F5 / F6: the selection of the active pane goes to the folder of the other pane (a move deletes the originals after it). */
-  private async transfer(move: boolean): Promise<void> {
-    const from = this.ui[this.active];
-    const to = this.ui[this.active === 'L' ? 'R' : 'L'];
-    const items = from.explorer.selectedItems();
+  private async transfer(move: boolean, drop?: { from: Side; items: { path: string; entry: DirEntry }[]; dest: string }): Promise<void> {
+    const side = drop?.from ?? this.active;
+    const from = this.ui[side];
+    const to = this.ui[side === 'L' ? 'R' : 'L'];
+    const items = drop?.items ?? from.explorer.selectedItems();
     if (!items.length) return void toast(t('Select files or folders first.'));
-    const upload = this.active === 'L';
+    const upload = side === 'L';
     const names = items.length === 1 ? `“${items[0].entry.name}”` : t('{0} objects', items.length);
     if (move) {
       const ok = await confirmDialog(t('Move?'), upload ? t('{0} will be copied to the server and then moved to the trash here.', names) : t('{0} will be copied to this computer and then deleted on the server.', names), t('Move'), true);
       if (!ok) return;
     }
-    const dest = to.explorer.currentPath;
+    const dest = drop?.dest ?? to.explorer.currentPath;
     if (upload && !move && getSettings().compress_uploads && this.o.terminalFor?.()) {
       const how = await this.offerArchive(items.map((i) => i.path));
       if (how === 'cancel') return;
