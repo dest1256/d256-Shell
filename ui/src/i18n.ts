@@ -81,5 +81,11 @@ export function tm(message: string): string {
     const m = re.exec(message);
     if (m) return to.replace(/\{(\d+)\}/g, (x, i) => m[+i + 1] ?? x);
   }
+  // "<what failed>: <system detail>" (the backend appends the operating system's text): translate the first part.
+  const cut = message.indexOf(': ');
+  if (cut > 0) {
+    const head = catalog[message.slice(0, cut)];
+    if (head !== undefined) return head + message.slice(cut);
+  }
   return message;
 }
