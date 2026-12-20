@@ -8,11 +8,17 @@
 
   `KEEP=1` не стирает прежние снимки (часть тестов: `--grep "(B|G)\. "`). После запуска: `bash rust/parity/make-sheets.sh`.
 
-## Эталон = старая версия 1.9.1
+## Эталон = старая версия 1.9.1 (в git не хранится)
+**Эталонные PNG (`reference/`, а также `actual/`, `diff/`, `sheets/`) не хранятся в git** (они в `.gitignore`). Пересобрать эталон одной командой, из корня проекта в Git Bash (нужен dev-контейнер старой версии, собранный из `.devcontainer/Dockerfile`, и тестовые sshd; ~8 минут):
+
+`bash rust/parity/rebuild-reference.sh`
+
+Она собирает devbridge старой версии, снимает все кадры обеих тем (`run-reference.sh`) и кадры заголовка. Дальше: `cargo test -p d256-app --test parity --test titlebar_many` (кадры Rust в `actual/`), `bash rust/docker/dev.sh bash parity/compare.sh` (сравнение), `make-sheets.sh` (листы). Без эталона тесты пропускают сравнение с ним, остальное работает.
+
 Весь набор пересъёмлен со старой версии **1.9.1** (2026-12-20): в 1.9.1 изменился заголовок окна (вкладки до 104 px, прокрутка, «+» за полосой). Отдельные кадры заголовка при многих вкладках: `reference/titlebar/<тема>-<ширина>-<N>tabs.png` (N = Home + 3/15/40 вкладок; 1920/1280/800; обе темы), снимает `e2e/tests/titlebar.spec.ts` (`TB_PHASE=ref TB_ASSERT=0`); Rust-версия снимает свои в `actual/titlebar/`, тест `titlebar_many.rs` сверяет края активной вкладки и «+».
 
 ## Шрифты
-Эталон снят в контейнере с **Noto Sans** (вместо Segoe UI Variable) и **JetBrains Mono** (вместо Cascadia Mono/Consolas) — теми же шрифтами, что запасные в Rust-версии. Настройка: пакеты `fonts-noto-core fonts-jetbrains-mono fonts-noto-cjk` (apt, от root; CJK — только чтобы ja/zh-CN не были «квадратиками») и `setup-fonts.sh` (fontconfig-псевдонимы; изменения контейнера не переживают его пересоздания — повторить; пересоздание уже случалось: без этих шрифтов кадры снимаются на DejaVu и логотип шире на 11 px). Windows-шрифты проверяются вручную на Этапе 10.
+Эталон снят в контейнере с **Noto Sans** (вместо Segoe UI Variable) и **JetBrains Mono** (вместо Cascadia Mono/Consolas) — теми же шрифтами, что запасные в Rust-версии. Шрифты установлены в образе dev-контейнера старой версии (`.devcontainer/Dockerfile`: пакеты `fonts-noto-core fonts-jetbrains-mono fonts-noto-cjk`, CJK — только чтобы ja/zh-CN не были «квадратиками»; `.devcontainer/fonts-local.conf` сопоставляет им имена Windows-шрифтов). Ручной шаг не нужен; `rebuild-reference.sh` останавливается, если Noto Sans в образе нет (без него кадры снимаются на DejaVu и логотип шире на 11 px). Windows-шрифты проверяются вручную на Этапе 10.
 
 ## Детерминированность
 Зафиксировано: часовой пояс UTC и время браузера (`2026-03-15 10:30 UTC`, `page.clock.setFixedTime`); приглашение на сервере `tester@sshd:~/…$` (`~/.bash_aliases`), `.hushlogin`; `uname` заменён константой; даты файлов на сервере и в локальных папках — `2026-01-15 10:00` (`touch -d` / `utimes`); локальные папки с постоянными путями `/home/dev/refdata/*`; ответы монитора (`monitor_sample`, `local_monitor_sample`) подменены синтетическими значениями (CPU 37 %, память 6/14,9 ГБ, сеть 1,2 МБ/с, uptime 12 д, 4 ядра, `sda`, `eth0`, процессы) через `page.route`, поэтому формы графиков истории зависят от числа тиков.

@@ -1,7 +1,10 @@
 /dist/
 /target/
+# generated frames of the old version and of this one are not kept in git: bash rust/parity/rebuild-reference.sh
+/parity/reference/
 /parity/actual/
 /parity/diff/
+/parity/sheets/
 *.new.png
 *.diff.png
 .keepalive/
