@@ -59,7 +59,21 @@ pub struct ConnectParams {
     pub connect_timeout: Duration,
     /// Private key login (tried first; the password policy below applies to what comes after it).
     pub key: Option<KeyAuth>,
+    /// Jump hosts (`-J`), first to last. Empty = a direct connection.
+    pub jumps: Vec<JumpHop>,
 }
+
+/// One jump host. It is logged in with a password or keyboard-interactive answer typed by the user (never with the
+/// saved password of the target).
+#[derive(Debug, Clone)]
+pub struct JumpHop {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+}
+
+trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
+impl<T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send> Io for T {}
 
 /// A private key file and, when the user saved it, its passphrase.
 #[derive(Clone)]
@@ -255,6 +269,73 @@ impl Handler for Client {
     }
 }
 
+/// SSH handshake over `stream` with a host key check against `known_hosts`; the watchdog does not count the time
+/// the user spends answering a question.
+async fn handshake(
+    stream: Box<dyn Io>,
+    host: &str,
+    port: u16,
+    p: &ConnectParams,
+    interaction: &Arc<Interaction>,
+) -> Result<(Handle<Client>, Arc<AtomicUsize>), ConnectError> {
+    let known = known_hosts::known_key_types(&p.known_hosts, host, port);
+    let config = Arc::new(client::Config {
+        keepalive_interval: Some(Duration::from_secs(30)),
+        keepalive_max: 4,
+        preferred: preferred_for(&known),
+        ..Default::default()
+    });
+    let failure = Arc::new(Mutex::new(None));
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let handler = Client {
+        host: host.to_string(),
+        port,
+        known_hosts: p.known_hosts.clone(),
+        interaction: interaction.clone(),
+        failure: failure.clone(),
+        waiting_for_user: waiting.clone(),
+    };
+    let fut = client::connect_stream(config, stream, handler);
+    tokio::pin!(fut);
+    let res = loop {
+        tokio::select! {
+            r = &mut fut => break r,
+            _ = tokio::time::sleep(p.connect_timeout) => {
+                if waiting.load(Ordering::SeqCst) == 0 {
+                    return Err(ConnectError::Timeout);
+                }
+            }
+        }
+    };
+    match res {
+        Ok(h) => Ok((h, waiting)),
+        Err(e) => Err(match failure.lock().expect("lock").take() {
+            Some(HostKeyFailure::Changed(i)) => ConnectError::HostKeyChanged(Box::new(i)),
+            Some(HostKeyFailure::Revoked(i)) => ConnectError::HostKeyRevoked(Box::new(i)),
+            Some(HostKeyFailure::Rejected) => ConnectError::HostKeyRejected,
+            Some(HostKeyFailure::Io(m)) => ConnectError::Protocol(m),
+            None => ConnectError::Protocol(e.to_string()),
+        }),
+    }
+}
+
+/// Say which hop failed (the host key dialogs already name the host themselves).
+fn in_hop(e: ConnectError, hop: &JumpHop) -> ConnectError {
+    let at = format!("{}:{}", hop.host, hop.port);
+    match e {
+        ConnectError::Network(m) => ConnectError::Network(format!("Jump host {at}: {m}")),
+        ConnectError::Protocol(m) => ConnectError::Protocol(format!("Jump host {at}: {m}")),
+        ConnectError::AuthFailed { .. } => {
+            ConnectError::Protocol(format!("Jump host {at}: authentication failed."))
+        }
+        ConnectError::NoAuthMethod(m) => ConnectError::Protocol(format!(
+            "Jump host {at} accepts only: {}. A password or a keyboard-interactive answer is needed.",
+            m.join(", ")
+        )),
+        other => other,
+    }
+}
+
 /// Order the host key algorithms so that those already on file for this host come first
 /// (like OpenSSH does), otherwise a server offering several key types could be negotiated to a
 /// different one than we know and be reported as "changed".
@@ -299,58 +380,54 @@ impl SftpConnection {
         p: ConnectParams,
         interaction: Arc<Interaction>,
     ) -> Result<SftpConnection, ConnectError> {
-        let tcp = tokio::time::timeout(
-            p.connect_timeout,
-            tokio::net::TcpStream::connect((p.host.as_str(), p.port)),
-        )
-        .await
-        .map_err(|_| ConnectError::Timeout)?
-        .map_err(|e| ConnectError::Network(e.to_string()))?;
+        let first = p
+            .jumps
+            .first()
+            .map(|j| (j.host.clone(), j.port))
+            .unwrap_or((p.host.clone(), p.port));
+        let tcp = tokio::time::timeout(p.connect_timeout, tokio::net::TcpStream::connect(first))
+            .await
+            .map_err(|_| ConnectError::Timeout)?
+            .map_err(|e| ConnectError::Network(e.to_string()))?;
         let _ = tcp.set_nodelay(true);
+        let mut stream: Box<dyn Io> = Box::new(tcp);
 
-        let known = known_hosts::known_key_types(&p.known_hosts, &p.host, p.port);
-        let config = Arc::new(client::Config {
-            keepalive_interval: Some(Duration::from_secs(30)),
-            keepalive_max: 4,
-            preferred: preferred_for(&known),
-            ..Default::default()
-        });
-        let failure = Arc::new(Mutex::new(None));
-        let waiting = Arc::new(AtomicUsize::new(0));
-        let handler = Client {
-            host: p.host.clone(),
-            port: p.port,
-            known_hosts: p.known_hosts.clone(),
-            interaction: interaction.clone(),
-            failure: failure.clone(),
-            waiting_for_user: waiting.clone(),
-        };
-
-        // Handshake with a watchdog that does not count time spent waiting for the user.
-        let fut = client::connect_stream(config, tcp, handler);
-        tokio::pin!(fut);
-        let res = loop {
-            tokio::select! {
-                r = &mut fut => break r,
-                _ = tokio::time::sleep(p.connect_timeout) => {
-                    if waiting.load(Ordering::SeqCst) == 0 {
-                        return Err(ConnectError::Timeout);
-                    }
-                }
-            }
-        };
-        let mut handle = match res {
-            Ok(h) => h,
-            Err(e) => {
-                return Err(match failure.lock().expect("lock").take() {
-                    Some(HostKeyFailure::Changed(i)) => ConnectError::HostKeyChanged(Box::new(i)),
-                    Some(HostKeyFailure::Revoked(i)) => ConnectError::HostKeyRevoked(Box::new(i)),
-                    Some(HostKeyFailure::Rejected) => ConnectError::HostKeyRejected,
-                    Some(HostKeyFailure::Io(m)) => ConnectError::Protocol(m),
-                    None => ConnectError::Protocol(e.to_string()),
-                })
-            }
-        };
+        // Jump hosts (-J): log in to each one in turn and open a direct-tcpip channel through it to the next node.
+        // Every hop is checked against the same known_hosts and asks the same questions; the saved password of the
+        // target is NEVER sent to a hop (a hop asks the user for its own password).
+        let mut hops: Vec<Handle<Client>> = Vec::new();
+        for (n, hop) in p.jumps.iter().enumerate() {
+            let (mut h, hop_waiting) = handshake(stream, &hop.host, hop.port, &p, &interaction)
+                .await
+                .map_err(|e| in_hop(e, hop))?;
+            let hop_params = ConnectParams {
+                host: hop.host.clone(),
+                port: hop.port,
+                username: hop.username.clone(),
+                password: None,
+                known_hosts: p.known_hosts.clone(),
+                connect_timeout: p.connect_timeout,
+                key: None,
+                jumps: Vec::new(),
+            };
+            authenticate(&mut h, &hop_params, &interaction, &hop_waiting)
+                .await
+                .map_err(|e| in_hop(e, hop))?;
+            let (nh, np) = match p.jumps.get(n + 1) {
+                Some(next) => (next.host.clone(), next.port),
+                None => (p.host.clone(), p.port),
+            };
+            let ch = tokio::time::timeout(
+                p.connect_timeout,
+                h.channel_open_direct_tcpip(nh.clone(), u32::from(np), "127.0.0.1", 0),
+            )
+            .await
+            .map_err(|_| ConnectError::Timeout)?
+            .map_err(|e| ConnectError::Network(format!("{nh}:{np}: {e}")))?;
+            stream = Box::new(ch.into_stream());
+            hops.push(h);
+        }
+        let (mut handle, waiting) = handshake(stream, &p.host, p.port, &p, &interaction).await?;
 
         authenticate(&mut handle, &p, &interaction, &waiting).await?;
 

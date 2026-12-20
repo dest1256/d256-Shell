@@ -121,6 +121,86 @@ fn check_option(spec: &str) -> Result<(), ArgsError> {
     Ok(())
 }
 
+/// One hop of a `-J` / `ProxyJump` chain.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JumpSpec {
+    pub user: Option<String>,
+    pub host: String,
+    pub port: u16,
+}
+
+fn parse_hop(s: &str) -> Result<JumpSpec, ArgsError> {
+    let bad = || ArgsError(format!("Invalid jump host “{s}”."));
+    let (user, rest) = match s.rfind('@') {
+        Some(i) => (Some(s[..i].to_string()), &s[i + 1..]),
+        None => (None, s),
+    };
+    if user.as_deref() == Some("") {
+        return Err(bad());
+    }
+    let (host, port) = if let Some(r) = rest.strip_prefix('[') {
+        let (h, after) = r.split_once(']').ok_or_else(bad)?;
+        let port = match after.strip_prefix(':') {
+            Some(p) => p.parse::<u16>().map_err(|_| bad())?,
+            None if after.is_empty() => 22,
+            None => return Err(bad()),
+        };
+        (h.to_string(), port)
+    } else {
+        match rest.rsplit_once(':') {
+            Some((h, p)) if !h.contains(':') => {
+                (h.to_string(), p.parse::<u16>().map_err(|_| bad())?)
+            }
+            _ => (rest.to_string(), 22),
+        }
+    };
+    if host.is_empty()
+        || port == 0
+        || host.contains(|c: char| c.is_whitespace() || c == '/' || c == '\\' || c == '\0')
+        || host.starts_with('-')
+    {
+        return Err(bad());
+    }
+    Ok(JumpSpec { user, host, port })
+}
+
+/// The jump hosts from `-J a,b` / `-o ProxyJump=a,b` in the extra arguments (the first one wins, like in OpenSSH;
+/// `none` switches jumping off). Used by the built-in client (SFTP, monitor): the terminal passes the same
+/// arguments to the system `ssh`.
+pub fn jump_hops(extra: &str) -> Result<Vec<JumpSpec>, ArgsError> {
+    let toks = split_extra(extra)?;
+    let mut value: Option<String> = None;
+    let mut i = 0;
+    while i < toks.len() && value.is_none() {
+        let t = &toks[i];
+        let opt = if t == "-o" {
+            i += 1;
+            toks.get(i).cloned()
+        } else {
+            t.strip_prefix("-o").map(str::to_string)
+        };
+        if let Some(o) = opt {
+            let (k, v) = o
+                .split_once(|c: char| c == '=' || c.is_whitespace())
+                .unwrap_or((&o, ""));
+            if k.eq_ignore_ascii_case("proxyjump") {
+                value = Some(v.trim().to_string());
+            }
+        } else if t == "-J" {
+            i += 1;
+            value = Some(toks.get(i).cloned().unwrap_or_default());
+        } else if let Some(v) = t.strip_prefix("-J") {
+            value = Some(v.to_string());
+        }
+        i += 1;
+    }
+    match value {
+        None => Ok(Vec::new()),
+        Some(v) if v.eq_ignore_ascii_case("none") => Ok(Vec::new()),
+        Some(v) => v.split(',').map(|h| parse_hop(h.trim())).collect(),
+    }
+}
+
 /// Validate user extras and return them as argv elements.
 pub fn validate_extra(extra: &str) -> Result<Vec<String>, ArgsError> {
     let toks = split_extra(extra)?;
@@ -419,5 +499,37 @@ mod tests {
         );
         assert_eq!(split_extra("").unwrap(), Vec::<String>::new());
         assert_eq!(split_extra("''").unwrap(), [""]);
+    }
+
+    #[test]
+    fn jump_hops_are_parsed() {
+        assert!(jump_hops("").unwrap().is_empty());
+        assert!(jump_hops("-C -4").unwrap().is_empty());
+        let h = jump_hops("-J bob@gw.example.org:2222,[::1]").unwrap();
+        assert_eq!(
+            h,
+            vec![
+                JumpSpec {
+                    user: Some("bob".into()),
+                    host: "gw.example.org".into(),
+                    port: 2222
+                },
+                JumpSpec {
+                    user: None,
+                    host: "::1".into(),
+                    port: 22
+                },
+            ]
+        );
+        assert_eq!(jump_hops("-Jgw").unwrap()[0].host, "gw");
+        assert_eq!(jump_hops("-o ProxyJump=a:1").unwrap()[0].port, 1);
+        assert_eq!(jump_hops("-oProxyJump=a").unwrap()[0].host, "a");
+        assert!(jump_hops("-J none").unwrap().is_empty());
+        assert_eq!(jump_hops("-J a -J b").unwrap().len(), 1);
+        assert!(jump_hops("-J a@").is_err());
+        assert!(jump_hops("-J @a").is_err());
+        assert!(jump_hops("-J a:x").is_err());
+        assert!(jump_hops("-J -oProxyCommand=x").is_err());
+        assert!(jump_hops("-J ").is_err());
     }
 }

@@ -6,7 +6,7 @@ set -e
 rm -f /etc/ssh/ssh_host_*
 ssh-keygen -A
 useradd -m -s /bin/bash tester 2>/dev/null || true
-echo 'tester:testpass' | chpasswd
+echo "tester:${TESTER_PASS:-testpass}" | chpasswd   # TESTER_PASS: the closed target of the jump host tests has its own password
 useradd -m -s /bin/bash otheruser 2>/dev/null || true
 echo 'otheruser:otherpass' | chpasswd
 

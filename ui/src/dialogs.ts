@@ -98,7 +98,7 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
           password: existing && password === '' ? undefined : password,
           kind: existing ? undefined : sftpOnly ? 'sftp' : 'ssh',
           initial_dir: val('f-dir'),
-          ssh_extra_args: sftpOnly ? '' : val('f-args'),
+          ssh_extra_args: val('f-args'),
           // unchecked = no key (the saved passphrase is dropped by the backend)
           key_path: useKey.checked ? keyPath.value.trim() : '',
           key_passphrase: useKey.checked && keyPass.value !== '' ? keyPass.value : undefined,
@@ -121,7 +121,7 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
       h('label', { class: 'check' }, useKey, ' ' + t('Use a private key')),
       keyBox,
       f('f-dir', t('Start folder (optional)'), existing?.initial_dir ?? ''),
-      sftpOnly ? null : f('f-args', t('Extra ssh arguments (optional)'), existing?.ssh_extra_args ?? ''),
+      f('f-args', t('Extra ssh arguments (optional)'), existing?.ssh_extra_args ?? ''),
       sftpOnly ? h('p', { class: 'muted small', 'data-testid': 'sftp-only-note' }, t('Files only: no terminal is opened for this connection.')) : null,
       err,
       h(

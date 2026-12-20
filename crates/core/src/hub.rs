@@ -281,6 +281,7 @@ impl Hub {
                     && s.info.host == a.host
                     && s.info.port == a.port
                     && s.info.username == a.username
+                    && s.info.extra_args == a.extra_args
                     && s.info.key_path == a.key_path
                     && s.info.key_data == a.key_data
                     && s.info.password() == password
@@ -306,7 +307,17 @@ impl Hub {
             .lock()
             .expect("lock")
             .insert(a.attempt.clone(), notify.clone());
+        let jumps = crate::terminal::args::jump_hops(&a.extra_args)
+            .map_err(|e| api_err("invalid", &e.0))?
+            .into_iter()
+            .map(|j| crate::sftp::JumpHop {
+                username: j.user.unwrap_or_else(|| default_user(&a.username)),
+                host: j.host,
+                port: j.port,
+            })
+            .collect();
         let params = ConnectParams {
+            jumps,
             host: a.host.clone(),
             port: a.port,
             username: a.username.clone(),
@@ -1032,4 +1043,13 @@ fn edit_err(e: crate::sftp::edit::EditError) -> ApiError {
         message: e.message,
         details: e.details,
     }
+}
+
+/// The login name for a jump host written without `user@`: like ssh, the name of the user running the program
+/// (the target's user when the system does not tell).
+fn default_user(fallback: &str) -> String {
+    ["USERNAME", "USER", "LOGNAME"]
+        .iter()
+        .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
+        .unwrap_or_else(|| fallback.to_string())
 }

@@ -7,6 +7,7 @@ pub mod ops;
 pub mod xfer;
 
 pub use conn::{
-    AuthPrompt, ConnectError, ConnectParams, HostKeyInfo, Interaction, KeyAuth, SftpConnection,
+    AuthPrompt, ConnectError, ConnectParams, HostKeyInfo, Interaction, JumpHop, KeyAuth,
+    SftpConnection,
 };
 pub use model::{DirEntry, EntryKind};

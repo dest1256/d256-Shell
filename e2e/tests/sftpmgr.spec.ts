@@ -293,7 +293,7 @@ test('SFTP only: its own section in the left rail, a connection without a termin
   await expect(page.getByTestId('sftp-list')).toContainText('No SFTP connections yet');
   await page.getByTestId('sftp-new').click();
   await expect(page.getByTestId('server-form')).toContainText('New SFTP connection');
-  await expect(page.getByTestId('f-args')).toHaveCount(0); // ssh arguments make no sense here
+  await expect(page.getByTestId('f-args')).toHaveCount(1); // only -J (a jump host) makes sense here: the manager honours it
   await expect(page.getByTestId('sftp-only-note')).toBeVisible();
   await page.getByTestId('f-name').fill('Files of the box');
   await page.getByTestId('f-host').fill('sshd-password');

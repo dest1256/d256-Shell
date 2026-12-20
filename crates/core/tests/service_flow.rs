@@ -350,3 +350,47 @@ fn a_second_tab_of_the_same_server_shares_the_connection() {
         "a different password must not ride on the open connection"
     );
 }
+
+#[test]
+fn a_server_with_dash_j_reaches_the_closed_target_and_asks_for_the_jump_password() {
+    need_servers!();
+    let svc = service("flow-jump");
+    let id = svc
+        .call(
+            "save_server",
+            json!({"name": "inner", "host": "sshd-inner", "port": 22, "username": USER,
+                   "password": "innerpass", "ssh_extra_args": "-J tester@sshd-jump"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let h = connect_in_thread(&svc, json!({"server_id": id, "attempt": "j1"}));
+    let (mut host_keys, mut inputs) = (Vec::new(), 0);
+    let t = Instant::now();
+    while !h.is_finished() && t.elapsed() < Duration::from_secs(30) {
+        let l = svc.call("poll_prompts", json!({"attempt": "j1"})).unwrap();
+        for p in l.as_array().unwrap() {
+            if p["kind"] == "host_key" {
+                host_keys.push(p["host"].as_str().unwrap_or("").to_string());
+                svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                    .unwrap();
+            } else {
+                inputs += 1;
+                assert!(
+                    p["text"].as_str().unwrap_or("").contains("sshd-jump"),
+                    "only the jump host asks for a password: {p}"
+                );
+                svc.call("answer_prompt", json!({"id": p["id"], "value": PASS}))
+                    .unwrap();
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let r = h.join().unwrap().unwrap();
+    assert_eq!(host_keys, ["sshd-jump", "sshd-inner"], "{host_keys:?}");
+    assert_eq!(inputs, 1);
+    let sid = r["session_id"].as_str().unwrap();
+    assert_eq!(r["home"], "/home/tester");
+    svc.call("disconnect", json!({"session_id": sid})).unwrap();
+}

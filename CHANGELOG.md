@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.10.0 (in development)
+Stage A: bug fixes (light themes, damaged settings, several copies of the program, translations, jump hosts).
+
+**Fixed**
+- **Light themes.** The focused input field had a hard-coded dark background (`#1f1f1f`) with dark text in light themes; hover and pressed states of buttons and fields, scroll bars, charts, the file-manager banner, folders, the progress bar and the multi-line paste window used dark-theme colours too. All of them now come from the theme (new variables `--btn-hover`, `--btn-press`, `--input-hover`, `--input-focus`, `--line-strong`, `--scroll`, `--chart-bg`, `--folder`, `--danger-soft`…). A new e2e test measures the text contrast in every field and button state in six themes.
+- **A damaged `settings.json` no longer resets everything.** The file is read key by key: a key of the wrong type (or a cut-off file, a BOM, duplicate keys…) falls back to its default and is written to the log (the key name only, never the value); all other keys are kept. Unknown keys written by a newer version survive a save.
+- **Several copies of the program no longer overwrite each other's data.** `settings.json` and `vault.bin` are written under an operating-system file lock (`<file>.lock`), after re-reading the file from disk and merging: settings per key, the vault per item (servers, notes and folders by id, scripts by name, the placement in folders by item). When two copies change the same item at the same time the last save wins and a notification names the item. Changes made by another copy are picked up when the window gets focus. If another copy changed the master password, the vault asks to be locked and unlocked again.
+- **Translations of the backend messages.** 76 error and notification texts of the program core (key files, scripts, folders, notes, icons, extra ssh arguments, file sizes…) had no translation in any of the 7 catalogs; they are translated now. A message of the form “<what failed>: <system detail>” is translated up to the colon. `scripts/check-i18n.mjs` now also collects the messages from the Rust sources and fails when one is missing in a catalog or its `{n}` placeholders differ.
+- **Jump hosts (`-J`) for SFTP and the monitor.** Until now `-J` in “Extra ssh arguments” worked only for the terminal (the system `ssh`); the file manager and the monitor connected directly and failed for a target behind a jump host. They now log in to every hop with the built-in client and open a `direct-tcpip` channel through it to the next node. Every hop is checked against the same `known_hosts` with the same dialogs (new key, changed key), a hop asks for its own password (the saved password of the target is never sent to a hop), `user@host:port` and `[ipv6]:port`, several hops (`-J a,b`) and `-o ProxyJump=…` are understood. The field “Extra ssh arguments” is also shown for SFTP-only connections now. Limits: a hop is logged in with a password or a keyboard-interactive answer, not with a key; `ProxyCommand` is still used only by the terminal.
+
+**For developers**
+- New test servers: `sshd-jump` (both networks) and `sshd-inner` (only on the internal network `jumpnet`, its own password) — `docker compose up -d sshd-jump sshd-inner`.
+
 ## 1.9.1 — 2026-12-20
 Title bar with many tabs.
 
