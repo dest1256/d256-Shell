@@ -3,8 +3,9 @@
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
 use alacritty_terminal::sync::FairMutex;
+use alacritty_terminal::term::cell::Flags as CellFlags;
 use alacritty_terminal::term::{Config, Term};
-use alacritty_terminal::vte::ansi::{CursorShape, CursorStyle, Processor};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, CursorStyle, NamedColor, Processor};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -234,11 +235,154 @@ impl Screen {
         self.line_text(row)
     }
 
+    /// Scrollback and screen of the MAIN buffer as escape sequences (colours and attributes kept) to pre-fill a copy of
+    /// this terminal. Lines that were wrapped by the terminal stay joined, so the copy wraps them at its own width.
+    ///
+    /// While a full-screen program runs on the alternate screen (vim, htop ...), the main buffer is the one the shell
+    /// drew before it, and that is what is returned (as the old version did). It is read under the same lock the output
+    /// is parsed under, so it makes no difference how the output came (SSH channel or local `ssh` process) or where a
+    /// `ESC [ ? 1049 h` was cut between two chunks: the emulator has already swapped the buffers. `alacritty_terminal`
+    /// hides the inactive buffer, so it is reached by swapping the two for the time of reading ([`Term::swap_alt`]; the
+    /// alternate screen is copied before and put back after, because the second swap clears it).
+    pub fn snapshot_ansi(&self) -> Vec<u8> {
+        use alacritty_terminal::term::TermMode;
+        let mut term = self.term();
+        if !term.mode().contains(TermMode::ALT_SCREEN) {
+            return render_main(term.grid());
+        }
+        let alt = term.grid().clone();
+        let selection = term.selection.take(); // `swap_alt` drops it; it belongs to the alternate screen
+        term.swap_alt(); // the main buffer is the active grid now
+        let out = render_main(term.grid());
+        term.swap_alt(); // back on the alternate screen, whose cells this call has cleared ...
+        *term.grid_mut() = alt; // ... and restored here (cursor and saved cursor are part of the grid)
+        term.selection = selection;
+        out
+    }
+}
+
+/// The text of a grid (history + screen) with its colours, see [`Screen::snapshot_ansi`].
+fn render_main(grid: &alacritty_terminal::grid::Grid<alacritty_terminal::term::cell::Cell>) -> Vec<u8> {
+    use alacritty_terminal::index::{Column, Line, Point};
+    use alacritty_terminal::term::cell::{Cell, Flags};
+    {
+        let (cols, rows) = (grid.columns(), grid.screen_lines());
+        let first = -((grid.total_lines() - rows) as i32);
+        let cursor_row = grid.cursor.point.line.0;
+        let blank =
+            |c: &Cell| c.c == ' ' && c.bg == Color::Named(NamedColor::Background) && !c.flags.contains(Flags::INVERSE);
+        // the last line with something on it (or the cursor line)
+        let mut last = cursor_row.max(first - 1);
+        for l in (first..rows as i32).rev() {
+            if l <= last {
+                break;
+            }
+            if (0..cols).any(|c| !blank(&grid[Point::new(Line(l), Column(c))])) {
+                last = l;
+                break;
+            }
+        }
+        let mut out = String::new();
+        let mut style = (
+            Color::Named(NamedColor::Foreground),
+            Color::Named(NamedColor::Background),
+            Flags::empty(),
+        );
+        for l in first..=last {
+            let row = &grid[Line(l)];
+            let mut end = cols;
+            while end > 0 && blank(&row[Column(end - 1)]) {
+                end -= 1;
+            }
+            let wrapped = row[Column(cols - 1)].flags.contains(Flags::WRAPLINE);
+            if wrapped {
+                end = cols;
+            }
+            for c in 0..end {
+                let cell = &row[Column(c)];
+                if cell
+                    .flags
+                    .intersects(Flags::WIDE_CHAR_SPACER | Flags::LEADING_WIDE_CHAR_SPACER)
+                {
+                    continue;
+                }
+                let want = (cell.fg, cell.bg, cell.flags & ATTRS);
+                if want != style {
+                    out.push_str(&sgr(&want));
+                    style = want;
+                }
+                out.push(cell.c);
+            }
+            if !wrapped && l < last {
+                out.push_str("\r\n");
+            }
+        }
+        if style
+            != (
+                Color::Named(NamedColor::Foreground),
+                Color::Named(NamedColor::Background),
+                Flags::empty(),
+            )
+        {
+            out.push_str("\x1b[0m");
+        }
+        out.into_bytes()
+    }
+}
+
+impl Screen {
     /// All visible lines joined with newlines.
     pub fn screen_text(&self) -> String {
         let rows = self.term().screen_lines(); // not inside the iterator: the guard would live until its end
         (0..rows).map(|r| self.line_text(r)).collect::<Vec<_>>().join("\n")
     }
+}
+
+/// The attributes a snapshot keeps.
+const ATTRS: CellFlags = CellFlags::INVERSE
+    .union(CellFlags::BOLD)
+    .union(CellFlags::ITALIC)
+    .union(CellFlags::DIM)
+    .union(CellFlags::HIDDEN)
+    .union(CellFlags::STRIKEOUT)
+    .union(CellFlags::ALL_UNDERLINES);
+
+/// `ESC [ 0 ; … m` for a complete style (always starts from "reset", so runs need no history).
+fn sgr(&(fg, bg, flags): &(Color, Color, CellFlags)) -> String {
+    let mut p: Vec<String> = vec!["0".into()];
+    for (f, name) in [
+        (CellFlags::BOLD, "1"),
+        (CellFlags::DIM, "2"),
+        (CellFlags::ITALIC, "3"),
+        (CellFlags::INVERSE, "7"),
+        (CellFlags::HIDDEN, "8"),
+        (CellFlags::STRIKEOUT, "9"),
+    ] {
+        if flags.contains(f) {
+            p.push(name.into());
+        }
+    }
+    if flags.intersects(CellFlags::ALL_UNDERLINES) {
+        p.push("4".into());
+    }
+    let named = |c: NamedColor, base: u8| -> Option<String> {
+        let n = c as usize;
+        match n {
+            0..=7 => Some((base + n as u8).to_string()),
+            8..=15 => Some((base + 60 + (n as u8 - 8)).to_string()),
+            259..=266 => Some((base + (n - 259) as u8).to_string()), // the dim variants
+            _ => None,                                               // default / cursor colours
+        }
+    };
+    for (c, fgbg) in [(fg, true), (bg, false)] {
+        let base = if fgbg { 30 } else { 40 };
+        match c {
+            Color::Named(n) => p.extend(named(n, base)),
+            Color::Indexed(i) => p.push(format!("{};5;{i}", base + 8)),
+            Color::Spec(rgb) => p.push(format!("{};2;{};{};{}", base + 8, rgb.r, rgb.g, rgb.b)),
+        }
+    }
+    format!("\x1b[{}m", p.join(";"))
 }
 
 #[cfg(test)]
@@ -291,5 +435,125 @@ mod tests {
         let (mut s, _) = screen(80, 24);
         s.resize(Size { cols: 100, rows: 30 });
         assert_eq!(s.size(), Size { cols: 100, rows: 30 });
+    }
+
+    #[test]
+    fn a_snapshot_replays_text_colours_and_wrapping_at_another_width() {
+        let (mut a, _) = screen(10, 3);
+        a.feed(b"one\r\n\x1b[1;31mred bold\x1b[0m\r\nabcdefghijklmnopqrstu\r\n\x1b[38;2;1;2;3mtrue\x1b[48;5;9mx\x1b[0m\r\nlast");
+        let snap = a.snapshot_ansi();
+        let text = String::from_utf8_lossy(&snap).into_owned();
+        assert!(text.contains("\x1b[0;1;31m"), "{text:?}");
+        assert!(text.contains("38;2;1;2;3") && text.contains("48;5;9"), "{text:?}");
+        assert!(text.ends_with("\x1b[0m") || text.ends_with("last"), "{text:?}");
+        // the long line was wrapped by the terminal: it is one line again, and wraps at the new width
+        let (mut b, _) = screen(24, 8);
+        b.feed(&snap);
+        assert_eq!(b.line_text(0), "one");
+        assert_eq!(b.line_text(1), "red bold");
+        assert_eq!(b.line_text(2), "abcdefghijklmnopqrstu");
+        assert_eq!(b.line_text(3), "truex");
+        assert_eq!(b.line_text(4), "last");
+    }
+
+    #[test]
+    fn a_snapshot_of_an_empty_screen_is_nothing() {
+        let (a, _) = screen(10, 3);
+        assert_eq!(a.snapshot_ansi(), b"");
+    }
+
+    fn alt_text(a: &Screen) -> Vec<String> {
+        (0..3).map(|r| a.line_text(r)).collect()
+    }
+
+    #[test]
+    fn on_the_alternate_screen_the_snapshot_is_the_main_buffer_and_the_program_is_untouched() {
+        let (mut a, _) = screen(10, 3);
+        a.feed(b"\x1b[32mgreen\x1b[0m\r\nprompt$ \x1b[?1049h\x1b[2J\x1b[Hfull screen\x1b[3;1Hbottom");
+        assert!(a.term().mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN));
+        let snap = String::from_utf8(a.snapshot_ansi()).unwrap();
+        assert!(
+            snap.contains("green") && snap.contains("\x1b[0;32m") && snap.ends_with("prompt$"),
+            "{snap:?}"
+        );
+        assert!(!snap.contains("full screen") && !snap.contains("bottom"), "{snap:?}");
+        // the program still has its screen, cursor and mode, and the snapshot can be taken again
+        assert_eq!(alt_text(&a), ["full scree", "n", "bottom"].map(String::from));
+        assert!(a.term().mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN));
+        assert_eq!(a.snapshot_ansi(), snap.as_bytes());
+        a.feed(b"!");
+        assert_eq!(a.line_text(2), "bottom!");
+        // leaving the program brings the main buffer back as it was
+        a.feed(b"\x1b[?1049l");
+        assert_eq!(a.line_text(0), "green");
+        assert_eq!(a.line_text(1), "prompt$");
+    }
+
+    #[test]
+    fn a_sequence_cut_between_two_chunks_makes_no_difference() {
+        for cut in 1..8 {
+            let seq = b"\x1b[?1049h";
+            let (mut a, _) = screen(10, 3);
+            a.feed(b"main text\r\n");
+            a.feed(&seq[..cut]);
+            if cut < seq.len() {
+                // still the main buffer
+                assert_eq!(String::from_utf8(a.snapshot_ansi()).unwrap(), "main text\r\n");
+            }
+            a.feed(&seq[cut..]);
+            a.feed(b"vim screen");
+            assert_eq!(
+                String::from_utf8(a.snapshot_ansi()).unwrap(),
+                "main text\r\n",
+                "cut at {cut}"
+            );
+            assert_eq!(a.line_text(1), "vim screen");
+            // the same for leaving: cut ESC [ ? 1049 l
+            let off = b"\x1b[?1049l";
+            a.feed(&off[..cut]);
+            a.feed(&off[cut..]);
+            assert_eq!(a.line_text(0), "main text");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_of_a_full_scrollback_is_quick() {
+        let proxy = Proxy::new(Shared::new(|| {}), |_| {});
+        let mut a = Screen::new(Size { cols: 120, rows: 40 }, 10_000, CursorShape::Beam, proxy);
+        let mut big = Vec::new();
+        for i in 0..9_000 {
+            big.extend_from_slice(format!("\x1b[3{}mline {i} ", i % 8).as_bytes());
+            big.extend_from_slice("x".repeat(90).as_bytes());
+            big.extend_from_slice(b"\x1b[0m\r\n");
+        }
+        a.feed(&big);
+        let t0 = std::time::Instant::now();
+        let snap = a.snapshot_ansi();
+        let took = t0.elapsed();
+        eprintln!(
+            "snapshot of {} bytes (full 10 000-line scrollback) took {took:?}",
+            snap.len()
+        );
+        assert!(took < std::time::Duration::from_millis(500), "{took:?}");
+    }
+
+    #[test]
+    fn a_selection_on_the_alternate_screen_survives_the_snapshot() {
+        use alacritty_terminal::index::{Column, Line, Point, Side};
+        use alacritty_terminal::selection::{Selection, SelectionType};
+        let (mut a, _) = screen(12, 3);
+        a.feed(b"main\r\n\x1b[?1049h\x1b[2J\x1b[Halt screen text");
+        {
+            let mut term = a.term();
+            let mut sel = Selection::new(SelectionType::Simple, Point::new(Line(0), Column(4)), Side::Left);
+            sel.update(Point::new(Line(0), Column(9)), Side::Right);
+            term.selection = Some(sel);
+        }
+        let before = a.term().selection_to_string();
+        assert_eq!(before.as_deref(), Some("screen"));
+        let snap = a.snapshot_ansi();
+        assert!(String::from_utf8_lossy(&snap).starts_with("main"));
+        assert_eq!(a.term().selection_to_string(), before, "the selection is still there");
+        assert!(a.term().mode().contains(alacritty_terminal::term::TermMode::ALT_SCREEN));
     }
 }

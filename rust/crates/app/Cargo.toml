@@ -25,6 +25,9 @@ d256-theme = { workspace = true }
 eframe = { workspace = true }
 egui = { workspace = true }
 open = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+zeroize = { workspace = true }
 
 # Screen-reader support only where it is used (Windows); on Linux accesskit would pull the unmaintained zbus stack.
 [target.'cfg(windows)'.dependencies]
@@ -33,9 +36,7 @@ eframe = { workspace = true, features = ["accesskit"] }
 [dev-dependencies]
 hmac = { workspace = true }
 sha1 = { workspace = true }
-zeroize = { workspace = true }
 egui_kittest = { workspace = true }
-tokio = { workspace = true }
 
 [lints]
 workspace = true

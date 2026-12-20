@@ -3,6 +3,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test helpers: a failure should stop the test
 
+#[path = "common/pixels.rs"]
+mod pixels;
 use d256_app::setup;
 use d256_app::terminal_view::{CursorKind, TermStyle, TermView, show as show_term};
 use d256_term::{Proxy, Screen, Shared, Size};
@@ -189,8 +191,10 @@ fn drag_selects_and_ctrl_shift_c_copies_and_keeps_the_selection() {
     assert!(selection(&h).is_none());
     h.run();
     h.get_by_role(egui::accesskit::Role::Unknown); // still alive
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E10-terminal-selection.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E10-terminal-selection.png")).unwrap();
+    }
 }
 
 #[test]
@@ -276,8 +280,10 @@ fn paste_single_line_is_sent_bracketed_when_asked_multi_line_asks_first() {
     h.run();
     assert!(h.state().view.paste_pending());
     assert!(h.state().sent.is_empty());
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E11-terminal-paste-warning.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E11-terminal-paste-warning.png")).unwrap();
+    }
     // Ctrl+Enter pastes, line breaks become Enter
     key(&mut h, Key::Enter, Modifiers::COMMAND);
     h.run();
@@ -331,8 +337,10 @@ fn wheel_scrolls_three_lines_a_notch_page_keys_scroll_and_typing_returns_to_the_
     key(&mut h, Key::PageUp, Modifiers::SHIFT);
     assert_eq!(offset(&h) as i32, rows - 1, "Shift+PageUp = a page minus a line");
     assert!(h.state().sent.is_empty(), "nothing goes to the server");
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E12-terminal-scrollback.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E12-terminal-scrollback.png")).unwrap();
+    }
     // typing goes to the server and the view back to the end
     h.event(Event::Text("x".into()));
     h.step();
@@ -371,8 +379,10 @@ fn search_selects_matches_scrolls_and_closes_with_escape() {
     assert_eq!(selection(&h).as_deref(), Some("row 7 "));
     let off = h.state().screen.lock().unwrap().display_offset();
     assert!(off > 0, "the match is in the history and was scrolled into view");
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E13-terminal-search.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E13-terminal-search.png")).unwrap();
+    }
     key(&mut h, Key::Enter, Modifiers::NONE);
     h.run();
     assert_eq!(
@@ -393,8 +403,10 @@ fn a_link_is_underlined_under_the_pointer_and_opens_on_click() {
     h.event(Event::PointerMoved(pos(20, 2)));
     h.step();
     h.run();
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E14-terminal-link-hover.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E14-terminal-link-hover.png")).unwrap();
+    }
     click(&mut h, (20, 2));
     assert_eq!(h.state().opened, ["https://example.com/a?b=1"]);
     click(&mut h, (3, 1));
@@ -412,8 +424,10 @@ fn combining_characters_are_drawn_on_their_base() {
     );
     let mut h = harness(&scr, 400.0, 120.0);
     h.run();
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E15-terminal-combining.png")).unwrap();
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E15-terminal-combining.png")).unwrap();
+    }
     let s = scr.lock().unwrap();
     // the combining marks sit in the same cell as their base: the second row has the same columns as the first
     assert_eq!(

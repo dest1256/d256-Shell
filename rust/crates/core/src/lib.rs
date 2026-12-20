@@ -1,11 +1,16 @@
 //! Application constants and (from Stage 4) the readers/writers of the existing `data\` formats.
 
+pub mod auth;
+pub mod clone;
 pub mod expect;
 pub mod i18n;
 pub mod keyfile;
 pub mod known_hosts;
+pub mod model;
 pub mod paths;
 pub mod prompt;
+pub mod registry;
+pub mod saved_tabs;
 pub mod settings;
 pub mod sshargs;
 pub mod sshconf;

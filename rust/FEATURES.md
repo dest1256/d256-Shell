@@ -34,7 +34,7 @@
 - [ ] Панель инструментов: Session / Connect / Panel / Duplicate / SFTP | Master password / Settings | Lock
 - [ ] Быстрое подключение `user@host[:port]` — [shell.ts:839](../ui/src/shell.ts#L839)
 - [ ] Строка состояния 24 px
-- [ ] Запоминание вкладок (`restore_tabs`, `saved_tabs`, `SavedTab`), восстановление скриптов (`restore_scripts`)
+- [ ] Запоминание вкладок (`restore_tabs`, `saved_tabs`, `SavedTab`): терминалы сделаны в 6(б), остальные виды и скрипты (`restore_scripts`) — Этап 8
 - [ ] Подтверждение перезапуска терминала (`confirm_restart`)
 - [ ] Горячие клавиши ([shell.ts:1198-1215](../ui/src/shell.ts#L1198)):
   - [ ] Ctrl+Tab / Ctrl+Shift+Tab — переключение вкладок (везде, в т.ч. в терминале)

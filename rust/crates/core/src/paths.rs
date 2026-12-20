@@ -46,6 +46,10 @@ impl DataDirs {
     pub fn settings(&self) -> PathBuf {
         self.root.join("settings.json")
     }
+    /// New keys and the overrides of folders and hosts (the old version never opens this file).
+    pub fn settings_v2(&self) -> PathBuf {
+        self.root.join("settings.v2.json")
+    }
     pub fn webview(&self) -> PathBuf {
         self.root.join("webview")
     }

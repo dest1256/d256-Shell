@@ -3,6 +3,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test helpers: a failure should stop the test
 
+#[path = "common/pixels.rs"]
+mod pixels;
 use d256_app::setup;
 use d256_app::terminal_view::{CursorKind, TermStyle, TermView, show as show_term};
 use d256_term::{Proxy, Screen, Shared, Size};
@@ -100,9 +102,13 @@ fn ansi_sample_renders_and_matches_the_baseline() {
         scheme: "campbell",
     };
     let mut h = harness(840.0, 520.0, st);
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E01-terminal-ansi.png")).unwrap();
-    h.snapshot("terminal_ansi");
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E01-terminal-ansi.png")).unwrap();
+    }
+    if pixels::on() {
+        h.snapshot("terminal_ansi");
+    }
 }
 
 #[test]
@@ -298,9 +304,13 @@ fn box_drawing_sheet_and_a_double_frame_like_mc() {
         s.feed("╒═╤═╕ ╓─╥─╖ ╭──╮ ╰──╯ ┏━┳━┓ ┗━┻━┛\r\n".as_bytes());
     }
     let mut h = harness(900.0, 700.0, state_with(scr));
-    let img = h.render().expect("render");
-    img.save(out_dir().join("E02-terminal-box.png")).unwrap();
-    h.snapshot("terminal_box");
+    if pixels::on() {
+        let img = h.render().expect("render");
+        img.save(out_dir().join("E02-terminal-box.png")).unwrap();
+    }
+    if pixels::on() {
+        h.snapshot("terminal_box");
+    }
 }
 
 #[test]

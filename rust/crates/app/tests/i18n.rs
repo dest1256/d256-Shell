@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::unwrap_used)] // test helpers: a failure should stop the test
 
+#[path = "common/pixels.rs"]
+mod pixels;
 use d256_app::{AppState, WINDOW_SIZE, setup, show};
 use d256_core::i18n;
 use egui_kittest::{Harness, kittest::Queryable};
@@ -53,14 +55,18 @@ fn language_changes_while_the_window_is_running() {
         .with_context_setup(move |ctx| setup(ctx, &tokens))
         .build_ui_state(|ui, st: &mut AppState| show(ui, st), AppState::default());
     h.run();
-    let en = h.render().expect("render en");
+    let en = pixels::on().then(|| h.render().expect("render en"));
     assert!(h.query_by_label("Welcome to d256 Shell").is_some());
     assert!(i18n::set_language("ru"), "the language changed");
     h.run();
     h.get_by_label("Добро пожаловать в d256 Shell");
-    let ru = h.render().expect("render ru");
-    assert_ne!(en.as_raw(), ru.as_raw(), "the window was redrawn in Russian");
-    h.snapshot("home_empty_ru");
+    if let Some(en) = en {
+        let ru = h.render().expect("render ru");
+        assert_ne!(en.as_raw(), ru.as_raw(), "the window was redrawn in Russian");
+    }
+    if pixels::on() {
+        h.snapshot("home_empty_ru");
+    }
     i18n::set_language("en");
     h.run();
     assert!(

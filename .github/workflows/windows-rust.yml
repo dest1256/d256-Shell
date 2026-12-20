@@ -34,8 +34,14 @@ jobs:
           cargo fmt --all --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      # Pixel work (frames, baselines) is done on Linux with the software Vulkan driver only; here the tests check the logic
+      # (crates/app/tests/common/pixels.rs). --no-fail-fast: one failing test does not hide the others.
       - name: Tests of the whole workspace (tests that need the docker sshd containers skip themselves)
-        run: cargo test --locked --workspace -- --test-threads=1
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p ../ci-logs
+          cargo test --locked --workspace --no-fail-fast -- --test-threads=1 2>&1 | tee ../ci-logs/tests.log
 
       - name: OpenSSH client version of the runner
         run: ssh -V
@@ -71,11 +77,27 @@ jobs:
           "D256SHELL_TEST_SSH=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: Real OpenSSH on Windows (ConPTY, askpass pipe, expect, -F with hops, spaces and Cyrillic, no password in cmdline or env)
-        run: cargo test --locked -p d256-app --test windows_ssh -- --test-threads=1 --nocapture
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast -p d256-app --test windows_ssh -- --test-threads=1 --nocapture 2>&1 | tee ../ci-logs/windows_ssh.log
 
       - name: Supply chain
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           cargo install --locked cargo-deny cargo-audit
           cargo deny check
           cargo audit
+
+      - name: Logs and the images of failed pixel comparisons
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-test-logs
+          path: |
+            ci-logs/
+            rust/crates/**/*.diff.png
+            rust/crates/**/*.new.png
+          if-no-files-found: ignore

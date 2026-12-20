@@ -12,12 +12,13 @@ publish = false
 [dependencies]
 d256-core = { workspace = true }
 russh = { workspace = true }
+russh-sftp = { workspace = true }
 tokio = { workspace = true }
 zeroize = { workspace = true }
 getrandom = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem", "Win32_NetworkManagement_IpHelper", "Win32_Networking_WinSock"] }
 
 [dev-dependencies]
 hmac = { workspace = true }

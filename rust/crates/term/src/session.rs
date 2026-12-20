@@ -3,6 +3,7 @@
 use crate::screen::{Proxy, Screen, Shared, Size};
 use alacritty_terminal::event_loop::{EventLoopSender, Msg as Msg2};
 use alacritty_terminal::vte::ansi::CursorShape;
+use d256_core::clone::EnvTracker;
 use d256_ssh::{ConnectError, SshConnection};
 use russh::ChannelMsg;
 use std::sync::{Arc, Mutex};
@@ -30,6 +31,10 @@ pub struct TermOptions {
     pub cursor: CursorShape,
     /// `TERM` sent with the pty request.
     pub term: String,
+    /// Output shown above the new shell (a copy of a terminal: see [`TermSession::snapshot`]).
+    pub prefill: Vec<u8>,
+    /// Activation commands of an environment that the terminal this one was copied from had (see [`TermSession::env_commands`]).
+    pub env_commands: Vec<String>,
 }
 
 impl Default for TermOptions {
@@ -39,6 +44,8 @@ impl Default for TermOptions {
             scrollback: 10_000,
             cursor: CursorShape::Beam,
             term: "xterm-256color".into(),
+            prefill: Vec::new(),
+            env_commands: Vec::new(),
         }
     }
 }
@@ -188,6 +195,8 @@ pub struct TermSession {
     state: Arc<Mutex<SessionState>>,
     /// The user typed into this session (switches the "expect" mode off for good).
     typed: Arc<std::sync::atomic::AtomicBool>,
+    /// What the user typed to activate an environment (for duplicating).
+    env: Arc<Mutex<EnvTracker>>,
 }
 
 impl TermSession {
@@ -219,7 +228,9 @@ impl TermSession {
         let proxy = Proxy::new(shared.clone(), move |b| {
             let _ = reply_tx.send(Msg::Data(b));
         });
-        let screen = Arc::new(Mutex::new(Screen::new(opts.size, opts.scrollback, opts.cursor, proxy)));
+        let mut scr = Screen::new(opts.size, opts.scrollback, opts.cursor, proxy);
+        scr.feed(&opts.prefill);
+        let screen = Arc::new(Mutex::new(scr));
         let state = Arc::new(Mutex::new(SessionState::Running));
 
         let (screen2, state2, shared2) = (screen.clone(), state.clone(), shared.clone());
@@ -289,6 +300,7 @@ impl TermSession {
             backend: Backend::Channel(tx),
             state,
             typed: Arc::default(),
+            env: Arc::new(Mutex::new(EnvTracker::with_commands(opts.env_commands))),
         })
     }
 
@@ -313,7 +325,8 @@ impl TermSession {
                 let _ = s.send(Msg2::Input(b.into()));
             }
         });
-        let screen = Screen::new(opts.size, opts.scrollback, opts.cursor, proxy.clone());
+        let mut screen = Screen::new(opts.size, opts.scrollback, opts.cursor, proxy.clone());
+        screen.feed(&opts.prefill);
         let mut env: std::collections::HashMap<String, String> = spec.env.into_iter().collect();
         env.entry("TERM".into()).or_insert_with(|| opts.term.clone());
         env.entry("COLORTERM".into()).or_insert_with(|| "truecolor".into());
@@ -366,12 +379,22 @@ impl TermSession {
             backend: Backend::Process(tx),
             state,
             typed,
+            env: Arc::new(Mutex::new(EnvTracker::with_commands(opts.env_commands))),
         })
     }
 
     /// Send bytes typed by the user (or pasted) to the shell.
     pub fn send(&self, bytes: Vec<u8>) {
         self.typed.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.env
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .track(&String::from_utf8_lossy(&bytes));
+        self.write(bytes);
+    }
+
+    /// Like [`send`](Self::send), but not typed by the user: neither the expect mode nor the environment tracking sees it.
+    fn write(&self, bytes: Vec<u8>) {
         match &self.backend {
             Backend::Channel(tx) => {
                 let _ = tx.send(Msg::Data(bytes));
@@ -380,6 +403,61 @@ impl TermSession {
                 let _ = tx.send(Msg2::Input(bytes.into()));
             }
         }
+    }
+
+    /// Screen and scrollback as escape sequences (colours kept) to pre-fill a copy of this terminal
+    /// ([`TermOptions::prefill`]).
+    pub fn snapshot(&self) -> Vec<u8> {
+        self.screen.lock().unwrap_or_else(|e| e.into_inner()).snapshot_ansi()
+    }
+
+    /// Commands that activate the virtual environment this terminal is in, as far as the user typed them here (or
+    /// the terminal it was copied from had them).
+    pub fn env_commands(&self) -> Vec<String> {
+        self.env.lock().unwrap_or_else(|e| e.into_inner()).commands().to_vec()
+    }
+
+    /// Type `lines` into the shell once it has finished printing its banner and prompt (quiet for 500 ms, at most 12 s),
+    /// each after the output of the previous one settled (400 ms, at most 6 s: after `su -` or a slow profile the shell
+    /// needs a moment). Stops at once when the user types, or the session ends. Returns without waiting.
+    pub fn type_startup(self: &Arc<Self>, lines: Vec<String>) {
+        if lines.is_empty() {
+            return;
+        }
+        let me = Arc::downgrade(self);
+        std::thread::spawn(move || {
+            let quiet = |me: &Arc<TermSession>, quiet_ms: u64, max_ms: u64| {
+                let t0 = std::time::Instant::now();
+                let mut gen_ = me.screen.lock().unwrap_or_else(|e| e.into_inner()).generation();
+                let mut since = std::time::Instant::now();
+                while since.elapsed().as_millis() < u128::from(quiet_ms)
+                    && t0.elapsed().as_millis() < u128::from(max_ms)
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                    let g = me.screen.lock().unwrap_or_else(|e| e.into_inner()).generation();
+                    if g != gen_ {
+                        gen_ = g;
+                        since = std::time::Instant::now();
+                    }
+                }
+            };
+            let alive = |me: &Arc<TermSession>| {
+                !me.typed.load(std::sync::atomic::Ordering::Relaxed) && me.state() == SessionState::Running
+            };
+            let Some(first) = me.upgrade() else { return };
+            quiet(&first, 500, 12_000);
+            drop(first);
+            for l in lines {
+                let Some(me) = me.upgrade() else { return };
+                quiet(&me, 400, 6_000);
+                if !alive(&me) {
+                    return; // the user took over (do not mix) or the shell ended
+                }
+                me.write(format!("{l}\r").into_bytes());
+                drop(me);
+                std::thread::sleep(std::time::Duration::from_millis(150)); // let the echo start
+            }
+        });
     }
 
     /// Tell the server and the grid about a new size in cells.

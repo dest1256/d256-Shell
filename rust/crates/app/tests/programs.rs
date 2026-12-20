@@ -5,6 +5,8 @@
 //! without D256SHELL_TEST_SSH the tests are skipped. Screens are saved to rust/parity/actual/dark/P*.png for a look;
 //! the asserts are on the text of the screen (the content is dynamic, so there are no pixel baselines).
 
+#[path = "common/pixels.rs"]
+mod pixels;
 use d256_app::setup;
 use d256_app::terminal_view::{CursorKind, TermStyle, TermView, show as show_term};
 use d256_ssh::{BoxFut, ConnectParams, Interaction, SshConnection};
@@ -191,8 +193,10 @@ impl Rig {
 
     fn shot(&mut self, name: &str) {
         self.h.run();
-        let img = self.h.render().expect("render");
-        img.save(out_dir().join(format!("{name}.png"))).unwrap();
+        if pixels::on() {
+            let img = self.h.render().expect("render");
+            img.save(out_dir().join(format!("{name}.png"))).unwrap();
+        }
     }
 
     /// (column, row) of the first occurrence of `what` on the screen.
@@ -324,12 +328,14 @@ fn htop_colours_and_f10() {
     r.shot("P07-htop");
     assert!(t.contains("Mem") && t.contains("PID"), "htop screen:\n{t}");
     // colours: the header bar and the F-key bar use background colours; check that the widget drew several distinct bg colours
-    let img = r.h.render().expect("render");
-    let mut colours = std::collections::HashSet::new();
-    for p in img.pixels() {
-        colours.insert(p.0);
+    if pixels::on() {
+        let img = r.h.render().expect("render");
+        let mut colours = std::collections::HashSet::new();
+        for p in img.pixels() {
+            colours.insert(p.0);
+        }
+        assert!(colours.len() > 12, "only {} distinct colours", colours.len());
     }
-    assert!(colours.len() > 12, "only {} distinct colours", colours.len());
     r.key(Key::F10, Modifiers::NONE);
     r.pump(500);
     assert!(!r.text().contains("PID"), "htop did not exit:\n{}", r.text());

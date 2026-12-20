@@ -327,6 +327,9 @@ pub struct SshConnection {
     pub(crate) _jumps: Vec<Arc<Handle<Client>>>,
     /// `-R` forwards of this connection (see [`crate::forward`]).
     pub(crate) remote_forwards: RemoteForwards,
+    /// Our end of the TCP connection (the server shows it to the shell as the client port in `SSH_CONNECTION`); `None`
+    /// through jump hosts, where the target sees the port of the last hop instead.
+    pub local_port: Option<u16>,
     /// Login name.
     pub user: String,
     /// Host and port as given.
@@ -339,7 +342,7 @@ impl SshConnection {
     /// Connect and log in (through the jump hosts of `p.jumps`, if any).
     pub async fn connect(p: ConnectParams, interaction: Arc<Interaction>) -> Result<SshConnection, ConnectError> {
         let (prev, held) = connect_hops(&p, &interaction, &Arc::new(HopSecrets::default())).await?;
-        let (handle, remote_forwards) = connect_one(prev.as_deref(), &p, &interaction, true).await?;
+        let (handle, remote_forwards, local_port) = connect_one(prev.as_deref(), &p, &interaction, true).await?;
         let mut held = held;
         if let Some(pv) = prev {
             held.push(pv);
@@ -348,6 +351,7 @@ impl SshConnection {
             handle: Arc::new(handle),
             _jumps: held,
             remote_forwards,
+            local_port,
             user: p.username,
             host: p.host,
             port: p.port,
@@ -364,7 +368,7 @@ impl SshConnection {
     ) -> Result<Arc<HopSecrets>, ConnectError> {
         let secrets = Arc::new(HopSecrets::default());
         let (prev, _held) = connect_hops(&p, &interaction, &secrets).await?;
-        let (handle, _) = connect_one(prev.as_deref(), &p, &interaction, false).await?;
+        let (handle, _, _) = connect_one(prev.as_deref(), &p, &interaction, false).await?;
         let _ = handle.disconnect(russh::Disconnect::ByApplication, "", "en").await;
         Ok(secrets)
     }
@@ -475,7 +479,7 @@ async fn connect_hops(
             hop.key = None;
             res = connect_one(prev.as_deref(), &hop, &rec, true).await;
         }
-        let (h, _) = res.map_err(|e| match e {
+        let (h, _, _) = res.map_err(|e| match e {
             ConnectError::HostKeyChanged(_) | ConnectError::HostKeyRevoked(_) | ConnectError::HostKeyRejected => e,
             e => ConnectError::Jump(format!("{}:{}", j.host, j.port), Box::new(e)),
         })?;
@@ -493,7 +497,7 @@ async fn connect_one(
     p: &ConnectParams,
     interaction: &Arc<Interaction>,
     login: bool,
-) -> Result<(Handle<Client>, RemoteForwards), ConnectError> {
+) -> Result<(Handle<Client>, RemoteForwards, Option<u16>), ConnectError> {
     match via {
         None => {
             let tcp = tokio::time::timeout(
@@ -504,7 +508,9 @@ async fn connect_one(
             .map_err(|_| ConnectError::Timeout)?
             .map_err(|e| ConnectError::Network(e.to_string()))?;
             let _ = tcp.set_nodelay(true);
-            establish(tcp, p, interaction, login).await
+            let local = tcp.local_addr().ok().map(|a| a.port());
+            let (h, rf) = establish(tcp, p, interaction, login).await?;
+            Ok((h, rf, local))
         }
         Some(h) => {
             let ch = tokio::time::timeout(
@@ -519,7 +525,8 @@ async fn connect_one(
                     p.host, p.port
                 ))
             })?;
-            establish(ch.into_stream(), p, interaction, login).await
+            let (h, rf) = establish(ch.into_stream(), p, interaction, login).await?;
+            Ok((h, rf, None))
         }
     }
 }

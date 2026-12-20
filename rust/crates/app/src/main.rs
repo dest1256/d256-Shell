@@ -1,7 +1,7 @@
 //! d256 Shell (Rust) - entry point. A Windows release build has no console window.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use d256_app::{App, WINDOW_SIZE};
+use d256_app::{App, Data, WINDOW_SIZE};
 use d256_theme::sizes;
 
 fn main() -> eframe::Result {
@@ -10,6 +10,16 @@ fn main() -> eframe::Result {
         let prompt = std::env::args().nth(1).unwrap_or_default();
         std::process::exit(d256_ssh::askpass::run_helper(&prompt));
     }
+    // the data folder: `D256SHELL_DATA_DIR`, else `data` next to the program (see DATA_FORMATS.md section 1)
+    let data = match d256_core::paths::init().map_err(|e| e.to_string()).and_then(|d| {
+        Data::open(d, d256_core::vault::KdfParams::default(), std::time::Instant::now()).map_err(|e| e.to_string())
+    }) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("{}: {e}", d256_core::APP_NAME);
+            std::process::exit(2);
+        }
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_title(d256_core::APP_NAME)
         .with_inner_size([WINDOW_SIZE.0, WINDOW_SIZE.1])
@@ -18,5 +28,9 @@ fn main() -> eframe::Result {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(d256_core::APP_NAME, options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native(
+        d256_core::APP_NAME,
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(cc, data)))),
+    )
 }

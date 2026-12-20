@@ -80,7 +80,29 @@ pub fn tool_button(ui: &mut Ui, t: &Tokens, glyph: &str, label: &str) -> Respons
 
 /// A normal or primary button with an optional glyph (`button`, `button.primary`).
 pub fn button(ui: &mut Ui, t: &Tokens, glyph: Option<&str>, label: &str, primary: bool) -> Response {
-    let (fg, family) = if primary {
+    button_impl(ui, t, glyph, label, primary, false, false)
+}
+
+/// A destructive primary button (red), for "replace the key", "restart".
+pub fn button_danger(ui: &mut Ui, t: &Tokens, label: &str) -> Response {
+    button_impl(ui, t, None, label, true, false, true)
+}
+
+/// [`button`] as wide as the space left (`width: 100%` of the start screens).
+pub fn button_full(ui: &mut Ui, t: &Tokens, label: &str, primary: bool) -> Response {
+    button_impl(ui, t, None, label, primary, true, false)
+}
+
+fn button_impl(
+    ui: &mut Ui,
+    t: &Tokens,
+    glyph: Option<&str>,
+    label: &str,
+    primary: bool,
+    full: bool,
+    danger: bool,
+) -> Response {
+    let (fg, family) = if primary && !danger {
         (t.accent_fg, fonts::bold())
     } else {
         (t.fg, egui::FontFamily::Proportional)
@@ -90,13 +112,20 @@ pub fn button(ui: &mut Ui, t: &Tokens, glyph: Option<&str>, label: &str, primary
         .layout_no_wrap(label.to_owned(), FontId::new(sizes::text::BASE, family), fg);
     let icon_w = if glyph.is_some() { 14.0 + 8.0 } else { 0.0 };
     let size = vec2(
-        14.0 * 2.0 + icon_w + galley.size().x + 2.0,
+        if full {
+            ui.available_width()
+        } else {
+            14.0 * 2.0 + icon_w + galley.size().x + 2.0
+        },
         6.0 * 2.0 + galley.size().y.ceil().max(16.0) + 2.0,
     );
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let red = reduced_motion(ui);
     let (base, hov, down) = if primary {
-        (t.accent, scale(t.accent, 1.08), scale(t.accent, 0.9))
+        {
+            let c = if danger { t.danger_bg } else { t.accent };
+            (c, scale(c, 1.08), scale(c, 0.9))
+        }
     } else {
         (t.chrome_2, t.button_hover, t.button_active)
     };
@@ -132,6 +161,7 @@ pub fn button(ui: &mut Ui, t: &Tokens, glyph: Option<&str>, label: &str, primary
     }
     ui.painter()
         .galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, fg);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     resp
 }
 
@@ -152,6 +182,11 @@ fn scale(c: Color32, k: f32) -> Color32 {
 
 /// A single-line field with a glyph on the left (`.search input`).
 pub fn search_field(ui: &mut Ui, t: &Tokens, glyph: &str, hint: &str, value: &mut String) -> Response {
+    field(ui, t, glyph, hint, value, false)
+}
+
+/// [`search_field`], optionally hiding what is typed (master password); an empty `glyph` draws none.
+pub fn field(ui: &mut Ui, t: &Tokens, glyph: &str, hint: &str, value: &mut String, password: bool) -> Response {
     let width = ui.available_width();
     let height = 36.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
@@ -186,24 +221,45 @@ pub fn search_field(ui: &mut Ui, t: &Tokens, glyph: &str, hint: &str, value: &mu
         ],
         under,
     );
-    icons::paint(
-        ui,
-        Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(14.0, 14.0)),
-        glyph,
-        t.faint,
-    );
+    if !glyph.is_empty() {
+        icons::paint(
+            ui,
+            Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(14.0, 14.0)),
+            glyph,
+            t.faint,
+        );
+    }
     let inner = Rect::from_min_max(
-        pos2(rect.left() + 30.0, rect.top() + 1.0),
+        pos2(
+            rect.left() + if glyph.is_empty() { 10.0 } else { 30.0 },
+            rect.top() + 1.0,
+        ),
         pos2(rect.right() - 8.0, rect.bottom() - 1.0),
     );
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    child.add(
+    let mut builder = egui::UiBuilder::new().max_rect(inner);
+    if glyph.is_empty() {
+        // the fields of the start screens have no glyph: the text sits in the middle of the field
+        builder = builder.layout(egui::Layout::left_to_right(egui::Align::Center));
+    }
+    let mut child = ui.new_child(builder);
+    // the hint (placeholder) is `--faint`: egui paints it with the weak text colour unless told
+    child.visuals_mut().weak_text_color = Some(t.faint);
+    let resp = child.add(
         egui::TextEdit::singleline(value)
             .id(edit_id)
             .hint_text(RichText::new(hint).color(t.faint).size(sizes::text::BASE))
+            .password(password)
             .font(FontId::proportional(sizes::text::BASE))
             .frame(egui::Frame::NONE)
-            .margin(Margin::symmetric(0, 7))
+            .margin(Margin::symmetric(0, if glyph.is_empty() { 3 } else { 7 }))
             .desired_width(inner.width()),
-    )
+    );
+    // the hint is painted inside the field and is no label for screen readers: name the field by it
+    let role = if password {
+        egui::Role::PasswordInput
+    } else {
+        egui::Role::TextInput
+    };
+    resp.widget_info(|| egui::WidgetInfo::labeled(role, true, hint));
+    resp
 }

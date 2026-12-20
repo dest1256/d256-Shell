@@ -9,6 +9,23 @@ use egui::{
     vec2,
 };
 
+/// The start screens (create / unlock): the title bar with one tab and `body` on the page colour below it.
+pub fn show_auth(ui: &mut Ui, st: &mut AppState, body: impl FnOnce(&mut Ui, &mut AppState)) {
+    st.locked = true;
+    let t = st.tokens;
+    let full = ui.ctx().content_rect();
+    let mut root = ui.new_child(egui::UiBuilder::new().max_rect(full));
+    let ui = &mut root;
+    Panel::top("titlebar")
+        .exact_size(sizes::TITLEBAR_H)
+        .show_separator_line(false)
+        .frame(Frame::NONE.fill(t.chrome))
+        .show(ui, |ui| titlebar(ui, st));
+    egui::CentralPanel::default()
+        .frame(Frame::NONE.fill(t.term_bg))
+        .show(ui, |ui| body(ui, st));
+}
+
 /// Draw the whole window into `ui` (the root ui of the viewport).
 pub fn show(ui: &mut Ui, st: &mut AppState) {
     let t = st.tokens;
@@ -18,29 +35,37 @@ pub fn show(ui: &mut Ui, st: &mut AppState) {
     let ui = &mut root;
     Panel::top("titlebar")
         .exact_size(sizes::TITLEBAR_H)
+        .show_separator_line(false)
         .frame(Frame::NONE.fill(t.chrome))
         .show(ui, |ui| titlebar(ui, st));
     Panel::top("toolbar")
+        .show_separator_line(false)
         .min_size(toolbar_height(ui))
         .frame(Frame::NONE.fill(t.term_bg).inner_margin(Margin::symmetric(8, 4)))
         .show(ui, |ui| toolbar(ui, st));
     Panel::bottom("status")
+        .show_separator_line(false)
         .exact_size(sizes::STATUS_H)
         .frame(Frame::NONE.fill(t.chrome))
         .show(ui, |ui| statusbar(ui, st));
     Panel::left("rail")
+        .show_separator_line(false)
         .exact_size(sizes::RAIL_W)
         .frame(Frame::NONE.fill(t.chrome))
         .show(ui, |ui| rail(ui, st));
+    // the sidebar follows the shown tab like in the old UI (hidden in a terminal, always shown with tabs on the left)
+    st.follow_tab();
     if st.sidebar_visible {
         Panel::left("sidebar")
+            .show_separator_line(false)
             .exact_size(st.sidebar_w)
             .frame(Frame::NONE.fill(t.side))
             .show(ui, |ui| sidebar(ui, st));
     }
     egui::CentralPanel::default()
         .frame(Frame::NONE.fill(t.term_bg))
-        .show(ui, |ui| home(ui, st));
+        .show(ui, |ui| crate::tabs_ui::page(ui, st));
+    crate::tabs_ui::dialogs(ui.ctx(), st);
 }
 
 fn toolbar_height(ui: &Ui) -> f32 {
@@ -86,51 +111,70 @@ fn titlebar(ui: &mut Ui, st: &mut AppState) {
         .galley(pos2(x, brand_y - galley.size().y / 2.0), galley.clone(), t.fg);
     x += galley.size().x + 12.0;
 
-    // the Home tab (active): background of the page, rounded top, inverted "ears"
     let tab_bottom = full.bottom();
-    let title = i18n::t("Home");
-    let tg = ui
-        .painter()
-        .layout_no_wrap(title.to_string(), egui::FontId::proportional(sizes::text::BASE), t.fg);
-    let tab_w = (14.0 + 14.0 + 8.0 + tg.size().x + 8.0 + 2.0).min(sizes::TAB_MAX_W);
-    let tab = Rect::from_min_size(pos2(x, tab_bottom - sizes::TAB_H), vec2(tab_w, sizes::TAB_H));
-    ui.painter().rect_filled(
-        tab,
-        CornerRadius {
-            nw: 8,
-            ne: 8,
-            sw: 0,
-            se: 0,
-        },
-        t.term_bg,
-    );
-    ear(ui, pos2(tab.left(), tab.bottom()), true, &t);
-    ear(ui, pos2(tab.right(), tab.bottom()), false, &t);
-    icons::paint(
-        ui,
-        Rect::from_center_size(pos2(tab.left() + 14.0 + 7.0, tab.center().y), vec2(14.0, 14.0)),
-        "home",
-        t.fg,
-    );
-    ui.painter().galley(
-        pos2(tab.left() + 14.0 + 14.0 + 8.0, tab.center().y - tg.size().y / 2.0),
-        tg,
-        t.fg,
-    );
-    x = tab.right() + 4.0 + 8.0;
-    // "+" new tab
-    let plus = Rect::from_min_size(pos2(x, tab_bottom - 3.0 - 30.0), vec2(34.0, 30.0));
-    let r = ui.interact(plus, ui.scope_id().with("tab-add"), Sense::click());
-    if r.hovered() {
-        ui.painter()
-            .rect_filled(plus, CornerRadius::same(sizes::R_S as u8), t.hover);
+    if st.locked {
+        // the Home tab (active): background of the page, rounded top, inverted "ears"
+        let title = if st.locked {
+            std::borrow::Cow::Borrowed(APP_NAME)
+        } else {
+            i18n::t("Home")
+        };
+        let tg = ui
+            .painter()
+            .layout_no_wrap(title.to_string(), egui::FontId::proportional(sizes::text::BASE), t.fg);
+        let tab_w = (14.0 + 14.0 + 8.0 + tg.size().x + 8.0 + 2.0).min(sizes::TAB_MAX_W);
+        let tab = Rect::from_min_size(pos2(x, tab_bottom - sizes::TAB_H), vec2(tab_w, sizes::TAB_H));
+        ui.painter().rect_filled(
+            tab,
+            CornerRadius {
+                nw: 8,
+                ne: 8,
+                sw: 0,
+                se: 0,
+            },
+            t.term_bg,
+        );
+        ear(ui, pos2(tab.left(), tab.bottom()), true, &t);
+        ear(ui, pos2(tab.right(), tab.bottom()), false, &t);
+        icons::paint(
+            ui,
+            Rect::from_center_size(pos2(tab.left() + 14.0 + 7.0, tab.center().y), vec2(14.0, 14.0)),
+            if st.locked { "lock" } else { "home" },
+            t.fg,
+        );
+        ui.painter().galley(
+            pos2(tab.left() + 14.0 + 14.0 + 8.0, tab.center().y - tg.size().y / 2.0),
+            tg,
+            t.fg,
+        );
+        x = tab.right() + 4.0 + 8.0;
+    } else if !st.tabs_left {
+        let right = full.right()
+            - if st.show_caption {
+                3.0 * sizes::CAPTION_BTN.0
+            } else {
+                0.0
+            };
+        x = crate::tabs_ui::strip(ui, st, x, tab_bottom, right) + 4.0 + 8.0;
     }
-    icons::paint(
-        ui,
-        Rect::from_center_size(plus.center(), vec2(16.0, 16.0)),
-        "plus",
-        t.fg,
-    );
+    // "+" new tab
+    if !st.locked && !st.tabs_left {
+        let plus = Rect::from_min_size(pos2(x, tab_bottom - 3.0 - 30.0), vec2(34.0, 30.0));
+        let r = ui.interact(plus, ui.scope_id().with("tab-add"), Sense::click());
+        if r.clicked() {
+            st.tabs.activate(0); // a new tab starts on Home: the list of hosts
+        }
+        if r.hovered() {
+            ui.painter()
+                .rect_filled(plus, CornerRadius::same(sizes::R_S as u8), t.hover);
+        }
+        icons::paint(
+            ui,
+            Rect::from_center_size(plus.center(), vec2(16.0, 16.0)),
+            "plus",
+            t.fg,
+        );
+    }
 
     if st.show_caption {
         caption_buttons(ui, st, full);
@@ -200,12 +244,18 @@ fn toolbar(ui: &mut Ui, st: &mut AppState) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 0.0);
         let clicked = |label: &str, glyph: &str, ui: &mut Ui| tool_button(ui, &t, glyph, &i18n::t(label)).clicked();
-        let _ = clicked("Session", "plus", ui); // wired in Stage 6
-        let _ = clicked("Connect", "plug", ui); // wired in Stage 6
-        if clicked("Panel", "sidebar", ui) {
-            st.sidebar_visible = !st.sidebar_visible;
+        if clicked("Session", "plus", ui) | clicked("Connect", "plug", ui) {
+            st.tabs.activate(0); // the host editor comes in 6(c); the list of hosts is on Home
         }
-        let _ = clicked("Duplicate", "copy", ui); // wired in Stage 6
+        if clicked("Panel", "sidebar", ui) {
+            st.toggle_sidebar();
+        }
+        if clicked("Duplicate", "copy", ui) {
+            let id = st.tabs.active();
+            if id != 0 {
+                st.actions.push(crate::state::Action::Duplicate(id));
+            }
+        }
         let _ = clicked("SFTP", "upload", ui); // wired in Stage 6
         // separator: 1 px, margin 6 px
         ui.add_space(6.0);
@@ -216,7 +266,9 @@ fn toolbar(ui: &mut Ui, st: &mut AppState) {
             t.line,
         );
         ui.add_space(6.0);
-        let _ = clicked("Master password", "key", ui); // wired in Stage 6
+        if clicked("Master password", "key", ui) {
+            st.master_requested = true;
+        }
         let _ = clicked("Settings", "settings", ui); // wired in Stage 6
         let lock_w = tool_width(ui, &i18n::t("Lock"));
         // at the right edge of the row when it fits there, otherwise it wraps to the next row
@@ -224,9 +276,14 @@ fn toolbar(ui: &mut Ui, st: &mut AppState) {
         let right = ui.max_rect().right();
         if cur.x + 2.0 + lock_w <= right {
             let r = Rect::from_min_size(pos2(right - lock_w, cur.y), vec2(lock_w, sizes::TOOL_H));
-            let _ = ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| clicked("Lock", "lock", ui)); // wired in Stage 6
+            let lock = ui.scope_builder(egui::UiBuilder::new().max_rect(r), |ui| clicked("Lock", "lock", ui));
+            if lock.inner {
+                st.actions.push(crate::state::Action::Lock);
+            }
         } else {
-            let _ = clicked("Lock", "lock", ui); // wired in Stage 6
+            if clicked("Lock", "lock", ui) {
+                st.actions.push(crate::state::Action::Lock);
+            }
         }
     });
 }
@@ -270,12 +327,7 @@ fn rail(ui: &mut Ui, st: &mut AppState) {
             if active || r.hovered() { t.fg } else { t.muted },
         );
         if r.clicked() {
-            if active {
-                st.sidebar_visible = !st.sidebar_visible;
-            } else {
-                st.section = s;
-                st.sidebar_visible = true;
-            }
+            st.rail_click(s);
         }
         y += sizes::RAIL_BTN + 4.0;
     }
@@ -310,11 +362,39 @@ fn sidebar(ui: &mut Ui, st: &mut AppState) {
         Stroke::new(1.0, t.line),
     );
     splitter(ui, st, full);
+    // tabs on the left: the list of tabs lives at the bottom of the sidebar ("Open tabs", at most 40 % of the height)
+    let tabs_h = if st.tabs_left {
+        crate::tabs_ui::open_tabs_height(st, full.height())
+    } else {
+        0.0
+    };
+    let body = Rect::from_min_max(full.min, pos2(full.right(), full.bottom() - tabs_h));
+    {
+        let mut b = ui.new_child(egui::UiBuilder::new().max_rect(body));
+        b.set_clip_rect(body.intersect(ui.clip_rect()));
+        sidebar_body(&mut b, st, body, tabs_h == 0.0);
+    }
+    if tabs_h > 0.0 {
+        let r = Rect::from_min_max(pos2(full.left(), full.bottom() - tabs_h), full.max);
+        let mut c = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        c.set_clip_rect(r.intersect(ui.clip_rect()));
+        crate::tabs_ui::open_tabs(&mut c, st, r);
+    }
+}
+
+fn sidebar_body(ui: &mut Ui, st: &mut AppState, full: Rect, hairline: bool) {
+    let t = st.tokens;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.spacing_mut().item_spacing.x = 8.0;
     ui.add_space(10.0);
-    ui.horizontal(|ui| {
-        ui.add_space(12.0);
-        caption(ui, &i18n::t(st.section.title()), sizes::text::UI, t.muted);
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 0.0; // the heading row is as high as its text, not as a button
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            caption(ui, &i18n::t(st.section.title()), sizes::text::UI, t.muted);
+        });
     });
+    ui.add_space(4.0);
     ui.spacing_mut().item_spacing.y = 0.0;
     if st.section == Section::Sessions {
         ui.add_space(2.0);
@@ -332,7 +412,28 @@ fn sidebar(ui: &mut Ui, st: &mut AppState) {
             });
             ui.add_space(7.0);
         }
-        if st.sessions == 0 {
+        let needle = st.search.trim().to_lowercase();
+        let rows: Vec<_> = st
+            .servers
+            .iter()
+            .filter(|s| {
+                needle.is_empty()
+                    || s.name.to_lowercase().contains(&needle)
+                    || s.detail.to_lowercase().contains(&needle)
+            })
+            .cloned()
+            .collect();
+        if !rows.is_empty() {
+            let mut acts = Vec::new();
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.scope(|ui| {
+                    ui.set_width(ui.available_width() - 10.0);
+                    crate::tabs_ui::host_rows(ui, &t, &rows, &mut acts);
+                });
+            });
+            st.actions.append(&mut acts);
+        } else if st.sessions == 0 {
             ui.add_space(1.0 + 24.0);
             ui.horizontal(|ui| {
                 ui.add_space(12.0);
@@ -351,13 +452,15 @@ fn sidebar(ui: &mut Ui, st: &mut AppState) {
         }
     }
     // a hairline 7 px above the bottom edge (the footer of the sessions panel in the old UI)
-    let y = full.bottom() - 7.0;
-    ui.painter()
-        .line_segment([pos2(full.left(), y), pos2(full.right(), y)], Stroke::new(1.0, t.line));
+    if hairline {
+        let y = full.bottom() - 7.0;
+        ui.painter()
+            .line_segment([pos2(full.left(), y), pos2(full.right(), y)], Stroke::new(1.0, t.line));
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------- home tab
-fn home(ui: &mut Ui, st: &mut AppState) {
+pub(crate) fn home_page(ui: &mut Ui, st: &mut AppState) {
     let t = st.tokens;
     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
         ui.add_space(36.0);
@@ -373,7 +476,14 @@ fn home(ui: &mut Ui, st: &mut AppState) {
                 ui.add_space(26.0);
                 caption(ui, &i18n::t("Sessions"), sizes::text::UI, t.muted);
                 ui.add_space(8.0);
-                empty_box(ui, &t, &i18n::t("Your servers will appear here. Add the first one: its password will be kept in the encrypted vault."));
+                if st.servers.is_empty() {
+                    empty_box(ui, &t, &i18n::t("Your servers will appear here. Add the first one: its password will be kept in the encrypted vault."));
+                } else {
+                    let servers = st.servers.clone();
+                    let mut acts = Vec::new();
+                    crate::tabs_ui::host_rows(ui, &t, &servers, &mut acts);
+                    st.actions.append(&mut acts);
+                }
             });
         });
     });

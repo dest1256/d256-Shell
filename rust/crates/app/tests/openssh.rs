@@ -285,3 +285,55 @@ fn the_password_of_a_jump_host_is_asked_once_not_twice() {
         "the target itself still asks (its own password): {asked:?}"
     );
 }
+
+/// Duplication with the OpenSSH engine: the client port of the `ssh` process is found in the kernel's socket table, and
+/// a second (built-in) connection recognises the shell of that terminal by it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_shell_of_an_openssh_terminal_is_found_by_the_local_port_of_the_ssh_process() {
+    let Some(r) = rig("dupctx") else { return };
+    let ui = Arc::new(Ui {
+        asked: Mutex::new(vec![]),
+        code: false,
+        cancel: false,
+    });
+    let s = r.start("sshd-password", ui);
+    s.send(b"cd /etc && sleep 303\n".to_vec());
+    std::thread::sleep(Duration::from_millis(1500));
+    let procs = proc_texts("d256-target");
+    let pid: u32 = procs
+        .iter()
+        .find(|(_, cmd, _)| cmd.starts_with("ssh ") || cmd.contains("/ssh "))
+        .expect("the ssh process")
+        .0
+        .parse()
+        .unwrap();
+    let port = d256_ssh::localport::local_port(pid, 22).expect("the local port of the ssh connection");
+    let kh = r.kh.clone();
+    let ctx = r.rt.block_on(async {
+        let i = Arc::new(d256_ssh::Interaction {
+            confirm_host_key: Box::new(|_| Box::pin(async { true })),
+            prompt: Box::new(|_| Box::pin(async { Some(PASS.to_owned()) })),
+        });
+        let p = d256_ssh::ConnectParams {
+            host: "sshd-password".into(),
+            port: 22,
+            username: "tester".into(),
+            password: Some(PASS.into()),
+            known_hosts: kh,
+            connect_timeout: Duration::from_secs(10),
+            key: None,
+            jumps: vec![],
+        };
+        let c = d256_ssh::SshConnection::connect(p, i).await.unwrap();
+        // our own connection has another port: asking with the port of the ssh process finds the OTHER terminal
+        assert_ne!(c.local_port, Some(port));
+        let ctx = d256_ssh::context::term_context(&c, Some(port)).await;
+        c.disconnect().await;
+        ctx
+    });
+    assert!(ctx.found, "{ctx:?}");
+    assert_eq!(ctx.cwd.as_deref(), Some("/etc"));
+    assert_eq!(ctx.fg, Some(vec!["sleep".into(), "303".into()]));
+    s.send(b"\x03exit\n".to_vec());
+}

@@ -254,7 +254,8 @@ mod tests {
         for (code, src) in SOURCES {
             let (map, bad) = parse_catalog(src);
             assert_eq!(bad, 0, "{code}: lines that did not parse");
-            assert_eq!(map.len(), 815, "{code}: entries (Stage 1 counted 815)");
+            // 815 of Stage 1 + "Connection" and "Terminal engine" (the section of the settings screen that the old dialog did not have, 5(g))
+            assert_eq!(map.len(), 817, "{code}: entries");
         }
     }
 

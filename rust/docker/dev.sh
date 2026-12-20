@@ -25,5 +25,5 @@ exec docker run --rm -t --init ${D256_DOCKER_EXTRA:-} "${extra[@]}" \
   -v "$root":/work \
   -v d256rust-cargo:/home/dev/.cargo \
   -v d256rust-target:/build \
-  -e RUST_BACKTRACE=1 -e XDG_RUNTIME_DIR=/tmp -e D256_KEEPALIVE_DIR -e UPDATE_SNAPSHOTS -e FUZZ -e TARGETS \
+  -e RUST_BACKTRACE=1 -e XDG_RUNTIME_DIR=/tmp -e D256_KEEPALIVE_DIR -e D256_FIXTURE_MASTER -e UPDATE_SNAPSHOTS -e FUZZ -e TARGETS \
   "$img" "${cmd[@]}"

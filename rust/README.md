@@ -9,10 +9,11 @@ bash rust/docker/dev.sh build                 # once: the image d256-rust-dev:lo
 bash rust/docker/dev.sh cargo fmt --all --check
 bash rust/docker/dev.sh cargo clippy --workspace --all-targets --locked -- -D warnings
 bash rust/docker/dev.sh cargo test --workspace --locked
+bash rust/docker/dev.sh cargo audit            # in EVERY run of the checks (with cargo deny check)
 bash rust/docker/dev.sh bash build.sh         # release builds for Linux and Windows -> rust/dist/
 ```
 `.devcontainer/devcontainer.json` opens the same image in VS Code. Cargo registry and `target` live in the Docker volumes
-`d256rust-cargo` and `d256rust-target`.
+`d256rust-cargo` and `d256rust-target` — used by `dev.sh` and `rust/.devcontainer`; the cargo registry volume `d256rust-cargo` is shared with the root `.devcontainer` (the old Tauri app), whose target is its own volume `d256tauri-target` (`CARGO_PROFILE_DEV_DEBUG=line-tables-only`). `cargo clean` empties the target; `[profile.dev] debug = "line-tables-only"` keeps it small.
 
 ## Parity with the old UI
 `cargo test -p d256-app --test parity` renders the window with `egui_kittest` (1280x800) into `parity/actual/<theme>/`;

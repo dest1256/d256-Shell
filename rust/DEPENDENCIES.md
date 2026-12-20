@@ -98,3 +98,5 @@ Rust 1.99.1 (образ `rust:1.99.1-bookworm` по digest), `gcc-mingw-w64-x86-
 Новых crates нет. Изменения связей: `d256-ssh` → `zeroize`, `getrandom` (были в workspace, раздел A–C); `d256-app` → `d256-ssh` (обычная зависимость, режим askpass), dev: `hmac`, `sha1`, `zeroize` (TOTP в тесте 2FA). `alacritty_terminal::tty`/`event_loop` теперь используются (раньше — только эмулятор): дочерний `polling`, `libc`, `rustix`/`signal-hook` приходят транзитивно уже существовавшего `alacritty_terminal` (см. `cargo deny` — зелёный).
 
 Доработки (д): `d256-term` → `d256-core` (обычная зависимость, `expect`) и `zeroize`; `d256-ssh` на Windows → `windows-sys` (feature `Win32_Storage_FileSystem`, `GetShortPathNameW`, один `unsafe` с комментарием; `windows-sys` уже в списке). Новых crates нет.
+
+**Этап 5 (е):** `d256-ssh` → `russh-sftp 4.0.0` (из списка A; только чтение `/proc` для дублирования терминала, остальное — Этап 7); `windows-sys` получает features `Win32_NetworkManagement_IpHelper`, `Win32_Networking_WinSock` (`GetExtendedTcpTable`). Остальные crates без изменений.

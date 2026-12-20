@@ -3,7 +3,9 @@
 
 pub mod askpass;
 mod connect;
+pub mod context;
 mod forward;
+pub mod localport;
 pub mod openssh;
 
 pub use connect::*;

@@ -1,4 +1,8 @@
 # Test container for full-screen programs (Stage 5): the existing test sshd + htop vim mc tmux less nano. TEST ONLY, never a real server.
 FROM devcontainer-sshd-password:latest
-RUN apt-get update && apt-get install -y --no-install-recommends htop vim mc tmux less nano ncurses-term procps \
+RUN apt-get update && apt-get install -y --no-install-recommends htop vim mc tmux less nano ncurses-term procps sudo \
     && rm -rf /var/lib/apt/lists/*
+# Chains shell -> sudo -i / su - -> program (part 5(e)): `tester` may use sudo WITH its password (testpass), and `su - other1`
+# asks for the password of the second user (otherpass). Test accounts of this test container only.
+RUN useradd -m -s /bin/bash other1 && echo 'other1:otherpass' | chpasswd \
+    && echo 'tester ALL=(ALL) ALL' > /etc/sudoers.d/tester && chmod 0440 /etc/sudoers.d/tester
