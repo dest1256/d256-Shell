@@ -1,132 +1,132 @@
-{"file": "A01-setup.png", "what": "First start: create the master password", "status": "ok"}
-{"file": "A02-setup-too-short.png", "what": "Setup: password shorter than 8 characters", "status": "ok"}
-{"file": "A03-setup-mismatch.png", "what": "Setup: passwords do not match", "status": "ok"}
-{"file": "A04-home-empty.png", "what": "Home tab, no servers yet (side panel + welcome)", "status": "ok"}
-{"file": "A05-unlock.png", "what": "Lock screen: enter the master password", "status": "ok"}
-{"file": "A06-unlock-wrong.png", "what": "Lock screen: wrong master password", "status": "ok"}
-{"file": "A07-change-master.png", "what": "Dialog: change the master password", "status": "ok"}
-{"file": "A08-change-master-error.png", "what": "Change master password: wrong current password", "status": "ok"}
-{"file": "A201-vault-damaged.png", "what": "Unlock: vault.bin is damaged, restore from the backup offered", "status": "ok"}
-{"file": "B01-section-sftp-empty.png", "what": "Left rail: sftp section (empty)", "status": "ok"}
-{"file": "B02-section-scripts-empty.png", "what": "Left rail: scripts section (empty)", "status": "ok"}
-{"file": "B03-section-notes-empty.png", "what": "Left rail: notes section (empty)", "status": "ok"}
-{"file": "B04-section-terminals-empty.png", "what": "Left rail: terminals section (empty)", "status": "ok"}
-{"file": "B05-section-folders-empty.png", "what": "Left rail: folders section (empty)", "status": "ok"}
-{"file": "B06-form-new.png", "what": "Server form (new, empty)", "status": "ok"}
-{"file": "B07-form-error.png", "what": "Server form: invalid address error", "status": "ok"}
-{"file": "B08-form-filled.png", "what": "Server form filled in, password shown with the eye", "status": "ok"}
-{"file": "B09-form-key.png", "what": "Server form: key login (key box open)", "status": "ok"}
-{"file": "B10-home-servers.png", "what": "Home: list of 4 servers in the side panel + cards, one selected", "status": "ok"}
-{"file": "B11-home-server-hover.png", "what": "Server row under the mouse (hover buttons)", "status": "ok"}
-{"file": "B12-home-search.png", "what": "Search in the server list: one match", "status": "ok"}
-{"file": "B13-home-search-empty.png", "what": "Search in the server list: nothing found", "status": "ok"}
-{"file": "B14-quick-invalid.png", "what": "Quick connect with an invalid address (alert)", "status": "ok"}
-{"file": "B15-confirm-delete-server.png", "what": "Confirmation: delete a server", "status": "ok"}
-{"file": "B16-icon-picker.png", "what": "Icon picker for a server", "status": "ok"}
-{"file": "B17-icon-set.png", "what": "Server with a built-in icon", "status": "ok"}
-{"file": "B18-folder-name-prompt.png", "what": "Prompt: new folder name", "status": "ok"}
-{"file": "B19-folder-pick.png", "what": "Dialog: put an item into a folder", "status": "ok"}
-{"file": "B20-folders-tree.png", "what": "Folders section with one folder holding a server", "status": "ok"}
-{"file": "B21-form-sftp-only.png", "what": "Form: new SFTP-only connection", "status": "ok"}
-{"file": "B22-section-sftp.png", "what": "SFTP section with one connection", "status": "ok"}
-{"file": "B23-home-min-size.png", "what": "Home at the minimum window size 760x460", "status": "ok"}
-{"file": "C01-ssh-main.png", "what": "SSH tab: explorer + terminal with coloured ls + monitor bar", "status": "ok"}
-{"file": "C02-explorer-selected.png", "what": "Explorer: one file selected, status line", "status": "ok"}
-{"file": "C03-explorer-ctx-folder.png", "what": "Explorer: context menu of a folder", "status": "ok"}
-{"file": "C04-explorer-ctx-empty.png", "what": "Explorer: context menu of the empty area", "status": "ok"}
-{"file": "C05-dialog-permissions.png", "what": "Dialog: permissions (chmod)", "status": "ok"}
-{"file": "C06-explorer-sorted.png", "what": "Explorer sorted by size (indicator)", "status": "ok"}
-{"file": "C07-explorer-no-hidden.png", "what": "Explorer with hidden files switched off", "status": "ok"}
-{"file": "C08-confirm-delete-file.png", "what": "Confirmation: delete files", "status": "ok"}
-{"file": "C09-prompt-new-folder.png", "what": "Prompt: new folder", "status": "ok"}
-{"file": "C10-editor-nginx.png", "what": "Editor: nginx config (syntax highlighting), side by side with the terminal", "status": "ok"}
-{"file": "C11-editor-dirty.png", "what": "Editor: unsaved changes (dirty dot)", "status": "ok"}
-{"file": "C12-editor-encoding.png", "what": "Editor: encoding dialog", "status": "ok"}
-{"file": "C13-editor-search.png", "what": "Editor: search panel (Ctrl+F)", "status": "ok"}
-{"file": "C14-confirm-unsaved.png", "what": "Confirmation: close the editor with unsaved changes", "status": "ok"}
-{"file": "C15-editor-python.png", "what": "Editor: Python file", "status": "ok"}
-{"file": "C16-editor-markdown.png", "what": "Editor: Markdown file", "status": "ok"}
-{"file": "C17-prompt-upload-picker.png", "what": "Upload: file picker (in the browser it degrades to a text prompt; the native dialog is not part of the UI)", "status": "ok"}
-{"file": "C18-conflict-dialog.png", "what": "Transfer conflict: replace / skip / keep both", "status": "ok"}
-{"file": "C19-transfers-done.png", "what": "Transfer queue with finished jobs", "status": "ok"}
-{"file": "C20-explorer-cut.png", "what": "Explorer: item cut to the clipboard", "status": "ok"}
-{"file": "C21-terminal-search.png", "what": "Terminal: search bar (Ctrl+Shift+F) with a match", "status": "ok"}
-{"file": "C22-terminal-paste-warning.png", "what": "Terminal: multi-line paste warning (editable)", "status": "ok"}
-{"file": "C23-tab-menu-ssh.png", "what": "Tab context menu of an SSH tab", "status": "ok"}
-{"file": "C24-restart-dialog.png", "what": "Dialog: restart the terminal (files and explorer stay)", "status": "ok"}
-{"file": "C25-clone-dialog.png", "what": "Dialog: duplicate the terminal (what will be repeated)", "status": "ok"}
-{"file": "C26-terminal-split.png", "what": "Terminal duplicated: second live shell on the right", "status": "ok"}
-{"file": "C27-monitor-cpu.png", "what": "Monitor tab: CPU (per-core charts, stats)", "status": "ok"}
-{"file": "C28-monitor-cpu-total.png", "what": "Monitor: CPU, total chart mode", "status": "ok"}
-{"file": "C29-monitor-memory.png", "what": "Monitor: memory", "status": "ok"}
-{"file": "C30-monitor-disk.png", "what": "Monitor: disk", "status": "ok"}
-{"file": "C31-monitor-network.png", "what": "Monitor: network", "status": "ok"}
-{"file": "C32-monitor-rate-error.png", "what": "Monitor: custom refresh rate below the minimum (error)", "status": "ok"}
-{"file": "C33-monitor-column.png", "what": "SSH tab with the monitor column open on the right", "status": "ok"}
-{"file": "C34-monitor-column-picker.png", "what": "Monitor column: choose indicators", "status": "ok"}
-{"file": "C35-terminal-session-ended.png", "what": "Terminal: session ended, Enter reconnects / Esc closes", "status": "ok"}
-{"file": "D01-sftp-manager.png", "what": "SFTP manager: two panes with trees, log, function keys", "status": "ok"}
-{"file": "D02-sftp-selection.png", "what": "SFTP manager: selection marked with Insert, summary under the list", "status": "ok"}
-{"file": "D03-sftp-new-folder.png", "what": "SFTP manager: F7 new folder prompt", "status": "ok"}
-{"file": "D04-sftp-compare.png", "what": "SFTP manager: folders compared (marks)", "status": "ok"}
-{"file": "D05-sftp-filter.png", "what": "SFTP manager: quick filter fields", "status": "ok"}
-{"file": "D06-sftp-queue.png", "what": "SFTP manager: transfer queue (done tab)", "status": "ok"}
-{"file": "D07-sftp-move-confirm.png", "what": "SFTP manager: F6 move confirmation (local original goes to the trash)", "status": "ok"}
-{"file": "D08-sftp-delete-confirm.png", "what": "SFTP manager: F8 delete confirmation", "status": "ok"}
-{"file": "D09-sftp-archive-offer.png", "what": "Dialog: send a folder as one tar.gz", "status": "ok"}
-{"file": "D10-sftp-unpack.png", "what": "Dialog: unpack command (typed into the terminal only after a click)", "status": "ok"}
-{"file": "D11-sftp-owner.png", "what": "Dialog: owner and group (names of the server suggested)", "status": "ok"}
-{"file": "D12-sftp-no-log-no-trees.png", "what": "SFTP manager with the log and the trees hidden", "status": "ok"}
-{"file": "D13-tab-menu-sftp.png", "what": "Tab context menu of an SFTP manager tab", "status": "ok"}
-{"file": "E01-section-terminals.png", "what": "Terminals section: local shell profiles; Home shows the shells", "status": "ok"}
-{"file": "E02-profiles-edit.png", "what": "Dialog: edit shell profiles", "status": "ok"}
-{"file": "E03-local-terminal.png", "what": "Local terminal with the local explorer on the left and the monitor bar", "status": "ok"}
-{"file": "E04-local-monitor-column.png", "what": "Local terminal with the monitor column (CPU, memory, video card)", "status": "ok"}
-{"file": "E05-local-monitor-picker.png", "what": "Local monitor column: indicator picker", "status": "ok"}
-{"file": "E06-local-monitor-gpu.png", "what": "Monitor tab of this computer: video card", "status": "ok"}
-{"file": "E07-local-monitor-processes.png", "what": "Monitor tab of this computer: processes", "status": "ok"}
-{"file": "E08-tab-menu-local.png", "what": "Tab context menu of a local terminal", "status": "ok"}
-{"file": "E09-confirm-close-running.png", "what": "Confirmation: close a running shell", "status": "ok"}
-{"file": "E10-script-new-dialog.png", "what": "Dialog: new script (name + extension)", "status": "ok"}
-{"file": "E11-script-editor.png", "what": "Script editor (saved, run button)", "status": "ok"}
-{"file": "E12-script-encoding.png", "what": "Script editor: encoding dialog", "status": "ok"}
-{"file": "E13-script-running.png", "what": "A script running in its own tab", "status": "ok"}
-{"file": "E14-scripts-list.png", "what": "Scripts section: own script, linked file (link mark), another script", "status": "ok"}
-{"file": "E15-note-editor.png", "what": "Note editor (saved automatically)", "status": "ok"}
-{"file": "E16-section-notes.png", "what": "Notes section with one note", "status": "ok"}
-{"file": "E17-folders-one.png", "what": "Folders section: one empty folder", "status": "ok"}
-{"file": "F01-update-banner.png", "what": "Banner: a newer version is available (never installed)", "status": "ok"}
-{"file": "F02-settings-general.png", "what": "Settings: general tab", "status": "ok"}
-{"file": "F03-settings-appearance.png", "what": "Settings: appearance tab", "status": "ok"}
-{"file": "F04-settings-terminal.png", "what": "Settings: terminal tab", "status": "ok"}
-{"file": "F05-settings-files.png", "what": "Settings: files tab", "status": "ok"}
-{"file": "F06-settings-monitor.png", "what": "Settings: monitor tab", "status": "ok"}
-{"file": "F07-settings-security.png", "what": "Settings: security tab", "status": "ok"}
-{"file": "F08-settings-about.png", "what": "Settings: about tab", "status": "ok"}
-{"file": "F09-settings-scheme-search.png", "what": "Settings: terminal scheme search \"light\"", "status": "ok"}
-{"file": "F10-settings-theme-nord-preview.png", "what": "Settings: theme Nord previewed at once", "status": "ok"}
-{"file": "F11-settings-theme-light-preview.png", "what": "Settings: light theme previewed", "status": "ok"}
-{"file": "F12-settings-theme-match-scheme.png", "what": "Settings: program colours taken from the terminal scheme", "status": "ok"}
-{"file": "F13-settings-update-check.png", "what": "Settings: \"Check now\" result", "status": "ok"}
-{"file": "F14-about.png", "what": "About dialog", "status": "ok"}
-{"file": "F15-licenses.png", "what": "Open-source licences text", "status": "ok"}
-{"file": "F16-language-ru.png", "what": "Home in language ru", "status": "ok"}
-{"file": "F17-language-de.png", "what": "Home in language de", "status": "ok"}
-{"file": "F18-language-ja.png", "what": "Home in language ja", "status": "ok"}
-{"file": "F19-language-zh-cn.png", "what": "Home in language zh-CN", "status": "ok"}
-{"file": "F20-tabs-left.png", "what": "Layout with the tabs in a column on the left", "status": "ok"}
-{"file": "G01-hostkey-dialog.png", "what": "Dialog: unknown server key (fingerprint, accept / reject)", "status": "ok"}
-{"file": "G02-wrong-password.png", "what": "Dialog: saved password was rejected (one attempt only)", "status": "ok"}
-{"file": "G03-connecting.png", "what": "Connecting… (cancel available)", "status": "ok"}
-{"file": "G04-form-test-ok.png", "what": "Server form: \"Test connection\" succeeded", "status": "ok"}
-{"file": "G05-form-test-fail.png", "what": "Server form: \"Test connection\" failed", "status": "ok"}
-{"file": "G06-prompt-2fa.png", "what": "Dialog: verification code (two-factor)", "status": "ok"}
-{"file": "G07-prompt-2fa-terminal.png", "what": "Dialog: second verification code (the terminal logs in separately)", "status": "ok"}
-{"file": "G08-no-sftp.png", "what": "SSH tab on a server without SFTP: the file panel explains why, the terminal works", "status": "ok"}
-{"file": "G09-hostkey-dialog-key-test.png", "what": "Host key question during \"Test connection\"", "status": "ok"}
-{"file": "G10-error-dialog-ppk.png", "what": "Error dialog: PuTTY .ppk key is not supported", "status": "ok"}
-{"file": "G11-error-dialog-key-rejected.png", "what": "Error dialog: the server did not accept the private key", "status": "ok"}
-{"file": "G12-form-key-invalid.png", "what": "Server form: pasted text is not a private key", "status": "ok"}
-{"file": "G13-prompt-passphrase.png", "what": "Dialog: key passphrase (masked)", "status": "ok"}
-{"file": "H01-hostkey-changed.png", "what": "Warning: the server key changed, the connection was NOT made", "status": "ok"}
-{"file": "H02-hostkey-changed-replace-confirm.png", "what": "Second confirmation before replacing a changed key", "status": "ok"}
+{"file":"A01-setup.png","what":"First start: create the master password","status":"ok"}
+{"file":"A02-setup-too-short.png","what":"Setup: password shorter than 8 characters","status":"ok"}
+{"file":"A03-setup-mismatch.png","what":"Setup: passwords do not match","status":"ok"}
+{"file":"A04-home-empty.png","what":"Home tab, no servers yet (side panel + welcome)","status":"ok"}
+{"file":"A05-unlock.png","what":"Lock screen: enter the master password","status":"ok"}
+{"file":"A06-unlock-wrong.png","what":"Lock screen: wrong master password","status":"ok"}
+{"file":"A07-change-master.png","what":"Dialog: change the master password","status":"ok"}
+{"file":"A08-change-master-error.png","what":"Change master password: wrong current password","status":"ok"}
+{"file":"A201-vault-damaged.png","what":"Unlock: vault.bin is damaged, restore from the backup offered","status":"ok"}
+{"file":"B01-section-sftp-empty.png","what":"Left rail: sftp section (empty)","status":"ok"}
+{"file":"B02-section-scripts-empty.png","what":"Left rail: scripts section (empty)","status":"ok"}
+{"file":"B03-section-notes-empty.png","what":"Left rail: notes section (empty)","status":"ok"}
+{"file":"B04-section-terminals-empty.png","what":"Left rail: terminals section (empty)","status":"ok"}
+{"file":"B05-section-folders-empty.png","what":"Left rail: folders section (empty)","status":"ok"}
+{"file":"B06-form-new.png","what":"Server form (new, empty)","status":"ok"}
+{"file":"B07-form-error.png","what":"Server form: invalid address error","status":"ok"}
+{"file":"B08-form-filled.png","what":"Server form filled in, password shown with the eye","status":"ok"}
+{"file":"B09-form-key.png","what":"Server form: key login (key box open)","status":"ok"}
+{"file":"B10-home-servers.png","what":"Home: list of 4 servers in the side panel + cards, one selected","status":"ok"}
+{"file":"B11-home-server-hover.png","what":"Server row under the mouse (hover buttons)","status":"ok"}
+{"file":"B12-home-search.png","what":"Search in the server list: one match","status":"ok"}
+{"file":"B13-home-search-empty.png","what":"Search in the server list: nothing found","status":"ok"}
+{"file":"B14-quick-invalid.png","what":"Quick connect with an invalid address (alert)","status":"ok"}
+{"file":"B15-confirm-delete-server.png","what":"Confirmation: delete a server","status":"ok"}
+{"file":"B16-icon-picker.png","what":"Icon picker for a server","status":"ok"}
+{"file":"B17-icon-set.png","what":"Server with a built-in icon","status":"ok"}
+{"file":"B18-folder-name-prompt.png","what":"Prompt: new folder name","status":"ok"}
+{"file":"B19-folder-pick.png","what":"Dialog: put an item into a folder","status":"ok"}
+{"file":"B20-folders-tree.png","what":"Folders section with one folder holding a server","status":"ok"}
+{"file":"B21-form-sftp-only.png","what":"Form: new SFTP-only connection","status":"ok"}
+{"file":"B22-section-sftp.png","what":"SFTP section with one connection","status":"ok"}
+{"file":"B23-home-min-size.png","what":"Home at the minimum window size 760x460","status":"ok"}
+{"file":"C01-ssh-main.png","what":"SSH tab: explorer + terminal with coloured ls + monitor bar","status":"ok"}
+{"file":"C02-explorer-selected.png","what":"Explorer: one file selected, status line","status":"ok"}
+{"file":"C03-explorer-ctx-folder.png","what":"Explorer: context menu of a folder","status":"ok"}
+{"file":"C04-explorer-ctx-empty.png","what":"Explorer: context menu of the empty area","status":"ok"}
+{"file":"C05-dialog-permissions.png","what":"Dialog: permissions (chmod)","status":"ok"}
+{"file":"C06-explorer-sorted.png","what":"Explorer sorted by size (indicator)","status":"ok"}
+{"file":"C07-explorer-no-hidden.png","what":"Explorer with hidden files switched off","status":"ok"}
+{"file":"C08-confirm-delete-file.png","what":"Confirmation: delete files","status":"ok"}
+{"file":"C09-prompt-new-folder.png","what":"Prompt: new folder","status":"ok"}
+{"file":"C10-editor-nginx.png","what":"Editor: nginx config (syntax highlighting), side by side with the terminal","status":"ok"}
+{"file":"C11-editor-dirty.png","what":"Editor: unsaved changes (dirty dot)","status":"ok"}
+{"file":"C12-editor-encoding.png","what":"Editor: encoding dialog","status":"ok"}
+{"file":"C13-editor-search.png","what":"Editor: search panel (Ctrl+F)","status":"ok"}
+{"file":"C14-confirm-unsaved.png","what":"Confirmation: close the editor with unsaved changes","status":"ok"}
+{"file":"C15-editor-python.png","what":"Editor: Python file","status":"ok"}
+{"file":"C16-editor-markdown.png","what":"Editor: Markdown file","status":"ok"}
+{"file":"C17-prompt-upload-picker.png","what":"Upload: file picker (in the browser it degrades to a text prompt; the native dialog is not part of the UI)","status":"ok"}
+{"file":"C18-conflict-dialog.png","what":"Transfer conflict: replace / skip / keep both","status":"ok"}
+{"file":"C19-transfers-done.png","what":"Transfer queue with finished jobs","status":"ok"}
+{"file":"C20-explorer-cut.png","what":"Explorer: item cut to the clipboard","status":"ok"}
+{"file":"C21-terminal-search.png","what":"Terminal: search bar (Ctrl+Shift+F) with a match","status":"ok"}
+{"file":"C22-terminal-paste-warning.png","what":"Terminal: multi-line paste warning (editable)","status":"ok"}
+{"file":"C23-tab-menu-ssh.png","what":"Tab context menu of an SSH tab","status":"ok"}
+{"file":"C24-restart-dialog.png","what":"Dialog: restart the terminal (files and explorer stay)","status":"ok"}
+{"file":"C25-clone-dialog.png","what":"Dialog: duplicate the terminal (what will be repeated)","status":"ok"}
+{"file":"C26-terminal-split.png","what":"Terminal duplicated: second live shell on the right","status":"ok"}
+{"file":"C27-monitor-cpu.png","what":"Monitor tab: CPU (per-core charts, stats)","status":"ok"}
+{"file":"C28-monitor-cpu-total.png","what":"Monitor: CPU, total chart mode","status":"ok"}
+{"file":"C29-monitor-memory.png","what":"Monitor: memory","status":"ok"}
+{"file":"C30-monitor-disk.png","what":"Monitor: disk","status":"ok"}
+{"file":"C31-monitor-network.png","what":"Monitor: network","status":"ok"}
+{"file":"C32-monitor-rate-error.png","what":"Monitor: custom refresh rate below the minimum (error)","status":"ok"}
+{"file":"C33-monitor-column.png","what":"SSH tab with the monitor column open on the right","status":"ok"}
+{"file":"C34-monitor-column-picker.png","what":"Monitor column: choose indicators","status":"ok"}
+{"file":"C35-terminal-session-ended.png","what":"Terminal: session ended, Enter reconnects / Esc closes","status":"ok"}
+{"file":"D01-sftp-manager.png","what":"SFTP manager: two panes with trees, log, function keys","status":"ok"}
+{"file":"D02-sftp-selection.png","what":"SFTP manager: selection marked with Insert, summary under the list","status":"ok"}
+{"file":"D03-sftp-new-folder.png","what":"SFTP manager: F7 new folder prompt","status":"ok"}
+{"file":"D04-sftp-compare.png","what":"SFTP manager: folders compared (marks)","status":"ok"}
+{"file":"D05-sftp-filter.png","what":"SFTP manager: quick filter fields","status":"ok"}
+{"file":"D06-sftp-queue.png","what":"SFTP manager: transfer queue (done tab)","status":"ok"}
+{"file":"D07-sftp-move-confirm.png","what":"SFTP manager: F6 move confirmation (local original goes to the trash)","status":"ok"}
+{"file":"D08-sftp-delete-confirm.png","what":"SFTP manager: F8 delete confirmation","status":"ok"}
+{"file":"D09-sftp-archive-offer.png","what":"Dialog: send a folder as one tar.gz","status":"ok"}
+{"file":"D10-sftp-unpack.png","what":"Dialog: unpack command (typed into the terminal only after a click)","status":"ok"}
+{"file":"D11-sftp-owner.png","what":"Dialog: owner and group (names of the server suggested)","status":"ok"}
+{"file":"D12-sftp-no-log-no-trees.png","what":"SFTP manager with the log and the trees hidden","status":"ok"}
+{"file":"D13-tab-menu-sftp.png","what":"Tab context menu of an SFTP manager tab","status":"ok"}
+{"file":"E01-section-terminals.png","what":"Terminals section: local shell profiles; Home shows the shells","status":"ok"}
+{"file":"E02-profiles-edit.png","what":"Dialog: edit shell profiles","status":"ok"}
+{"file":"E03-local-terminal.png","what":"Local terminal with the local explorer on the left and the monitor bar","status":"ok"}
+{"file":"E04-local-monitor-column.png","what":"Local terminal with the monitor column (CPU, memory, video card)","status":"ok"}
+{"file":"E05-local-monitor-picker.png","what":"Local monitor column: indicator picker","status":"ok"}
+{"file":"E06-local-monitor-gpu.png","what":"Monitor tab of this computer: video card","status":"ok"}
+{"file":"E07-local-monitor-processes.png","what":"Monitor tab of this computer: processes","status":"ok"}
+{"file":"E08-tab-menu-local.png","what":"Tab context menu of a local terminal","status":"ok"}
+{"file":"E09-confirm-close-running.png","what":"Confirmation: close a running shell","status":"ok"}
+{"file":"E10-script-new-dialog.png","what":"Dialog: new script (name + extension)","status":"ok"}
+{"file":"E11-script-editor.png","what":"Script editor (saved, run button)","status":"ok"}
+{"file":"E12-script-encoding.png","what":"Script editor: encoding dialog","status":"ok"}
+{"file":"E13-script-running.png","what":"A script running in its own tab","status":"ok"}
+{"file":"E14-scripts-list.png","what":"Scripts section: own script, linked file (link mark), another script","status":"ok"}
+{"file":"E15-note-editor.png","what":"Note editor (saved automatically)","status":"ok"}
+{"file":"E16-section-notes.png","what":"Notes section with one note","status":"ok"}
+{"file":"E17-folders-one.png","what":"Folders section: one empty folder","status":"ok"}
+{"file":"F01-update-banner.png","what":"Banner: a newer version is available (never installed)","status":"ok"}
+{"file":"F02-settings-general.png","what":"Settings: general tab","status":"ok"}
+{"file":"F03-settings-appearance.png","what":"Settings: appearance tab","status":"ok"}
+{"file":"F04-settings-terminal.png","what":"Settings: terminal tab","status":"ok"}
+{"file":"F05-settings-files.png","what":"Settings: files tab","status":"ok"}
+{"file":"F06-settings-monitor.png","what":"Settings: monitor tab","status":"ok"}
+{"file":"F07-settings-security.png","what":"Settings: security tab","status":"ok"}
+{"file":"F08-settings-about.png","what":"Settings: about tab","status":"ok"}
+{"file":"F09-settings-scheme-search.png","what":"Settings: terminal scheme search \"light\"","status":"ok"}
+{"file":"F10-settings-theme-nord-preview.png","what":"Settings: theme Nord previewed at once","status":"ok"}
+{"file":"F11-settings-theme-light-preview.png","what":"Settings: light theme previewed","status":"ok"}
+{"file":"F12-settings-theme-match-scheme.png","what":"Settings: program colours taken from the terminal scheme","status":"ok"}
+{"file":"F13-settings-update-check.png","what":"Settings: \"Check now\" result","status":"ok"}
+{"file":"F14-about.png","what":"About dialog","status":"ok"}
+{"file":"F15-licenses.png","what":"Open-source licences text","status":"ok"}
+{"file":"F16-language-ru.png","what":"Home in language ru","status":"ok"}
+{"file":"F17-language-de.png","what":"Home in language de","status":"ok"}
+{"file":"F18-language-ja.png","what":"Home in language ja","status":"ok"}
+{"file":"F19-language-zh-cn.png","what":"Home in language zh-CN","status":"ok"}
+{"file":"F20-tabs-left.png","what":"Layout with the tabs in a column on the left","status":"ok"}
+{"file":"G01-hostkey-dialog.png","what":"Dialog: unknown server key (fingerprint, accept / reject)","status":"ok"}
+{"file":"G02-wrong-password.png","what":"Dialog: saved password was rejected (one attempt only)","status":"ok"}
+{"file":"G03-connecting.png","what":"Connecting… (cancel available)","status":"ok"}
+{"file":"G04-form-test-ok.png","what":"Server form: \"Test connection\" succeeded","status":"ok"}
+{"file":"G05-form-test-fail.png","what":"Server form: \"Test connection\" failed","status":"ok"}
+{"file":"G06-prompt-2fa.png","what":"Dialog: verification code (two-factor)","status":"ok"}
+{"file":"G07-prompt-2fa-terminal.png","what":"Dialog: second verification code (the terminal logs in separately)","status":"ok"}
+{"file":"G08-no-sftp.png","what":"SSH tab on a server without SFTP: the file panel explains why, the terminal works","status":"ok"}
+{"file":"G09-hostkey-dialog-key-test.png","what":"Host key question during \"Test connection\"","status":"ok"}
+{"file":"G10-error-dialog-ppk.png","what":"Error dialog: PuTTY .ppk key is not supported","status":"ok"}
+{"file":"G11-error-dialog-key-rejected.png","what":"Error dialog: the server did not accept the private key","status":"ok"}
+{"file":"G12-form-key-invalid.png","what":"Server form: pasted text is not a private key","status":"ok"}
+{"file":"G13-prompt-passphrase.png","what":"Dialog: key passphrase (masked)","status":"ok"}
+{"file":"H01-hostkey-changed.png","what":"Warning: the server key changed, the connection was NOT made","status":"ok"}
+{"file":"H02-hostkey-changed-replace-confirm.png","what":"Second confirmation before replacing a changed key","status":"ok"}
