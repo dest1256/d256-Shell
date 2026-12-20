@@ -104,7 +104,7 @@ impl Default for Settings {
             font_size: 14,
             scheme: "campbell".into(),
             cursor_style: "bar".into(),
-            scrollback: 10_000,
+            scrollback: 5_000,
             right_click: "copy-paste".into(),
             wheel_mode: "arrows".into(),
             paste_warn_lines: 2,
@@ -648,7 +648,7 @@ mod lenient_tests {
     #[test]
     fn a_broken_file_is_kept_as_bad_when_overwritten() {
         for merged in [false, true] {
-            let d = tmp_dir(if merged { "bad-m" } else { "bad" });
+            let d = tmp_dir(if merged { "keepbad-m" } else { "keepbad" });
             let p = d.join("settings.json");
             fs::write(&p, "{not json").unwrap();
             let (s, problems) = Settings::load_report(&p);

@@ -1,10 +1,8 @@
 // Main window layout (MobaXterm-like): toolbar, left rail + sessions sidebar, tabbed work area, status bar.
-import { EditorPane, pickEncoding } from './editor';
 import { prepareClone } from './clone';
 import { PaneSet } from './panes';
 import { api, ApiError, Connected, inTauri, ScriptItem, ServerView, ShellProfile } from './api';
 import { iconFor, iconKey, pickIcon } from './iconkit';
-import { NotePane, ScriptPane } from './localedit';
 import { createNotes, createScripts, createTerminals, Section } from './sections';
 import { createFolders, decorateRows, registerSpring } from './folders';
 import { getCurrentWindow } from '@tauri-apps/api/window';
@@ -15,7 +13,6 @@ import { Explorer } from './explorer';
 import { SftpManager } from './sftpmgr';
 import { BAR_PARTS, LOCAL_TARGET, MonitorBar, monitors } from './monitor';
 import { MonitorColumn } from './moncol';
-import { MonitorDetail } from './taskmgr';
 import { getSettings, onSettings, reloadSettings, updateSettings } from './settings';
 import { autoCheck, dismissUpdate, openRelease } from './updates';
 import { icon } from './icons';
@@ -350,10 +347,12 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const watch = monitors.watch(LOCAL_TARGET, () => activeId === id, () => (panes.active === 'monitor' ? null : BAR_PARTS));
     const mon = watch.src;
     const mcol = monitorColumn(LOCAL_TARGET, () => activeId === id);
-    const bar = new MonitorBar(mon, () => openMonitor(), undefined, () => mcol.toggle());
+    const bar = new MonitorBar(mon, () => void openMonitor(), undefined, () => mcol.toggle());
     bar.setVisible(getSettings().monitor_enabled);
     const offSettings = onSettings((st) => bar.setVisible(st.monitor_enabled));
-    function openMonitor(): void {
+    async function openMonitor(): Promise<void> {
+      if (panes.has('monitor')) return panes.activate('monitor');
+      const { MonitorDetail } = await import('./taskmgr');
       if (panes.has('monitor')) return panes.activate('monitor');
       const detail = new MonitorDetail(mon);
       panes.add({ id: 'monitor', title: t('Monitor'), view: detail.el, closable: true, onShow: () => mon.start(), dispose: () => detail.dispose() });
@@ -384,6 +383,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       if (panes.has(pid)) return panes.activate(pid);
       const name = path.slice(path.lastIndexOf('/') + 1);
       const item: ScriptItem = { id: 'file:' + path, name, ext: name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '', kind: 'file', path, exists: true };
+      const { ScriptPane } = await import('./localedit'); // the editor is loaded when a file is opened
       const ed = new ScriptPane(item, { onDirty: (d) => panes.setDirty(pid, d), onClose: () => void panes.close(pid) }, () => undefined);
       if (!(await ed.open())) return;
       panes.add({
@@ -438,6 +438,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     scriptCache.set(it.id, it);
     if (tabs.some((x) => x.id === id)) return activate(id);
     const tab: Tab = { id, title: scriptTitle(it), icon: 'script', iconKey: iconKey('script', it.id), closable: true, view: h('div', { class: 'session editor-tab', 'data-testid': 'script-tab' }) };
+    const { ScriptPane } = await import('./localedit');
     const pane = new ScriptPane(
       it,
       {
@@ -461,6 +462,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     if (noteId && tabs.some((x) => x.id === 'note:' + noteId)) return activate('note:' + noteId);
     let tabId = noteId ? 'note:' + noteId : `note:new${++localCounter}`;
     const tab: Tab = { id: tabId, title: t('Untitled'), icon: 'note', iconKey: noteId ? iconKey('note', noteId) : undefined, closable: true, view: h('div', { class: 'session editor-tab', 'data-testid': 'note-tab' }) };
+    const { NotePane } = await import('./localedit');
     const pane = new NotePane(
       noteId,
       {
@@ -555,7 +557,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const watch = monitors.watch(target, () => activeId === id, () => (panes.active === 'monitor' ? null : BAR_PARTS));
     const mon = watch.src;
     const mcol = monitorColumn(target, () => activeId === id);
-    const bar = new MonitorBar(mon, () => openMonitor(), info.sftp_error ? t('Monitoring is unavailable: the server has no SFTP') : undefined, () => mcol.toggle());
+    const bar = new MonitorBar(mon, () => void openMonitor(), info.sftp_error ? t('Monitoring is unavailable: the server has no SFTP') : undefined, () => mcol.toggle());
     bar.setVisible(getSettings().monitor_enabled);
     const offSettings = onSettings((st) => bar.setVisible(st.monitor_enabled));
     tab.onShow = () => panes.activate(panes.active || 'term');
@@ -682,7 +684,9 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       return true;
     }
 
-    function openMonitor(): void {
+    async function openMonitor(): Promise<void> {
+      if (panes.has('monitor')) return panes.activate('monitor');
+      const { MonitorDetail } = await import('./taskmgr');
       if (panes.has('monitor')) return panes.activate('monitor');
       const detail = new MonitorDetail(mon);
       panes.add({ id: 'monitor', title: t('Monitor'), view: detail.el, closable: true, onShow: () => mon.start(), dispose: () => detail.dispose() });
@@ -692,6 +696,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     async function openFile(path: string, isNew: boolean): Promise<void> {
       const pid = `f:${path}`;
       if (panes.has(pid)) return panes.activate(pid);
+      const { EditorPane, pickEncoding } = await import('./editor');
       const ed = new EditorPane(path, {
         session: sessionNow,
         reconnect,

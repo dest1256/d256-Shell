@@ -138,6 +138,37 @@ fn fatal(msg: &str) -> ! {
     std::process::exit(1);
 }
 
+/// Windows: the default arguments of wry (`--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`, which must be
+/// repeated: a second `--disable-features` replaces the first) plus: the GPU process inside the browser process and one
+/// renderer process for every page (fewer processes, less memory; the GPU stays on), no Translate / media router /
+/// autofill server / optimisation hints, no background network, component updates, sync or pings.
+#[cfg(windows)]
+const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter,AutofillServerCommunication,OptimizationHints \
+--in-process-gpu --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-sync --no-pings";
+
+/// `ICoreWebView2_19::SetMemoryUsageTargetLevel`: low while the window is minimised, normal otherwise (older runtimes
+/// do not have the interface: nothing happens).
+#[cfg(windows)]
+fn set_memory_target(w: &tauri::WebviewWindow, low: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface;
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    let _ = w.with_webview(move |wv| unsafe {
+        if let Ok(core) = wv.controller().CoreWebView2() {
+            if let Ok(c) = core.cast::<ICoreWebView2_19>() {
+                let _ = c.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
 fn main() {
     // This same executable is the SSH_ASKPASS helper: it must act before anything else is initialised
     // (no data directory, no webview, no window).
@@ -161,16 +192,31 @@ fn main() {
         .manage(service)
         .invoke_handler(tauri::generate_handler![api, term_stream, drag_out])
         .setup(move |app| {
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("d256 Shell")
-                .inner_size(1200.0, 780.0)
-                .min_inner_size(760.0, 460.0)
-                // Windows: a custom title bar with tabs (Windows Terminal style) is drawn by the UI. Linux: the native
-                // frame stays (an undecorated GTK window has no resize borders); the UI hides its own caption buttons.
-                .decorations(cfg!(target_os = "linux"))
-                .shadow(true)
-                .data_directory(webview_dir.clone())
-                .build()?;
+            let builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+                    .title("d256 Shell")
+                    .inner_size(1200.0, 780.0)
+                    .min_inner_size(760.0, 460.0)
+                    // Windows: a custom title bar with tabs (Windows Terminal style) is drawn by the UI. Linux: the native
+                    // frame stays (an undecorated GTK window has no resize borders); the UI hides its own caption buttons.
+                    .decorations(cfg!(target_os = "linux"))
+                    .shadow(true)
+                    .data_directory(webview_dir.clone());
+            #[cfg(windows)]
+            let builder = builder.additional_browser_args(WEBVIEW_ARGS);
+            let window = builder.build()?;
+            #[cfg(windows)]
+            {
+                // a minimised window needs no memory: WebView2 may trim itself (and gets its normal target back at once)
+                let w = window.clone();
+                window.on_window_event(move |e| {
+                    if let tauri::WindowEvent::Resized(_) = e {
+                        set_memory_target(&w, w.is_minimized().unwrap_or(false));
+                    }
+                });
+            }
+            #[cfg(not(windows))]
+            let _ = window;
             Ok(())
         })
         .build(tauri::generate_context!())

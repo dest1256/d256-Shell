@@ -1,13 +1,6 @@
 // Interface translation. English text is the key: t('Save') returns the English text unless the selected language
 // has a catalog entry for it. Placeholders are {0}, {1} ... and are filled from the extra arguments.
 // The language is read synchronously (before any module builds its UI), so a change is applied by reloading the page.
-import de from './locales/de';
-import es from './locales/es';
-import fr from './locales/fr';
-import ja from './locales/ja';
-import ptBR from './locales/pt-BR';
-import ru from './locales/ru';
-import zhCN from './locales/zh-CN';
 
 export const LANGUAGES: { code: string; name: string }[] = [
   { code: 'en', name: 'English' },
@@ -20,7 +13,16 @@ export const LANGUAGES: { code: string; name: string }[] = [
   { code: 'ja', name: '日本語' },
 ];
 
-const CATALOGS: Record<string, Record<string, string>> = { ru, es, de, fr, 'pt-BR': ptBR, 'zh-CN': zhCN, ja };
+// Only the catalog of the language in use is loaded (each is its own chunk): the other six are never read into memory.
+const CATALOGS: Record<string, () => Promise<{ default: Record<string, string> }>> = {
+  ru: () => import('./locales/ru'),
+  es: () => import('./locales/es'),
+  de: () => import('./locales/de'),
+  fr: () => import('./locales/fr'),
+  'pt-BR': () => import('./locales/pt-BR'),
+  'zh-CN': () => import('./locales/zh-CN'),
+  ja: () => import('./locales/ja'),
+};
 const CACHE_KEY = 'd256shell.lang';
 
 /** "auto" or an unknown code -> the best supported language for this system. */
@@ -41,7 +43,8 @@ function cached(): string {
 }
 
 let lang = resolveLanguage(cached());
-let catalog: Record<string, string> = CATALOGS[lang] ?? {};
+// top-level await: every module that imports this one starts after the catalog is there, so t() works at once
+let catalog: Record<string, string> = lang in CATALOGS ? (await CATALOGS[lang]()).default : {};
 document.documentElement.lang = lang;
 
 export const currentLanguage = (): string => lang;

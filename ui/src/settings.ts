@@ -8,7 +8,7 @@ const DEFAULTS: Settings = {
   font_size: 14,
   scheme: 'campbell',
   cursor_style: 'bar',
-  scrollback: 10000,
+  scrollback: 5000,
   right_click: 'copy-paste',
   wheel_mode: 'arrows',
   parallel_transfers: 2,

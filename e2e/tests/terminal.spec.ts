@@ -157,7 +157,7 @@ test('UTF-8: Cyrillic, symbols, emoji; the stream is lossless', async ({ page })
   await waitFor(page, /^END-42$/m, 60_000);
   const text = await buffer(page);
   expect(text).not.toContain('�');
-  expect(text.split('\n').filter((l) => l === 'ёжик-✓-🙂').length).toBeGreaterThan(9000); // scrollback is 10 000 lines
+  expect(text.split('\n').filter((l) => l === 'ёжик-✓-🙂').length).toBeGreaterThan(4500); // scrollback is 5 000 lines by default (Settings)
 });
 
 test('search in the output (Ctrl+Shift+F)', async ({ page }) => {

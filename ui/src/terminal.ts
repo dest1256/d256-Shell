@@ -176,14 +176,11 @@ export class TerminalView {
     this.applyScheme();
 
     this.term.open(this.host);
-    // WebGL renderer with automatic fallback to the DOM renderer (e.g. no GPU, headless).
-    try {
-      const gl = new WebglAddon();
-      gl.onContextLoss(() => gl.dispose());
-      this.term.loadAddon(gl);
-    } catch {
-      /* DOM renderer stays */
-    }
+    // WebGL renderer with automatic fallback to the DOM renderer (e.g. no GPU, headless). Only a terminal that is on
+    // screen has one: a hidden tab gives its GPU context and glyph atlas back (each costs tens of megabytes with
+    // several tabs open) and takes a new one when it is shown again.
+    this.setGl(true);
+    new IntersectionObserver((entries) => this.setGl(entries[entries.length - 1].isIntersecting)).observe(this.host);
     (this.host as HTMLElement & { __term?: Terminal }).__term = this.term; // handle for tests
 
     this.term.onData((d) => this.onInput(d));
@@ -329,6 +326,28 @@ export class TerminalView {
     return this.serializer.serialize({ excludeAltBuffer: true, excludeModes: true });
   }
 
+  private gl: WebglAddon | null = null;
+  private setGl(on: boolean): void {
+    if (this.disposed) return;
+    if (!on) {
+      this.gl?.dispose();
+      this.gl = null;
+      return;
+    }
+    if (this.gl) return;
+    try {
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => {
+        gl.dispose();
+        if (this.gl === gl) this.gl = null;
+      });
+      this.term.loadAddon(gl);
+      this.gl = gl;
+    } catch {
+      /* DOM renderer stays */
+    }
+  }
+
   show(): void {
     this.scheduleFit();
     setTimeout(() => this.term.focus(), 0);
@@ -341,6 +360,7 @@ export class TerminalView {
     this.stopStream?.();
     this.stopPrompts?.();
     if (this.termId) void api.termClose(this.termId).catch(() => undefined);
+    this.gl = null;
     this.term.dispose();
   }
 

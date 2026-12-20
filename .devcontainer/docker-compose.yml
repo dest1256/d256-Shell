@@ -6,7 +6,7 @@ services:
     volumes:
       - ..:/workspaces/shellport
       - cargo-home:/home/dev/.cargo   # shared with the Rust rewrite (rust/docker/dev.sh, rust/.devcontainer): d256rust-cargo
-      - cargo-target:/build           # the OLD Tauri app has its OWN target (d256tauri-target), not the one of the Rust rewrite
+      - cargo-target:/home/dev/.cache/d256tauri-target   # the OLD Tauri app's own build directory (scripts/env.sh), volume d256tauri-target; not the target of the Rust rewrite
       - xwin-cache:/home/dev/.cache/cargo-xwin
       - pw-cache:/home/dev/.cache/ms-playwright
       - node-modules:/workspaces/shellport/ui/node_modules

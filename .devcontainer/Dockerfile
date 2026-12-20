@@ -19,7 +19,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 
 # Non-root user (no sudo rights granted)
 RUN useradd -m -s /bin/bash -u 1000 dev \
- && mkdir -p /build /home/dev/.cargo /home/dev/.cache/cargo-xwin /home/dev/.cache/ms-playwright /workspaces/shellport/ui/node_modules && chown -R dev:dev /build /home/dev /workspaces
+ && mkdir -p /build /home/dev/.cache/d256tauri-target /home/dev/.cargo /home/dev/.cache/cargo-xwin /home/dev/.cache/ms-playwright /workspaces/shellport/ui/node_modules && chown -R dev:dev /build /home/dev /workspaces
 
 # Tools are installed outside CARGO_HOME so the cargo volume never shadows them
 ENV CARGO_INSTALL_ROOT=/opt/tools

@@ -4,11 +4,9 @@
 // of the two folders and the quick filter.
 import { api, ApiError, DirEntry, TransferView, transfers } from './api';
 import { clear, confirmDialog, h, modal, toast } from './dom';
-import { EditorPane, pickEncoding } from './editor';
 import { Explorer, formatSize, Mark } from './explorer';
 import { icon } from './icons';
 import { locale, t, tm } from './i18n';
-import { ScriptPane } from './localedit';
 import { PaneSet } from './panes';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { startTransfer, TransferPanel } from './transfers';
@@ -718,6 +716,7 @@ export class SftpManager {
     const name = path.slice(path.lastIndexOf('/') + 1);
     if (side === 'L') {
       const item = { id: 'file:' + path, name, ext: name.includes('.') ? name.slice(name.lastIndexOf('.') + 1).toLowerCase() : '', kind: 'file' as const, path, exists: true };
+      const { ScriptPane } = await import('./localedit');
       const ed = new ScriptPane(item, { onDirty: (d) => this.panes.setDirty(pid, d), onClose: () => void this.panes.close(pid) }, () => undefined);
       if (!(await ed.open())) return;
       this.panes.add({
@@ -731,6 +730,7 @@ export class SftpManager {
       ed.focus();
       return;
     }
+    const { EditorPane, pickEncoding } = await import('./editor');
     const ed = new EditorPane(path, {
       session: () => this.session,
       reconnect: () => this.reconnect(),
@@ -780,6 +780,7 @@ export class SftpManager {
       // created by the first save in the editor
       const pid = `f:R:${path}`;
       if (this.panes.has(pid)) return this.panes.activate(pid);
+      const { EditorPane } = await import('./editor');
       const ed = new EditorPane(path, { session: () => this.session, reconnect: () => this.reconnect(), onDirty: (d) => this.panes.setDirty(pid, d), onClose: () => void this.panes.close(pid) });
       try {
         await ed.load(true);
