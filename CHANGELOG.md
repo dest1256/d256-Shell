@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1 — 2026-12-20
+Title bar with many tabs.
+
+**Fixed**
+- With many tabs the window buttons (minimise, maximise, close) were drawn over the last tabs and the “+” button, and the “d256 Shell” logo shrank onto two lines. The logo and the window buttons now always keep their room; the tabs first narrow (the title gets an ellipsis, the status dot and the close button stay), then the strip scrolls sideways with the mouse wheel (no scroll bar) with arrows at the edges. The active tab is always scrolled into view, “+” stays at the end of the visible strip, there is always a free area to drag the window by, and the full title of a tab is in its tooltip.
+
 ## 1.9.0 — 2026-12-13
 Folders for structuring, drag and drop between the two panes, change of owner, restoring running scripts.
 
