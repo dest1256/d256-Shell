@@ -5,8 +5,8 @@ services:
     init: true
     volumes:
       - ..:/workspaces/shellport
-      - cargo-home:/home/dev/.cargo
-      - cargo-target:/build
+      - cargo-home:/home/dev/.cargo   # shared with the Rust rewrite (rust/docker/dev.sh, rust/.devcontainer): d256rust-cargo
+      - cargo-target:/build           # the OLD Tauri app has its OWN target (d256tauri-target), not the one of the Rust rewrite
       - xwin-cache:/home/dev/.cache/cargo-xwin
       - pw-cache:/home/dev/.cache/ms-playwright
       - node-modules:/workspaces/shellport/ui/node_modules
@@ -14,6 +14,8 @@ services:
       - testkeys:/testkeys:ro
     environment:
       XWIN_ACCEPT_LICENSE: ${XWIN_ACCEPT_LICENSE:-}
+      # the root Cargo.toml (old code) is not touched: the same effect as `[profile.dev] debug = "line-tables-only"`
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       # Integration tests run against these containers (never against real servers).
       D256SHELL_TEST_SSH: "1"
       D256SHELL_TEST_LOGS: /sshlogs
@@ -55,6 +57,8 @@ services:
       - cargo-home-linux:/home/dev/.cargo
       - cargo-target-linux:/build-linux
       - node-modules:/workspaces/shellport/ui/node_modules
+    environment:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
   # Clean-distro checks of the Linux packages: docker compose --profile linux-test run --rm test-ubuntu2204
   test-ubuntu2204:
@@ -91,8 +95,10 @@ volumes:
   testkeys:
   cargo-home-linux:
   cargo-target-linux:
-  cargo-home:
-  cargo-target:
+  # one cargo home for every Rust build (the registry is the same); the targets are separate per project:
+  # d256rust-target = the Rust rewrite (dev.sh, rust/.devcontainer), d256tauri-target = the old Tauri app (this file)
+  cargo-home: { external: true, name: d256rust-cargo }
+  cargo-target: { name: d256tauri-target }
   xwin-cache:
   pw-cache:
   node-modules:
