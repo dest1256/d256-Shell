@@ -78,7 +78,7 @@ export function themeExtensions(): Extension {
       '.cm-gutters': { backgroundColor: bg, color: col('brightBlack', '#767676'), border: 'none' },
       '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
       '.cm-activeLineGutter': { backgroundColor: 'rgba(255,255,255,.06)', color: fg },
-      '.cm-panels': { backgroundColor: '#252525', color: '#ddd' },
+      '.cm-panels': { backgroundColor: 'var(--chrome-2)', color: 'var(--fg)' },
       '.cm-panels input, .cm-panels button': { font: 'inherit', fontSize: '12px' },
       '.cm-searchMatch': { backgroundColor: 'rgba(255,200,0,.25)' },
     },
