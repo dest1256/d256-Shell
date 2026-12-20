@@ -29,6 +29,13 @@ RUN rustup target add x86_64-pc-windows-msvc \
  && rm -rf /usr/local/cargo/registry
 
 # nasm: aws-lc-sys (crypto backend of russh) assembles with NASM when targeting Windows
+# fonts of the reference screenshots (rust/parity): Noto Sans (for Segoe UI), JetBrains Mono (for Cascadia/Consolas), CJK so that
+# ja/zh-CN are not boxes; fonts-local.conf maps the Windows font names to them for every user (replaces rust/parity/setup-fonts.sh)
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-noto-core fonts-jetbrains-mono fonts-noto-cjk \
+ && rm -rf /var/lib/apt/lists/*
+COPY fonts-local.conf /etc/fonts/local.conf
+RUN fc-cache -f
+
 RUN apt-get update && apt-get install -y --no-install-recommends zip unzip nasm \
  && rm -rf /var/lib/apt/lists/* \
  && rustup component add rustfmt clippy
