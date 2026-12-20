@@ -42,6 +42,7 @@ impl From<VaultError> for ApiError {
             VaultError::AuthFailed => "auth_failed",
             VaultError::Io(_) => "io",
             VaultError::Crypto(_) => "crypto",
+            VaultError::ChangedElsewhere => "vault_changed",
         };
         Self::new(code, e.to_string())
     }
@@ -113,10 +114,20 @@ pub struct Service {
     vault: Mutex<Option<Vault>>,
     hub: Hub,
     settings: Mutex<Settings>,
+    /// What settings.json held when this copy last read or wrote it (the ancestor of the merge on save).
+    settings_base: Mutex<Settings>,
     /// Program that ssh starts as SSH_ASKPASS: this executable (it switches to helper mode by env var).
     askpass_exe: std::path::PathBuf,
     /// Counters of this computer (the local monitor keeps state between samples).
     localmon: Mutex<crate::localmon::LocalMonitor>,
+}
+
+/// A line in the log of the data folder (never put secrets in `msg`).
+fn log_note(dirs: &DataDirs, msg: &str) {
+    let _ = std::fs::create_dir_all(dirs.logs());
+    if let Ok(l) = crate::logging::Logger::open(&dirs.logs()) {
+        l.error(msg);
+    }
 }
 
 fn now() -> u64 {
@@ -170,7 +181,10 @@ impl Service {
     /// Cheaper KDF parameters are for tests only.
     pub fn with_kdf(dirs: DataDirs, kdf: KdfParams) -> Self {
         let hub = Hub::new(dirs.known_hosts());
-        let settings = Settings::load(&dirs.settings());
+        let (settings, problems) = Settings::load_report(&dirs.settings());
+        for p in &problems {
+            log_note(&dirs, p);
+        }
         hub.transfers
             .set_parallel(settings.parallel_transfers as usize);
         Self {
@@ -178,6 +192,7 @@ impl Service {
             kdf,
             vault: Mutex::new(None),
             hub,
+            settings_base: Mutex::new(settings.clone()),
             settings: Mutex::new(settings),
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
@@ -293,8 +308,11 @@ impl Service {
         let new: Settings = serde_json::from_value(cur)
             .map_err(|e| ApiError::new("invalid", format!("Invalid settings: {e}")))?;
         let new = new.sanitized();
-        new.save(&self.dirs.settings())
+        let base = self.settings_base.lock().expect("lock").clone();
+        let new = new
+            .save_merged(&self.dirs.settings(), &base)
             .map_err(|e| ApiError::new("io", format!("Could not save the settings: {e}")))?;
+        *self.settings_base.lock().expect("lock") = new.clone();
         self.hub
             .transfers
             .set_parallel(new.parallel_transfers as usize);
@@ -324,7 +342,56 @@ impl Service {
         json!({ "state": state, "backup_exists": self.dirs.vault_bak().exists() })
     }
 
+    /// One call of the API. Notices left by merging the vault with another copy's changes travel with the answer of the next call
+    /// that returns an object (`"notices": [{msg, args}]`).
     pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
+        let mut r = self.call_inner(method, params);
+        if let (Ok(Value::Object(o)), false) = (
+            &mut r,
+            matches!(method, "get_settings" | "set_settings" | "sync_external"),
+        ) {
+            if let Ok(mut g) = self.vault.lock() {
+                if let Some(v) = g.as_mut() {
+                    let n = v.take_notices();
+                    if !n.is_empty() {
+                        o.insert(
+                            "notices".into(),
+                            serde_json::to_value(n).unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+        }
+        r
+    }
+
+    /// Pick up what another copy of the program wrote to settings.json and vault.bin (the UI calls it when the window gets the focus).
+    fn sync_external(&self) -> Result<Value, ApiError> {
+        let (disk, problems) = Settings::load_report(&self.dirs.settings());
+        for p in &problems {
+            log_note(&self.dirs, p);
+        }
+        let mut settings_changed = false;
+        {
+            let mut base = self.settings_base.lock().expect("lock");
+            if disk != *base {
+                self.hub
+                    .transfers
+                    .set_parallel(disk.parallel_transfers as usize);
+                *self.settings.lock().expect("lock") = disk.clone();
+                *base = disk;
+                settings_changed = true;
+            }
+        }
+        let (mut vault_changed, mut notices) = (false, Vec::new());
+        if let Some(v) = self.lock()?.as_mut() {
+            vault_changed = v.refresh().map_err(ApiError::from)?;
+            notices = v.take_notices();
+        }
+        Ok(json!({ "settings": settings_changed, "vault": vault_changed, "notices": notices }))
+    }
+
+    fn call_inner(&self, method: &str, params: Value) -> Result<Value, ApiError> {
         let p = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_owned);
         let need = |k: &str| {
             p(k).ok_or_else(|| ApiError::new("invalid", format!("Missing parameter {k}")))
@@ -502,6 +569,7 @@ impl Service {
                 Ok(serde_json::to_value(self.settings_snapshot()).expect("serialize"))
             }
             "set_settings" => self.set_settings(&params),
+            "sync_external" => self.sync_external(),
             "ssh_info" => Ok(self.ssh_info()),
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
@@ -966,6 +1034,47 @@ mod tests {
 
     fn srv(name: &str) -> Value {
         json!({"name": name, "host": "example.org", "port": 22, "username": "root", "password": "pw1"})
+    }
+
+    #[test]
+    fn two_copies_share_settings_and_vault() {
+        let (a, root) = svc("twocopies");
+        a.call("create_vault", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        let kdf = KdfParams {
+            m_cost_kib: 64,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let b = Service::with_kdf(paths::prepare(root.clone()).unwrap(), kdf);
+        b.call("unlock", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        // different servers saved by both copies: both survive
+        a.call("save_server", srv("from-a")).unwrap();
+        b.call("save_server", srv("from-b")).unwrap();
+        let names = |s: &Service| -> Vec<String> {
+            s.call("list_servers", json!({}))
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|x| x["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        a.call("sync_external", json!({})).unwrap();
+        let mut na = names(&a);
+        na.sort();
+        assert_eq!(na, ["from-a", "from-b"]);
+        // different settings keys: both kept
+        a.call("set_settings", json!({"font_size": 17})).unwrap();
+        b.call("set_settings", json!({"parallel_transfers": 3}))
+            .unwrap();
+        let r = a.call("sync_external", json!({})).unwrap();
+        assert_eq!(r["settings"], json!(true));
+        let sa = a.call("get_settings", json!({})).unwrap();
+        assert_eq!(sa["font_size"], json!(17));
+        assert_eq!(sa["parallel_transfers"], json!(3));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

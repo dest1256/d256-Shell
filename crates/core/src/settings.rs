@@ -203,40 +203,130 @@ impl Settings {
         self
     }
 
+    /// Read a settings file. A key with a value of the wrong type does not spoil the others: it gets its default.
     pub fn load(path: &Path) -> Settings {
+        Self::load_report(path).0
+    }
+
+    /// Like [`Settings::load`], and says what was wrong (key names only: never the values, a settings file may hold paths).
+    pub fn load_report(path: &Path) -> (Settings, Vec<String>) {
         match fs::read(path) {
-            Ok(b) => {
-                let mut s = serde_json::from_slice::<Settings>(&b).unwrap_or_default();
-                // files written before the interval was given in milliseconds keep their value (seconds -> ms)
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&b) {
-                    if v.get("monitor_interval_ms").is_none() {
-                        if let Some(sec) = v
-                            .get("monitor_interval_sec")
-                            .and_then(serde_json::Value::as_u64)
-                        {
-                            s.monitor_interval_ms = (sec as u32).saturating_mul(1000);
-                        }
-                    }
-                }
-                s.sanitized()
-            }
-            Err(_) => Settings::default(),
+            Ok(b) => Self::parse_lenient(&b),
+            Err(_) => (Settings::default(), Vec::new()),
         }
     }
 
-    /// Atomic save (tmp + rename).
-    pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        let mut tmp = path.as_os_str().to_owned();
-        tmp.push(".tmp");
-        let tmp = std::path::PathBuf::from(tmp);
-        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(&json)?;
-            f.sync_all()?;
+    /// The settings of a file's text, key by key.
+    pub fn parse_lenient(bytes: &[u8]) -> (Settings, Vec<String>) {
+        let mut problems = Vec::new();
+        let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes); // a BOM from an editor
+        let v = match serde_json::from_slice::<serde_json::Value>(bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                problems.push(format!(
+                    "settings.json is not valid JSON ({e}): defaults are used"
+                ));
+                return (Settings::default(), problems);
+            }
+        };
+        let serde_json::Value::Object(obj) = v else {
+            problems.push("settings.json is not a JSON object: defaults are used".into());
+            return (Settings::default(), problems);
+        };
+        let mut good = serde_json::Map::new();
+        for (k, val) in &obj {
+            // does this key alone make a valid file? (unknown keys always do: they are ignored)
+            let mut probe = serde_json::Map::new();
+            probe.insert(k.clone(), val.clone());
+            match serde_json::from_value::<Settings>(serde_json::Value::Object(probe)) {
+                Ok(_) => {
+                    good.insert(k.clone(), val.clone());
+                }
+                Err(_) => problems.push(format!(
+                    "settings.json: the value of \"{k}\" has a wrong type: the default is used"
+                )),
+            }
         }
-        fs::rename(&tmp, path)
+        let mut s =
+            serde_json::from_value::<Settings>(serde_json::Value::Object(good)).unwrap_or_default();
+        // files written before the interval was given in milliseconds keep their value (seconds -> ms)
+        if obj.get("monitor_interval_ms").is_none() {
+            if let Some(sec) = obj
+                .get("monitor_interval_sec")
+                .and_then(serde_json::Value::as_u64)
+            {
+                s.monitor_interval_ms = u32::try_from(sec).unwrap_or(u32::MAX).saturating_mul(1000);
+            }
+        }
+        (s.sanitized(), problems)
     }
+
+    /// Atomic save (tmp + rename) of exactly these settings, without looking at what the file holds now.
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        write_file_atomic(path, &json)
+    }
+
+    /// Save for several copies of the program: under the lock of the file, the keys this copy changed since `base` (what it
+    /// read or wrote last) go into what the file holds now; the keys it did not touch keep the other copy's values, and keys
+    /// this version does not know stay as they are. Returns what the file holds now, for this copy to go on with. A key both
+    /// copies changed takes this save's value (the last save wins).
+    pub fn save_merged(&self, path: &Path, base: &Settings) -> std::io::Result<Settings> {
+        let _lock = crate::filelock::FileLock::acquire(path, crate::filelock::WAIT)?;
+        let mine = to_map(self);
+        let base = to_map(base);
+        let (disk_typed, disk_raw) = match fs::read(path) {
+            Ok(b) => {
+                let (s, _) = Self::parse_lenient(&b);
+                let raw = match serde_json::from_slice::<serde_json::Value>(&b) {
+                    Ok(serde_json::Value::Object(o)) => o,
+                    _ => serde_json::Map::new(),
+                };
+                (s, raw)
+            }
+            Err(_) => (Settings::default(), serde_json::Map::new()),
+        };
+        let mut out = disk_raw;
+        for (k, v) in to_map(&disk_typed) {
+            out.insert(k, v);
+        }
+        for (k, v) in &mine {
+            if base.get(k) != Some(v) {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+        let merged = serde_json::Value::Object(out);
+        let json = serde_json::to_vec_pretty(&merged).map_err(std::io::Error::other)?;
+        write_file_atomic(path, &json)?;
+        Ok(Self::parse_lenient(&json).0)
+    }
+}
+
+fn to_map(s: &Settings) -> serde_json::Map<String, serde_json::Value> {
+    match serde_json::to_value(s) {
+        Ok(serde_json::Value::Object(o)) => o,
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// tmp + fsync + rename. The temporary name is unique to this process and thread: two writers never share it.
+fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(
+        ".{}.{}.tmp",
+        std::process::id(),
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let tmp = std::path::PathBuf::from(tmp);
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })
 }
 
 #[cfg(test)]
@@ -370,5 +460,191 @@ mod language_tests {
         assert_eq!(s.monitor_col_target, "auto");
         assert!(!s.monitor_cols.contains_key(""));
         assert_eq!(s.monitor_cols["local"].len(), 60);
+    }
+}
+
+#[cfg(test)]
+mod lenient_tests {
+    use super::*;
+
+    /// Odd files: a key with the wrong type gets its default, every other key is kept.
+    #[test]
+    fn odd_files_never_spoil_the_good_keys() {
+        // (file, the key that falls back to its default)
+        let cases: [(&str, &str); 12] = [
+            (r#"{"font_size": "big", "scheme": "nord"}"#, "font_size"),
+            (r#"{"scrollback": -5, "scheme": "nord"}"#, "scrollback"),
+            (r#"{"keep_mtime": "yes", "scheme": "nord"}"#, "keep_mtime"),
+            (
+                r#"{"shell_profiles": {}, "scheme": "nord"}"#,
+                "shell_profiles",
+            ),
+            (r#"{"script_names": [], "scheme": "nord"}"#, "script_names"),
+            (r#"{"saved_tabs": "x", "scheme": "nord"}"#, "saved_tabs"),
+            (
+                r#"{"monitor_cols": {"a": "b"}, "scheme": "nord"}"#,
+                "monitor_cols",
+            ),
+            (r#"{"app_theme": 5, "scheme": "nord"}"#, "app_theme"),
+            (r#"{"language": null, "scheme": "nord"}"#, "language"),
+            (
+                r#"{"auto_password": "bogus", "scheme": "nord"}"#,
+                "auto_password",
+            ),
+            (
+                r#"{"parallel_transfers": 1e99, "scheme": "nord"}"#,
+                "parallel_transfers",
+            ),
+            (r#"{"icons": ["a"], "scheme": "nord"}"#, "icons"),
+        ];
+        let d = serde_json::to_value(Settings::default()).unwrap();
+        for (text, bad) in cases {
+            let (s, problems) = Settings::parse_lenient(text.as_bytes());
+            assert_eq!(s.scheme, "nord", "{text}");
+            assert_eq!(problems.len(), 1, "{text}: {problems:?}");
+            assert!(problems[0].contains(&format!("\"{bad}\"")), "{problems:?}");
+            assert!(!problems[0].contains("nord"), "values are not logged");
+            assert_eq!(serde_json::to_value(&s).unwrap()[bad], d[bad], "{text}");
+        }
+        // a file that is not an object, an empty file, a cut-off file: all defaults, and a line for the log
+        for text in ["[1, 2]", "", "{\"font_size\": 20,", "\"text\"", "null"] {
+            let (s, problems) = Settings::parse_lenient(text.as_bytes());
+            assert_eq!(s, Settings::default(), "{text}");
+            assert_eq!(problems.len(), 1, "{text}");
+        }
+        // a byte-order mark from an editor does not matter; unknown keys are not a problem; the last duplicate key wins
+        let (s, problems) = Settings::parse_lenient(
+            b"\xEF\xBB\xBF{\"font_size\": 20, \"future\": {\"a\": [1]}, \"font_size\": 22}",
+        );
+        assert_eq!(s.font_size, 22);
+        assert!(problems.is_empty(), "{problems:?}");
+        // a wrong value does not stop a later good one from the same file
+        let (s, _) = Settings::parse_lenient(
+            br#"{"font_size": "x", "restore_tabs": true, "scrollback": 4000}"#,
+        );
+        assert!(s.restore_tabs && s.scrollback == 4000);
+    }
+
+    fn tmp_dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("d256shell-set-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_wrong_key_is_written_back_as_the_default_and_keys_of_a_newer_version_stay() {
+        let p = tmp_dir("lenient-save").join("settings.json");
+        fs::write(
+            &p,
+            r#"{"font_size": "big", "scheme": "nord", "future_key": 7}"#,
+        )
+        .unwrap();
+        let (s, problems) = Settings::load_report(&p);
+        assert_eq!((s.scheme.as_str(), problems.len()), ("nord", 1));
+        let mine = Settings {
+            scrollback: 4000,
+            ..s.clone()
+        };
+        let merged = mine.save_merged(&p, &s).unwrap();
+        assert_eq!(
+            (merged.scrollback, merged.scheme.as_str(), merged.font_size),
+            (4000, "nord", 14)
+        );
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+        assert_eq!(raw["future_key"], 7, "a key of a newer version is kept");
+        assert_eq!(raw["font_size"], 14);
+    }
+
+    /// Two copies of the program: what one changes and the other does not touch is not lost.
+    #[test]
+    fn two_copies_keep_each_others_keys_and_the_last_save_wins_on_the_same_key() {
+        let p = tmp_dir("two").join("settings.json");
+        Settings::default().save(&p).unwrap();
+        let (a0, _) = Settings::load_report(&p);
+        let (b0, _) = Settings::load_report(&p);
+        let a1 = Settings {
+            font_size: 20,
+            ..a0.clone()
+        }
+        .save_merged(&p, &a0)
+        .unwrap();
+        // the second copy changes other keys; the font size it did not touch stays at the first copy's 20
+        let b1 = Settings {
+            scrollback: 5000,
+            scheme: "nord".into(),
+            ..b0.clone()
+        }
+        .save_merged(&p, &b0)
+        .unwrap();
+        assert_eq!(b1.font_size, 20);
+        assert_eq!((b1.scrollback, b1.scheme.as_str()), (5000, "nord"));
+        assert_eq!(Settings::load(&p), b1);
+        // the same key changed by both: the later save wins
+        let a2 = Settings {
+            font_size: 30,
+            ..a1.clone()
+        }
+        .save_merged(&p, &a1)
+        .unwrap();
+        let b2 = Settings {
+            font_size: 31,
+            ..b1.clone()
+        }
+        .save_merged(&p, &b1)
+        .unwrap();
+        assert_eq!((a2.font_size, b2.font_size), (30, 31));
+        assert_eq!(Settings::load(&p).font_size, 31);
+        assert_eq!(Settings::load(&p).scheme, "nord");
+    }
+
+    /// Eight threads, each its own copy with its own key: every one of 8 x 25 changes is in the end result.
+    #[test]
+    fn eight_threads_never_lose_a_key() {
+        let p = tmp_dir("threads").join("settings.json");
+        Settings::default().save(&p).unwrap();
+        let mut handles = Vec::new();
+        for i in 0..8u32 {
+            let p = p.clone();
+            handles.push(std::thread::spawn(move || {
+                let (mut base, _) = Settings::load_report(&p);
+                for round in 1..=25u32 {
+                    let mut mine = base.clone();
+                    match i {
+                        0 => mine.font_size = 10 + round,
+                        1 => mine.scrollback = 1000 + round,
+                        2 => mine.parallel_transfers = 1 + round % 8,
+                        3 => mine.drag_out_limit_mb = 100 + round,
+                        4 => mine.editor_limit_mb = 1 + round,
+                        5 => mine.auto_lock_minutes = round,
+                        6 => mine.monitor_interval_ms = 1000 + round,
+                        _ => mine.paste_warn_lines = 2 + round,
+                    }
+                    base = mine.save_merged(&p, &base).expect("save");
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let s = Settings::load(&p);
+        assert_eq!(
+            (
+                s.font_size,
+                s.scrollback,
+                s.parallel_transfers,
+                s.drag_out_limit_mb
+            ),
+            (35, 1025, 1 + 25 % 8, 125)
+        );
+        assert_eq!(
+            (
+                s.editor_limit_mb,
+                s.auto_lock_minutes,
+                s.monitor_interval_ms,
+                s.paste_warn_lines
+            ),
+            (26, 25, 1025, 27)
+        );
     }
 }

@@ -1,5 +1,5 @@
 import './style.css';
-import { api, ApiError } from './api';
+import { api, ApiError, onNotices } from './api';
 import { clear, h, toast } from './dom';
 import { icon } from './icons';
 import { showShell } from './shell';
@@ -128,6 +128,7 @@ async function start(): Promise<void> {
   await loadSettings().catch(() => undefined);
   applyTheme();
   onSettings(() => applyTheme());
+  onNotices((list) => list.forEach((n) => toast(t(n.msg, ...n.args))));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyTheme());
   if (applyLanguage(getSettings().language)) return location.reload();
   try {

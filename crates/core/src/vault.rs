@@ -38,6 +38,8 @@ pub enum VaultError {
     AuthFailed,
     Io(std::io::Error),
     Crypto(String),
+    /// Another copy of the program re-encrypted the vault under a different master password: nothing can be merged.
+    ChangedElsewhere,
 }
 
 impl std::fmt::Display for VaultError {
@@ -62,6 +64,10 @@ impl std::fmt::Display for VaultError {
             ),
             Self::Io(e) => write!(f, "Error accessing the vault file: {e}"),
             Self::Crypto(e) => write!(f, "Encryption error: {e}"),
+            Self::ChangedElsewhere => write!(
+                f,
+                "The vault was re-encrypted by another copy of the program with a different master password. Lock it and unlock it with the current password."
+            ),
         }
     }
 }
@@ -228,6 +234,17 @@ pub struct Vault {
     params: KdfParams,
     salt: [u8; SALT_LEN],
     pub data: VaultData,
+    /// What the file held when this copy last read or wrote it: the common ancestor of the three-way merge on save.
+    base: VaultData,
+    /// What the last merges say to the user (conflicts of one item changed by two copies); taken by [`Vault::take_notices`].
+    notices: Vec<Notice>,
+}
+
+/// A message for the user with its arguments (the UI translates `msg` and fills `{0}`, `{1}`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Notice {
+    pub msg: String,
+    pub args: Vec<String>,
 }
 
 fn random<const N: usize>() -> Result<[u8; N], VaultError> {
@@ -303,14 +320,16 @@ impl Vault {
         }
         let salt = random::<SALT_LEN>()?;
         let key = derive_key(master, &salt, params)?;
-        let v = Vault {
+        let mut v = Vault {
             path: path.to_path_buf(),
             key,
             params,
             salt,
             data: VaultData::default(),
+            base: VaultData::default(),
+            notices: Vec::new(),
         };
-        v.save()?;
+        v.write_locked(false)?;
         Ok(v)
     }
 
@@ -395,7 +414,9 @@ impl Vault {
             key,
             params,
             salt,
+            base: data.clone(),
             data,
+            notices: Vec::new(),
         })
     }
 
@@ -426,9 +447,81 @@ impl Vault {
         Ok(out)
     }
 
-    pub fn save(&self) -> Result<(), VaultError> {
+    /// Save for several copies of the program: under the lock of the file, what the file holds now is merged with this copy's
+    /// changes (item by item, by id; see [`merge_data`]) and written; this copy goes on with the merged data. When both copies
+    /// changed the same item the last save (this one) wins and a notice says so.
+    pub fn save(&mut self) -> Result<(), VaultError> {
+        self.write_locked(true)
+    }
+
+    fn write_locked(&mut self, merge: bool) -> Result<(), VaultError> {
+        let _lock = crate::filelock::FileLock::acquire(&self.path, crate::filelock::WAIT)?;
+        if merge {
+            if let Some(theirs) = self.read_current()? {
+                if theirs != self.base {
+                    let (merged, notes) = merge_data(&self.base, &self.data, &theirs);
+                    self.data = merged;
+                    self.notices.extend(notes);
+                }
+            }
+        }
         write_atomic(&self.path, &self.encode()?, CrashAt::Never)?;
+        self.base = self.data.clone();
         Ok(())
+    }
+
+    /// The data of the file as it is now, read with this copy's key; `None` when there is no file. A file under another salt or
+    /// key was re-encrypted by someone else.
+    fn read_current(&self) -> Result<Option<VaultData>, VaultError> {
+        let bytes = match fs::read(&self.path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        if bytes.len() < HEADER_LEN + TAG_LEN || &bytes[..4] != MAGIC {
+            return Err(VaultError::Corrupt("invalid header".into()));
+        }
+        if bytes[17..17 + SALT_LEN] != self.salt {
+            return Err(VaultError::ChangedElsewhere);
+        }
+        let nonce = XNonce::try_from(&bytes[17 + SALT_LEN..HEADER_LEN])
+            .map_err(|_| VaultError::Corrupt("nonce".into()))?;
+        let cipher = XChaCha20Poly1305::new(&Key::from(*self.key));
+        let plain = Zeroizing::new(
+            cipher
+                .decrypt(
+                    &nonce,
+                    Payload {
+                        msg: &bytes[HEADER_LEN..],
+                        aad: &bytes[..HEADER_LEN],
+                    },
+                )
+                .map_err(|_| VaultError::ChangedElsewhere)?,
+        );
+        serde_json::from_slice(&plain)
+            .map(Some)
+            .map_err(|e| VaultError::Corrupt(format!("content: {e}")))
+    }
+
+    /// Pick up what another copy of the program wrote (called when the window gets the focus). Returns whether anything changed.
+    pub fn refresh(&mut self) -> Result<bool, VaultError> {
+        let Some(theirs) = self.read_current()? else {
+            return Ok(false);
+        };
+        if theirs == self.base {
+            return Ok(false);
+        }
+        let (merged, notes) = merge_data(&self.base, &self.data, &theirs);
+        let changed = merged != self.data;
+        self.data = merged;
+        self.base = theirs;
+        self.notices.extend(notes);
+        Ok(changed)
+    }
+
+    /// The notices the merges left since the last call.
+    pub fn take_notices(&mut self) -> Vec<Notice> {
+        std::mem::take(&mut self.notices)
     }
 
     /// Re-encrypt under a new master password (new salt and key).
@@ -437,13 +530,147 @@ impl Vault {
         let key = derive_key(new_master, &salt, self.params)?;
         let (old_salt, old_key) = (self.salt, std::mem::replace(&mut self.key, key));
         self.salt = salt;
-        if let Err(e) = self.save() {
+        if let Err(e) = self.write_locked(false) {
             self.salt = old_salt;
             self.key = old_key;
             return Err(e);
         }
         Ok(())
     }
+}
+
+/// Three-way merge of one list of items that have an id: `base` is what both copies started from, `mine` this copy's data now,
+/// `theirs` what the other copy wrote. An item changed (or deleted) by one side only takes that change; changed by both in
+/// different ways: `mine` wins (it is the last save) and `conflict` is told its id. The order is the other copy's, then my additions.
+fn merge_items<T: Clone + PartialEq>(
+    base: &[T],
+    mine: &[T],
+    theirs: &[T],
+    id: impl Fn(&T) -> String,
+    mut conflict: impl FnMut(&T),
+) -> Vec<T> {
+    use std::collections::HashMap;
+    fn index<'a, T>(l: &'a [T], id: &impl Fn(&T) -> String) -> HashMap<String, &'a T> {
+        l.iter().map(|x| (id(x), x)).collect()
+    }
+    let (b, m, t) = (index(base, &id), index(mine, &id), index(theirs, &id));
+    let mut order: Vec<String> = theirs.iter().map(&id).collect();
+    for x in mine {
+        let k = id(x);
+        if !t.contains_key(&k) {
+            order.push(k);
+        }
+    }
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for k in order {
+        if !seen.insert(k.clone()) {
+            continue;
+        }
+        let (bb, mm, tt) = (b.get(&k).copied(), m.get(&k).copied(), t.get(&k).copied());
+        let pick = if mm == tt || mm == bb {
+            tt // the same, or only they changed it
+        } else if tt == bb {
+            mm // only I changed it
+        } else {
+            if let Some(x) = mm.or(tt) {
+                conflict(x);
+            }
+            mm // both changed it: the last save wins
+        };
+        if let Some(x) = pick {
+            out.push(x.clone());
+        }
+    }
+    out
+}
+
+fn merge_placement(
+    base: &std::collections::BTreeMap<String, String>,
+    mine: &std::collections::BTreeMap<String, String>,
+    theirs: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    let mut keys: std::collections::BTreeSet<&String> = theirs.keys().collect();
+    keys.extend(mine.keys());
+    let mut out = std::collections::BTreeMap::new();
+    for k in keys {
+        let (b, m, t) = (base.get(k), mine.get(k), theirs.get(k));
+        let pick = if m == t || m == b {
+            t
+        } else {
+            m // changed by me (alone, or by both: the last save wins)
+        };
+        if let Some(v) = pick {
+            out.insert(k.clone(), v.clone());
+        }
+    }
+    out
+}
+
+/// Merge the vault data of two copies of the program that both started from `base` (servers, notes, scripts and folders by
+/// id, the placement of items in folders by key). Conflicts are returned as notices; the data keeps `mine` for them.
+pub fn merge_data(
+    base: &VaultData,
+    mine: &VaultData,
+    theirs: &VaultData,
+) -> (VaultData, Vec<Notice>) {
+    let mut notes = Vec::new();
+    let mut note = |msg: &str, name: &str| {
+        notes.push(Notice {
+            msg: msg.to_string(),
+            args: vec![name.to_string()],
+        })
+    };
+    let servers = merge_items(
+        &base.servers,
+        &mine.servers,
+        &theirs.servers,
+        |x| x.id.clone(),
+        |x| {
+            note("Server \u{201c}{0}\u{201d} was changed in another copy of the program at the same time: your version was kept.", &x.name)
+        },
+    );
+    let notes_v = merge_items(
+        &base.notes,
+        &mine.notes,
+        &theirs.notes,
+        |x| x.id.clone(),
+        |x| {
+            note("Note \u{201c}{0}\u{201d} was changed in another copy of the program at the same time: your version was kept.", &x.title)
+        },
+    );
+    let scripts = merge_items(
+        &base.scripts,
+        &mine.scripts,
+        &theirs.scripts,
+        |x| x.name.clone(),
+        |x| {
+            note("Script \u{201c}{0}\u{201d} was changed in another copy of the program at the same time: your version was kept.", &x.name)
+        },
+    );
+    let folders = merge_items(
+        &base.folders,
+        &mine.folders,
+        &theirs.folders,
+        |x| x.id.clone(),
+        |x| {
+            note("Folder \u{201c}{0}\u{201d} was changed in another copy of the program at the same time: your version was kept.", &x.name)
+        },
+    );
+    let mut placement = merge_placement(&base.placement, &mine.placement, &theirs.placement);
+    // an item cannot sit in a folder that is gone
+    let ids: std::collections::HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
+    placement.retain(|_, f| ids.contains(f.as_str()));
+    (
+        VaultData {
+            servers,
+            notes: notes_v,
+            scripts,
+            folders,
+            placement,
+        },
+        notes,
+    )
 }
 
 #[cfg(test)]
@@ -555,7 +782,7 @@ mod tests {
     fn nonce_changes_on_every_write() {
         let d = dir("nonce");
         let p = d.join("vault.bin");
-        let v = Vault::create(&p, "master", FAST).unwrap();
+        let mut v = Vault::create(&p, "master", FAST).unwrap();
         let n1 = fs::read(&p).unwrap()[17 + SALT_LEN..HEADER_LEN].to_vec();
         v.save().unwrap();
         let n2 = fs::read(&p).unwrap()[17 + SALT_LEN..HEADER_LEN].to_vec();
@@ -638,7 +865,7 @@ mod tests {
     fn restore_with_wrong_password_changes_nothing() {
         let d = dir("bakwrong");
         let p = d.join("vault.bin");
-        let v = Vault::create(&p, "master", FAST).unwrap();
+        let mut v = Vault::create(&p, "master", FAST).unwrap();
         v.save().unwrap();
         fs::write(&p, b"garbage").unwrap();
         assert!(Vault::restore_from_backup(&p, "wrong").is_err());
@@ -695,5 +922,226 @@ mod tests {
             Err(VaultError::UnsupportedVersion(99))
         ));
         fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+
+    const FAST: KdfParams = KdfParams {
+        m_cost_kib: 64,
+        t_cost: 1,
+        p_cost: 1,
+    };
+
+    fn dir(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("d256shell-vmerge-{}-{}", name, std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn server(id: &str, name: &str) -> Server {
+        Server {
+            id: id.into(),
+            name: name.into(),
+            host: "h".into(),
+            port: 22,
+            username: "u".into(),
+            password: "pw".into(),
+            kind: "ssh".into(),
+            initial_dir: None,
+            ssh_extra_args: None,
+            key_path: None,
+            key_passphrase: String::new(),
+            key_data: String::new(),
+            created: 1,
+            updated: 1,
+        }
+    }
+
+    fn note(id: &str, text: &str) -> Note {
+        Note {
+            id: id.into(),
+            title: id.into(),
+            text: text.into(),
+            created: 1,
+            updated: 1,
+        }
+    }
+
+    /// Two copies that have the same vault open.
+    fn two(name: &str) -> (PathBuf, Vault, Vault) {
+        let d = dir(name);
+        let p = d.join("vault.bin");
+        let mut a = Vault::create(&p, "master", FAST).unwrap();
+        a.data.servers.push(server("s0", "Zero"));
+        a.save().unwrap();
+        let a = Vault::unlock(&p, "master").unwrap();
+        let b = Vault::unlock(&p, "master").unwrap();
+        (p, a, b)
+    }
+
+    #[test]
+    fn different_items_added_by_two_copies_are_both_kept() {
+        let (p, mut a, mut b) = two("add");
+        a.data.servers.push(server("a1", "From A"));
+        a.data.notes.push(note("n-a", "note of A"));
+        a.save().unwrap();
+        b.data.servers.push(server("b1", "From B"));
+        b.save().unwrap();
+        // B's save merged A's items in; A picks B's up when it refreshes
+        let ids = |v: &Vault| {
+            v.data
+                .servers
+                .iter()
+                .map(|s| s.id.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&b), ["s0", "a1", "b1"]);
+        assert_eq!(b.data.notes.len(), 1);
+        assert!(a.refresh().unwrap());
+        assert_eq!(ids(&a), ["s0", "a1", "b1"]);
+        let on_disk = Vault::unlock(&p, "master").unwrap();
+        assert_eq!(on_disk.data, a.data);
+        assert!(a.take_notices().is_empty() && b.take_notices().is_empty());
+    }
+
+    #[test]
+    fn the_same_item_changed_by_both_takes_the_last_save_and_says_so() {
+        let (p, mut a, mut b) = two("conflict");
+        a.data.servers[0].name = "Named by A".into();
+        a.save().unwrap();
+        b.data.servers[0].host = "host-of-b".into();
+        b.save().unwrap();
+        // the last save (B) wins for the whole item
+        let s = &Vault::unlock(&p, "master").unwrap().data.servers[0];
+        assert_eq!((s.name.as_str(), s.host.as_str()), ("Zero", "host-of-b"));
+        let n = b.take_notices();
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert!(n[0].msg.starts_with("Server"), "{n:?}");
+        assert_eq!(n[0].args, ["Zero"]);
+        // an item only one copy touched is not a conflict
+        assert!(a.take_notices().is_empty());
+    }
+
+    #[test]
+    fn a_delete_by_one_copy_and_an_edit_of_another_item_by_the_other_both_apply() {
+        let (_p, mut a, mut b) = two("del");
+        a.data.servers.push(server("x", "X"));
+        a.save().unwrap();
+        b.refresh().unwrap();
+        a.data.servers.retain(|s| s.id != "s0");
+        a.save().unwrap();
+        b.data
+            .servers
+            .iter_mut()
+            .find(|s| s.id == "x")
+            .unwrap()
+            .name = "X2".into();
+        b.save().unwrap();
+        assert_eq!(b.data.servers.len(), 1);
+        assert_eq!(b.data.servers[0].name, "X2");
+        assert!(b.take_notices().is_empty());
+    }
+
+    #[test]
+    fn folders_and_placement_merge_and_an_item_never_sits_in_a_deleted_folder() {
+        let (p, mut a, mut b) = two("folders");
+        a.data.folders.push(Folder {
+            id: "f1".into(),
+            name: "Prod".into(),
+            parent: None,
+        });
+        a.data.placement.insert("server:s0".into(), "f1".into());
+        a.save().unwrap();
+        b.data.folders.push(Folder {
+            id: "f2".into(),
+            name: "Test".into(),
+            parent: None,
+        });
+        b.data.notes.push(note("n1", "t"));
+        b.data.placement.insert("note:n1".into(), "f2".into());
+        b.save().unwrap();
+        let d = Vault::unlock(&p, "master").unwrap().data;
+        assert_eq!(d.folders.len(), 2);
+        assert_eq!(d.placement.get("server:s0").map(String::as_str), Some("f1"));
+        assert_eq!(d.placement.get("note:n1").map(String::as_str), Some("f2"));
+        // A deletes f1 while B puts a note into it
+        a.refresh().unwrap();
+        b.refresh().unwrap();
+        b.data.notes.push(note("n2", "t"));
+        b.data.placement.insert("note:n2".into(), "f1".into());
+        a.data.folders.retain(|f| f.id != "f1");
+        a.data.placement.retain(|_, f| f != "f1");
+        a.save().unwrap();
+        b.save().unwrap(); // B still sees f1 and has just put a note into it
+        let d = Vault::unlock(&p, "master").unwrap().data;
+        assert!(d.folders.iter().all(|f| f.id != "f1"));
+        assert!(d.placement.values().all(|f| f != "f1"), "{:?}", d.placement);
+    }
+
+    #[test]
+    fn a_vault_re_encrypted_by_another_copy_is_not_overwritten() {
+        let (p, mut a, mut b) = two("master");
+        b.change_master("another master").unwrap();
+        a.data.servers.push(server("late", "Late"));
+        match a.save() {
+            Err(VaultError::ChangedElsewhere) => {}
+            other => panic!("expected ChangedElsewhere, got {other:?}"),
+        }
+        // the file is still B's, and it opens with the new password
+        assert!(Vault::unlock(&p, "another master").is_ok());
+        assert!(matches!(a.refresh(), Err(VaultError::ChangedElsewhere)));
+    }
+
+    #[test]
+    fn eight_copies_in_threads_lose_nothing() {
+        let d = dir("threads");
+        let p = d.join("vault.bin");
+        Vault::create(&p, "master", FAST).unwrap();
+        let mut handles = Vec::new();
+        for t in 0..8 {
+            let p = p.clone();
+            handles.push(std::thread::spawn(move || {
+                let mut v = Vault::unlock(&p, "master").unwrap();
+                for i in 0..5 {
+                    v.data
+                        .servers
+                        .push(server(&format!("t{t}-{i}"), &format!("T{t} {i}")));
+                    v.save().unwrap();
+                    v.refresh().unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+        let d = Vault::unlock(&p, "master").unwrap().data;
+        assert_eq!(d.servers.len(), 40);
+        let mut ids: Vec<_> = d.servers.iter().map(|s| s.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 40);
+    }
+
+    #[test]
+    fn a_save_with_no_other_changes_keeps_the_order_and_writes_what_it_has() {
+        let (p, mut a, _b) = two("plain");
+        a.data.servers.push(server("a", "A"));
+        a.data.servers.push(server("b", "B"));
+        a.save().unwrap();
+        a.data.servers.swap(0, 2);
+        a.save().unwrap();
+        let ids: Vec<_> = Vault::unlock(&p, "master")
+            .unwrap()
+            .data
+            .servers
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        assert_eq!(ids, ["b", "a", "s0"].map(String::from));
     }
 }

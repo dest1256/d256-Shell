@@ -64,6 +64,12 @@ export async function updateSettings(patch: Partial<Settings>): Promise<Settings
   return current;
 }
 
+/** Re-read the settings after another copy of the program changed the file; subscribers apply them. */
+export async function reloadSettings(): Promise<void> {
+  await loadSettings();
+  subs.forEach((f) => f(current));
+}
+
 export function onSettings(cb: (s: Settings) => void): () => void {
   subs.add(cb);
   return () => subs.delete(cb);

@@ -177,7 +177,24 @@ export interface Status {
 
 export const inTauri = '__TAURI_INTERNALS__' in window;
 
+export interface Notice {
+  msg: string;
+  args: string[];
+}
+let noticeHandler: ((n: Notice[]) => void) | null = null;
+/** Messages the backend attaches to results (e.g. a save merged with a change made by another copy of the program). */
+export const onNotices = (f: (n: Notice[]) => void): void => {
+  noticeHandler = f;
+};
+
 async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+  const r = await callRaw<T>(method, params);
+  const n = (r as { notices?: Notice[] } | null)?.notices;
+  if (Array.isArray(n) && n.length) noticeHandler?.(n);
+  return r;
+}
+
+async function callRaw<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   if (inTauri) {
     try {
       return (await invoke('api', { method, params })) as T;
@@ -199,6 +216,8 @@ export const api = {
   restoreBackup: (master: string) => call<Status>('restore_backup', { master }),
   lock: () => call<Status>('lock'),
   changeMaster: (old: string, nw: string) => call<object>('change_master', { old, new: nw }),
+  /** Picks up changes other copies of the program made to settings.json / the vault. */
+  syncExternal: () => call<{ settings: boolean; vault: boolean; notices: Notice[] }>('sync_external'),
   listServers: () => call<ServerView[]>('list_servers'),
   getPassword: (id: string) => call<string | null>('get_password', { id }),
   /** The text of a private key file (checked), to put into the server form. */

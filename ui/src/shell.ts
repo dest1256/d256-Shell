@@ -16,7 +16,7 @@ import { SftpManager } from './sftpmgr';
 import { BAR_PARTS, LOCAL_TARGET, MonitorBar, monitors } from './monitor';
 import { MonitorColumn } from './moncol';
 import { MonitorDetail } from './taskmgr';
-import { getSettings, onSettings, updateSettings } from './settings';
+import { getSettings, onSettings, reloadSettings, updateSettings } from './settings';
 import { autoCheck, dismissUpdate, openRelease } from './updates';
 import { icon } from './icons';
 import { TerminalView } from './terminal';
@@ -1279,6 +1279,30 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   // vertical tabs (Settings) and the profile that opens at start
   applyTabsPosition();
   onSettings(() => applyTabsPosition());
+  // Another copy of the program may have changed settings.json / the vault: pick that up when the window is focused.
+  let syncing = false;
+  let lastSync = 0;
+  const syncExternal = async () => {
+    if (syncing || Date.now() - lastSync < 1500) return;
+    syncing = true;
+    try {
+      const r = await api.syncExternal();
+      if (r.settings) await reloadSettings();
+      if (r.vault) {
+        await reload();
+        await Promise.all([sections.notes.refresh(), sections.scripts.refresh(), sections.folders.refresh(), sections.terminals.refresh()]);
+        renderHome();
+      }
+    } catch {
+      /* locked or a transient error: the next focus tries again */
+    } finally {
+      lastSync = Date.now();
+      syncing = false;
+    }
+  };
+  window.addEventListener('focus', () => void syncExternal());
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void syncExternal());
+  (window as unknown as { __syncExternal?: () => Promise<void> }).__syncExternal = () => ((lastSync = 0), syncExternal());
   const startup = getSettings().startup_profile;
   if (startup && startup !== 'home') {
     try {
