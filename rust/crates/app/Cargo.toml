@@ -37,6 +37,7 @@ eframe = { workspace = true, features = ["accesskit"] }
 hmac = { workspace = true }
 sha1 = { workspace = true }
 egui_kittest = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

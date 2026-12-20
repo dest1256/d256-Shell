@@ -1047,6 +1047,7 @@ dependencies = [
  "egui",
  "egui_kittest",
  "hmac",
+ "image",
  "open",
  "serde_json",
  "sha1",

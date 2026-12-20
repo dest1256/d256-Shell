@@ -556,7 +556,7 @@ fn pointer_selection(
         }
     }
     if !style.right_click_copy_paste && !reporting {
-        resp.context_menu(|ui| {
+        crate::widgets::context_menu(resp, |ui| {
             if ui
                 .add_enabled(guard.has_selection(), egui::Button::new(t("Copy")))
                 .clicked()

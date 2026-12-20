@@ -54,7 +54,7 @@ w('')
 src = (ui / 'icons.ts').read_text(encoding='utf-8')
 body = src.split('const P: Record<string, string> = {', 1)[1].split('\n};', 1)[0]
 items = re.findall(r"^\s*'?([\w-]+)'?: '([^']*)',$", body, re.M)
-assert len(items) == 48, len(items)
+assert len(items) == 50, len(items)
 w('/// SVG path data of the interface glyphs (24x24, stroke 1.8, round caps), name -> `d`.')
 w('pub const ICON_PATHS: &[(&str, &str)] = &[')
 for n, d in items:

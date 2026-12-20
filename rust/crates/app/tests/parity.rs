@@ -378,10 +378,10 @@ mod tab_shots {
             ..AppState::default()
         };
         if let Some(f) = setup_tab {
-            let mut tab = TerminalTab::detached(env(), server("web-01"), Settings::default(), EnginePref::Builtin);
+            let mut tab = TerminalTab::detached(env(), server("prod-web-01"), Settings::default(), EnginePref::Builtin);
             tab.engine = "Built-in \u{2014} chosen in the settings".into();
             f(&mut st, &mut tab);
-            st.tabs.open("web-01".into(), tab);
+            st.tabs.open("prod-web-01".into(), tab);
         }
         let mut h = Harness::builder()
             .with_size(egui::vec2(WINDOW_SIZE.0, WINDOW_SIZE.1))
@@ -474,7 +474,18 @@ mod tab_shots {
                 st.tabs.activate(0);
             }),
             |h| {
-                h.get_all_by_label("web-01").next().expect("the tab").click_secondary();
+                // the old frame was taken with the pointer at x = 302 in the strip (the menu opens at the pointer)
+                let at = egui::pos2(302.0, 24.0);
+                h.hover_at(at);
+                h.step();
+                for pressed in [true, false] {
+                    h.event(egui::Event::PointerButton {
+                        pos: at,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    });
+                }
             },
         );
         // C35: the session ended

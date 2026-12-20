@@ -249,7 +249,7 @@ mod tests {
     fn counts_match_the_old_ui() {
         assert_eq!(crate::APP_THEMES.len(), 15);
         assert_eq!(crate::SCHEMES.len(), 28);
-        assert_eq!(crate::ICON_PATHS.len(), 48);
+        assert_eq!(crate::ICON_PATHS.len(), 50);
         assert_eq!(crate::PICKER_ICONS.len(), 20);
     }
 

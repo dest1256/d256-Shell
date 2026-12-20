@@ -263,3 +263,11 @@ pub fn field(ui: &mut Ui, t: &Tokens, glyph: &str, hint: &str, value: &mut Strin
     resp.widget_info(|| egui::WidgetInfo::labeled(role, true, hint));
     resp
 }
+
+/// A context menu in the colours of `.ctx-menu` of the old UI: the second chrome colour (`extreme_bg_color` of the theme), not the
+/// window colour that egui's menus use.
+pub fn context_menu(resp: &Response, add: impl FnOnce(&mut Ui)) {
+    let style = resp.ctx.global_style();
+    let frame = egui::Frame::menu(&style).fill(style.visuals.extreme_bg_color);
+    let _ = egui::Popup::context_menu(resp).frame(frame).show(add);
+}

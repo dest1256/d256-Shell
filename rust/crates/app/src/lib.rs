@@ -21,6 +21,7 @@ mod widgets;
 
 pub use data::Data;
 pub use state::{Action, AppState, Confirm, HomeEntry, Rename, Section};
+pub use tabs_ui::{StripGeometry, TAB_MIN_W, strip_geometry, tab_widths};
 pub use ui::{show, show_auth};
 
 use d256_theme::{ThemeChoice, Tokens, fonts};

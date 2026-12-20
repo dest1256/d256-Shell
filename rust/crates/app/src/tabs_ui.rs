@@ -43,21 +43,169 @@ fn dot_color(link: &LinkState, tk: &Tokens) -> egui::Color32 {
     }
 }
 
+/// The narrowest a tab gets (`.tab { min-width: 104px }`): the dot, a bit of the title and the close button stay.
+pub const TAB_MIN_W: f32 = 104.0;
+/// The gap between two tabs (`.tabs { gap: 1px }`).
+const TAB_GAP: f32 = 1.0;
+/// The "+" button with its left margin, and the drag area that is always left free (`.drag { flex: 1 0 48px }`).
+const ADD_W: f32 = 4.0 + 34.0;
+const DRAG_MIN_W: f32 = 48.0;
+/// The scroll arrows at the edges of an overflowing strip (`.tab-arrow`) and the room kept around the active tab.
+const ARROW_W: f32 = 22.0;
+const REVEAL_PAD: f32 = 10.0;
+
+/// Widths of the tabs when the strip has `room` px: every tab keeps its own width while all fit, otherwise they shrink in
+/// proportion to their widths (CSS `flex: 0 1 auto`) but not below [`TAB_MIN_W`]; then the strip scrolls.
+pub fn tab_widths(natural: &[f32], room: f32) -> Vec<f32> {
+    let n = natural.len();
+    let mut w: Vec<f32> = natural.iter().map(|b| b.max(TAB_MIN_W)).collect();
+    if n == 0 {
+        return w;
+    }
+    let free = room - TAB_GAP * (n - 1) as f32;
+    if w.iter().sum::<f32>() <= free {
+        return w;
+    }
+    // a tab narrower than the minimum is already at its size; the others share the shortage in proportion to their widths
+    let mut frozen: Vec<bool> = natural.iter().map(|b| *b <= TAB_MIN_W).collect();
+    loop {
+        let fixed: f32 = (0..n).filter(|&i| frozen[i]).map(|i| w[i]).sum();
+        let base: f32 = (0..n).filter(|&i| !frozen[i]).map(|i| natural[i]).sum();
+        if base <= 0.0 {
+            break;
+        }
+        let rest = free - fixed;
+        let mut clamped = false;
+        let open: Vec<usize> = (0..n).filter(|&i| !frozen[i]).collect();
+        for &i in &open {
+            w[i] = natural[i] * rest / base;
+        }
+        for &i in &open {
+            if w[i] < TAB_MIN_W {
+                w[i] = TAB_MIN_W;
+                frozen[i] = true;
+                clamped = true;
+            }
+        }
+        if !clamped {
+            break;
+        }
+    }
+    w
+}
+
+/// Scroll state of the strip, kept between frames.
+#[derive(Clone, Default)]
+struct StripScroll {
+    /// Where the strip is now, and where it is going (an arrow scrolls smoothly).
+    pos: f32,
+    goal: f32,
+    /// What the last frame showed: a change of the active tab or of the number of tabs brings the active tab into view.
+    active: Option<TabId>,
+    count: usize,
+}
+
+/// Where the strip of the title bar goes for a window of this size: the strip starts at `x`, `right` is where the caption
+/// buttons start. The logo, "+" and a free area to drag the window are always kept; what is left is the strip's width.
+pub fn strip_room(x: f32, right: f32) -> f32 {
+    (right - x - ADD_W - DRAG_MIN_W).max(60.0)
+}
+
+/// What the strip showed in the last frame (for the tests and the layout of "+").
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct StripGeometry {
+    /// Left and right edge of the visible part of the strip (the tabs may reach beyond it by the arrows' room).
+    pub left: f32,
+    pub right: f32,
+    pub scroll: f32,
+    pub max_scroll: f32,
+    pub arrow_left: bool,
+    pub arrow_right: bool,
+}
+
 /// The tabs in the title bar, from `x` to `right`; returns where the next element ("+") goes.
-pub fn strip(ui: &mut Ui, st: &mut AppState, mut x: f32, bottom: f32, right: f32) -> f32 {
+///
+/// Same behaviour as the old title bar (1.9.1): tabs narrow to [`TAB_MIN_W`], then the strip scrolls with the wheel (no scroll bar)
+/// and shows an arrow at an edge that has more to scroll to; the active tab is brought into view when it changes or a tab is
+/// opened; "+" follows the end of the strip.
+pub fn strip(ui: &mut Ui, st: &mut AppState, x: f32, bottom: f32, right: f32) -> f32 {
     let tk = st.tokens;
     let n = st.tabs.list().len();
     let wants: Vec<f32> = st.tabs.list().iter().map(|tab| want_width(ui, tab)).collect();
-    let room = (right - x - 4.0 - 8.0 - 34.0 - 8.0).max(60.0);
-    let total: f32 = wants.iter().sum();
-    let k = if total > room { room / total } else { 1.0 };
+    let room = strip_room(x, right);
+    let widths = tab_widths(&wants, room);
+    let content = widths.iter().sum::<f32>() + TAB_GAP * n.saturating_sub(1) as f32;
+    let view_w = content.min(room);
+    let max_scroll = (content - view_w).max(0.0);
     let active = st.tabs.active();
+    let ids: Vec<TabId> = st.tabs.list().iter().map(|t| t.id).collect();
+    let mut lefts = Vec::with_capacity(n);
+    let mut run = 0.0;
+    for w in &widths {
+        lefts.push(run);
+        run += w + TAB_GAP;
+    }
+
+    // scroll: wheel, arrows, the active tab in view
+    let mem_id = ui.scope_id().with("tab-strip-scroll");
+    let mut mem: StripScroll = ui.data(|d| d.get_temp(mem_id)).unwrap_or_default();
+    let view = Rect::from_min_size(pos2(x, bottom - sizes::TITLEBAR_H), vec2(view_w, sizes::TITLEBAR_H));
+    if max_scroll > 0.0 && ui.rect_contains_pointer(view) {
+        // wheel down = further right; a sideways wheel as well
+        let d = ui.input(|i| {
+            let s = i.smooth_scroll_delta;
+            if s.x.abs() > s.y.abs() { -s.x } else { -s.y }
+        });
+        if d != 0.0 {
+            mem.pos = (mem.pos + d).clamp(0.0, max_scroll);
+            mem.goal = mem.pos;
+        }
+    }
+    if (mem.active, mem.count) != (Some(active), n) {
+        if let Some(i) = ids.iter().position(|id| *id == active) {
+            // the old strip scrolls a box that starts 8 px before the first tab and ends 8 px after the last
+            let (l, r) = (lefts[i] + 8.0, lefts[i] + 8.0 + widths[i]);
+            if l - REVEAL_PAD < mem.pos {
+                mem.pos = (l - REVEAL_PAD).max(0.0);
+            } else if r + REVEAL_PAD > mem.pos + view_w + 16.0 {
+                mem.pos = r + REVEAL_PAD - view_w - 16.0;
+            }
+            mem.goal = mem.pos;
+        }
+        mem.active = Some(active);
+        mem.count = n;
+    }
+    if (mem.goal - mem.pos).abs() > 0.5 {
+        mem.pos += (mem.goal - mem.pos) * 0.35;
+        ui.request_repaint();
+    } else {
+        mem.pos = mem.goal;
+    }
+    mem.pos = mem.pos.clamp(0.0, max_scroll);
+    mem.goal = mem.goal.clamp(0.0, max_scroll);
+    let scroll = mem.pos;
+
     let mut act: Vec<Action> = Vec::new();
     let mut select = None;
-    let ids: Vec<TabId> = st.tabs.list().iter().map(|t| t.id).collect();
+    // the strip clips its tabs; the concave corners of the active tab reach 8 px beyond it (`.tabs { padding: 0 8px }`)
+    let clip = Rect::from_min_max(
+        pos2(x - 8.0, bottom - sizes::TITLEBAR_H),
+        pos2(x + view_w + 8.0, bottom),
+    )
+    .intersect(ui.clip_rect());
+    let outer = ui;
+    let mut inner = outer.new_child(egui::UiBuilder::new().max_rect(clip));
+    inner.set_clip_rect(clip);
+    let ui = &mut inner;
     for (i, id) in ids.iter().enumerate() {
-        let w = (wants[i] * k).max(if n > 1 { 56.0 } else { 0.0 });
-        let rect = Rect::from_min_size(pos2(x, bottom - sizes::TAB_H), vec2(w, sizes::TAB_H));
+        let w = widths[i];
+        let rect = Rect::from_min_size(
+            pos2(x + lefts[i] - scroll, bottom - sizes::TAB_H),
+            vec2(w, sizes::TAB_H),
+        );
+        if rect.right() < clip.left() || rect.left() > clip.right() {
+            continue; // out of the strip: nothing to draw or hit
+        }
         let is_active = *id == active;
         let Some(tab) = st.tabs.get(*id) else { continue };
         let resp = ui.interact(rect, ui.scope_id().with(("tab", id)), Sense::click());
@@ -181,15 +329,77 @@ pub fn strip(ui: &mut Ui, st: &mut AppState, mut x: f32, bottom: f32, right: f32
             let (others, right, close) = (st.tabs.others(*id), st.tabs.right_of(*id), request_close(tab));
             let (is_term, can_dup) = (terminal.is_some(), terminal.is_some_and(|t| t.session.is_some()));
             let tid = *id;
-            resp.context_menu(|ui| tab_menu(ui, tid, is_term, can_dup, &others, &right, &close, &mut act));
+            crate::widgets::context_menu(&resp, |ui| {
+                tab_menu(ui, &tk, tid, is_term, can_dup, &others, &right, &close, &mut act)
+            });
         }
-        x += w;
     }
+    let ui = outer;
+    // arrows at the edges of an overflowing strip (`.tab-arrow`): shown only while there is more to scroll to
+    let (arrow_left, arrow_right) = (scroll > 1.0, scroll < max_scroll - 1.0);
+    for (left, on) in [(true, arrow_left), (false, arrow_right)] {
+        if !on {
+            continue;
+        }
+        let ax = if left { x } else { x + view_w - ARROW_W };
+        let r = Rect::from_min_size(pos2(ax, bottom - 3.0 - 30.0), vec2(ARROW_W, 30.0));
+        // `box-shadow: 0 0 6px 4px chrome`: a soft edge on the side facing the tabs
+        let (fade_from, dir) = if left { (r.right(), 1.0) } else { (r.left(), -1.0) };
+        let mut glow = Mesh::default();
+        let (c0, c1) = (tk.chrome, tk.chrome.gamma_multiply(0.0));
+        let (y0, y1) = (r.top() - 4.0, r.bottom() + 4.0);
+        for (px, c) in [(fade_from, c0), (fade_from + dir * 10.0, c1)] {
+            glow.colored_vertex(pos2(px, y0), c);
+            glow.colored_vertex(pos2(px, y1), c);
+        }
+        glow.add_triangle(0, 1, 2);
+        glow.add_triangle(1, 2, 3);
+        ui.painter().add(Shape::mesh(glow));
+        let resp = ui.interact(r, ui.scope_id().with(("tab-arrow", left)), Sense::click());
+        ui.painter().rect_filled(
+            r,
+            CornerRadius::same(sizes::R_S as u8),
+            if resp.hovered() { tk.hover } else { tk.chrome },
+        );
+        icons::paint(
+            ui,
+            Rect::from_center_size(r.center(), vec2(12.0, 12.0)),
+            if left { "chevron-left" } else { "chevron-right" },
+            tk.fg,
+        );
+        if resp.clicked() {
+            mem.goal = (mem.goal + if left { -200.0 } else { 200.0 }).clamp(0.0, max_scroll);
+            ui.request_repaint();
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(mem_id, mem));
+    ui.data_mut(|d| {
+        d.insert_temp(
+            ui_id_geometry(),
+            StripGeometry {
+                left: x,
+                right: x + view_w,
+                scroll,
+                max_scroll,
+                arrow_left,
+                arrow_right,
+            },
+        )
+    });
     if let Some(id) = select {
         st.tabs.activate(id);
     }
     st.actions.append(&mut act);
-    x
+    x + view_w
+}
+
+fn ui_id_geometry() -> egui::Id {
+    egui::Id::unique("d256-tab-strip-geometry")
+}
+
+/// The geometry of the strip in the last frame (for the tests).
+pub fn strip_geometry(ctx: &egui::Context) -> StripGeometry {
+    ctx.data(|d| d.get_temp(ui_id_geometry())).unwrap_or_default()
 }
 
 /// "Close tab": a running terminal asks first (Close the session?), others close at once.
@@ -362,7 +572,9 @@ pub fn open_tabs(ui: &mut Ui, st: &mut AppState, rect: Rect) {
                         _ => (false, false),
                     };
                     let (others, right, close) = (st.tabs.others(id), st.tabs.right_of(id), request_close(tab));
-                    resp.context_menu(|ui| tab_menu(ui, id, is_term, can_dup, &others, &right, &close, &mut act));
+                    crate::widgets::context_menu(&resp, |ui| {
+                        tab_menu(ui, &tk, id, is_term, can_dup, &others, &right, &close, &mut act)
+                    });
                 }
             }
         });
@@ -377,6 +589,7 @@ pub fn open_tabs(ui: &mut Ui, st: &mut AppState, rect: Rect) {
 #[allow(clippy::too_many_arguments)]
 fn tab_menu(
     ui: &mut Ui,
+    tk: &Tokens,
     tid: TabId,
     is_term: bool,
     can_dup: bool,
@@ -385,15 +598,46 @@ fn tab_menu(
     close: &Action,
     act: &mut Vec<Action>,
 ) {
-    ui.set_min_width(230.0);
+    // `.ctx-menu { min-width: 230px }` is the whole box: the frame (6 px margins and a 1 px line on each side) comes on top of this
+    ui.set_min_width(230.0 - 13.0);
     ui.spacing_mut().item_spacing.y = 0.0;
     ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+    // `.ctx-item`: grid 18 px | text | shortcut, gap 8, padding 6 8, 13 px text, 11 px muted shortcut, disabled at 40 %
     let item = |ui: &mut Ui, enabled: bool, label: &str, hint: &str| -> bool {
-        let mut b = egui::Button::new(i18n::t(label)).frame_when_inactive(false);
-        if !hint.is_empty() {
-            b = b.shortcut_text(hint);
+        let w = ui.available_width();
+        let (rect, resp) = ui.allocate_exact_size(
+            vec2(w, 6.0 + 18.0 + 6.0),
+            if enabled { Sense::click() } else { Sense::hover() },
+        );
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MenuItem, enabled, i18n::t(label)));
+        if enabled && resp.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(sizes::R_S as u8), tk.hover);
         }
-        ui.add_enabled(enabled, b).clicked()
+        let fade = |c: egui::Color32| if enabled { c } else { c.gamma_multiply(0.4) };
+        let g = ui.painter().layout_no_wrap(
+            i18n::t(label).into_owned(),
+            egui::FontId::proportional(sizes::text::NOTE),
+            fade(tk.fg),
+        );
+        ui.painter().galley(
+            pos2(rect.left() + 8.0 + 18.0 + 8.0, rect.center().y - g.size().y / 2.0),
+            g,
+            fade(tk.fg),
+        );
+        if !hint.is_empty() {
+            let k = ui.painter().layout_no_wrap(
+                hint.to_owned(),
+                egui::FontId::proportional(sizes::text::SMALL),
+                fade(tk.muted),
+            );
+            ui.painter().galley(
+                pos2(rect.right() - 8.0 - k.size().x, rect.center().y - k.size().y / 2.0),
+                k,
+                fade(tk.muted),
+            );
+        }
+        enabled && resp.clicked()
     };
     if item(ui, is_term, "Restart", "Ctrl+Shift+R") {
         act.push(Action::Restart(tid));

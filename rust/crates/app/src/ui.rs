@@ -155,7 +155,7 @@ fn titlebar(ui: &mut Ui, st: &mut AppState) {
             } else {
                 0.0
             };
-        x = crate::tabs_ui::strip(ui, st, x, tab_bottom, right) + 4.0 + 8.0;
+        x = crate::tabs_ui::strip(ui, st, x, tab_bottom, right) + 4.0; // `.tab-add { margin-left: 4px }`
     }
     // "+" new tab
     if !st.locked && !st.tabs_left {
@@ -221,7 +221,13 @@ fn caption_buttons(ui: &mut Ui, st: &AppState, full: Rect) {
                 if g == "close" { t.danger_bg } else { t.hover },
             );
         }
-        icons::paint(ui, Rect::from_center_size(rect.center(), vec2(14.0, 14.0)), g, t.fg);
+        // 12 px glyphs like `icon('max', 12)` of the old title bar; a maximised window offers "restore"
+        let glyph = if g == "max" && ui.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            "restore"
+        } else {
+            g
+        };
+        icons::paint(ui, Rect::from_center_size(rect.center(), vec2(12.0, 12.0)), glyph, t.fg);
         if r.clicked() {
             match g {
                 "min" => ui.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
