@@ -7,11 +7,16 @@ cd "$(dirname "$0")/.."
 VER=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
 G=github
 mkdir -p "$G"
+# The Rust rewrite (rust/ and its Windows CI job) lives only in the branch `rust-ci`; any other branch (main) gets the old program only
+BRANCH=$(git -C "$G" branch --show-current 2>/dev/null || true)
+RUST_EXCLUDE="--exclude=./rust --exclude=./.github/workflows/windows-rust.yml"
+[ "$BRANCH" = "rust-ci" ] && RUST_EXCLUDE=""
+echo "branch of $G: ${BRANCH:-unknown}${RUST_EXCLUDE:+ (rust/ is not copied)}"
 # sources are replaced as a whole (so renamed / deleted files do not linger); the GitHub-only files
 # (README.md, .gitignore, docs/, .github/ISSUE_TEMPLATE) stay
 rm -f "$G"/COPYRIGHT "$G"/NOTICE   # old private-repository notice files
 rm -rf "$G"/crates "$G"/src-tauri "$G"/ui "$G"/e2e "$G"/test-server "$G"/packaging "$G"/scripts "$G"/.devcontainer "$G"/.cargo "$G"/.github/workflows "$G"/releases
-tar cf - --exclude=node_modules --exclude=./ui/dist --exclude=target --exclude=./dist --exclude=./github \
+tar cf - $RUST_EXCLUDE --exclude=node_modules --exclude=./ui/dist --exclude=target --exclude=./dist --exclude=./github \
   --exclude=test-results --exclude=./e2e/screenshots --exclude=./PROMPT.md --exclude=./REWRITE_TO_RUST.md --exclude=./src-tauri/gen \
   --exclude=./new_files --exclude=./demo-v1.1.html --exclude=./demo-v1.3.html --exclude=./demo-v1.6.html --exclude=./demo-v1.7.html --exclude=./README.md --exclude=./.gitignore --exclude=./.git . | tar xf - -C "$G"
 # the README of the repository mentions the package file names: keep them at the current version

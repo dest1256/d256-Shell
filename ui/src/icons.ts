@@ -1,6 +1,8 @@
 // One lightweight embedded SVG icon set (24x24, stroke). No external assets.
 const P: Record<string, string> = {
   plus: 'M12 5v14M5 12h14',
+  'chevron-left': 'M15 6l-6 6 6 6',
+  'chevron-right': 'M9 6l6 6-6 6',
   user: 'M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 20a8 8 0 0 1 16 0',
   folders: 'M3 8h5l2 2h5v8H3zM8 8V5h5l2 2h6v9h-4',
   server: 'M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01',

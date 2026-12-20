@@ -126,7 +126,7 @@ test('F5 copies to the other pane both ways, F6 moves; the queue shows the jobs;
   await expect(page.getByRole('dialog').filter({ hasText: 'Moved to the trash' })).toBeVisible();
   await page.getByTestId('confirm-ok').click();
   await expect(row(page, 'local', `trash-${tag}.txt`)).toHaveCount(0, { timeout: 10_000 });
-  const trashed = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), 'Trash/files/trash-me.txt');
+  const trashed = join(process.env.XDG_DATA_HOME || join(homedir(), '.local/share'), `Trash/files/trash-${tag}.txt`);
   expect(existsSync(trashed)).toBe(true);
   // the server side of F8 deletes for good (after a question)
   await row(page, 'remote', `up-${tag}.txt`).click();

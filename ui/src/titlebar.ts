@@ -9,6 +9,9 @@ import { t as tr } from './i18n';
 /** Linux (WebKitGTK) windows keep the native title bar and resize borders. */
 export const NATIVE_FRAME = typeof navigator !== 'undefined' && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
+/** Test hook: `?captions` in the address shows the caption buttons in a browser (they do nothing there). */
+const PREVIEW_CAPTIONS = !inTauri && /[?&]captions\b/.test(location.search);
+
 export interface Tab {
   id: string;
   title: string;
@@ -32,15 +35,54 @@ export interface TabHandlers {
 export class Titlebar {
   readonly el: HTMLElement;
   private tabsEl = h('div', { class: 'tabs', role: 'tablist' });
+  private arrowL = h('button', { class: 'tab-arrow left', tabindex: '-1', 'aria-hidden': 'true', 'data-testid': 'tabs-scroll-left' }, icon('chevron-left', 12));
+  private arrowR = h('button', { class: 'tab-arrow right', tabindex: '-1', 'aria-hidden': 'true', 'data-testid': 'tabs-scroll-right' }, icon('chevron-right', 12));
+  private wrapEl = h('div', { class: 'tabs-wrap' });
   private addEl = h('button', { class: 'tab-add', title: tr('New session (Ctrl+T)'), 'data-testid': 'tab-add' }, icon('plus'));
   private onAdd: (() => void) | null = null;
 
   constructor() {
     this.addEl.addEventListener('click', () => this.onAdd?.());
     const mark = h('div', { class: 'brand', 'data-tauri-drag-region': true }, icon('terminal', 16), h('span', { 'data-tauri-drag-region': true }, 'd256 Shell'));
-    this.el = h('div', { class: 'titlebar', 'data-tauri-drag-region': true }, mark, this.tabsEl, this.addEl, h('div', { class: 'drag', 'data-tauri-drag-region': true }));
+    this.wrapEl.append(this.arrowL, this.tabsEl, this.arrowR);
+    this.el = h('div', { class: 'titlebar', 'data-tauri-drag-region': true }, mark, this.wrapEl, this.addEl, h('div', { class: 'drag', 'data-tauri-drag-region': true }));
+    // the strip scrolls sideways with the wheel (no scroll bar), the arrows at its edges appear when it overflows
+    this.tabsEl.addEventListener(
+      'wheel',
+      (e) => {
+        const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+        if (this.tabsEl.scrollWidth <= this.tabsEl.clientWidth) return;
+        e.preventDefault();
+        this.tabsEl.scrollLeft += d;
+      },
+      { passive: false },
+    );
+    this.tabsEl.addEventListener('scroll', () => this.updateArrows());
+    this.arrowL.addEventListener('click', () => this.tabsEl.scrollBy({ left: -200, behavior: 'smooth' }));
+    this.arrowR.addEventListener('click', () => this.tabsEl.scrollBy({ left: 200, behavior: 'smooth' }));
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.afterLayout(false)).observe(this.el);
     // own caption buttons only where the window has no native frame (Windows); Linux keeps the system title bar
-    if (inTauri && !NATIVE_FRAME) this.el.append(this.captionButtons());
+    if ((inTauri && !NATIVE_FRAME) || PREVIEW_CAPTIONS) this.el.append(this.captionButtons());
+  }
+
+  /** Show an arrow at an edge only while there is more to scroll to. */
+  private updateArrows(): void {
+    const t = this.tabsEl;
+    this.arrowL.classList.toggle('on', t.scrollLeft > 1);
+    this.arrowR.classList.toggle('on', t.scrollLeft + t.clientWidth < t.scrollWidth - 1);
+  }
+
+  /** Bring the active tab fully into view (with room for its rounded corners), then refresh the arrows. */
+  private afterLayout(reveal: boolean): void {
+    const t = this.tabsEl;
+    const act = t.querySelector<HTMLElement>('.tab.active');
+    if (act && reveal) {
+      const pad = 10;
+      const left = act.offsetLeft - t.offsetLeft;
+      if (left - pad < t.scrollLeft) t.scrollLeft = Math.max(0, left - pad);
+      else if (left + act.offsetWidth + pad > t.scrollLeft + t.clientWidth) t.scrollLeft = left + act.offsetWidth + pad - t.clientWidth;
+    }
+    this.updateArrows();
   }
 
   /** Tabs live in the left column instead of the title bar. */
@@ -100,24 +142,25 @@ export class Titlebar {
     }
     this.onAdd = hd.onAdd ?? null;
     this.addEl.style.display = this.onAdd ? '' : 'none';
+    this.afterLayout(true);
   }
 
   private captionButtons(): HTMLElement {
-    const win = getCurrentWindow();
-    const maxBtn = h('button', { class: 'cap', title: tr('Maximize'), onclick: () => void win.toggleMaximize() }, icon('max', 12));
+    const win = inTauri ? getCurrentWindow() : null;
+    const maxBtn = h('button', { class: 'cap', title: tr('Maximize'), onclick: () => void win?.toggleMaximize() }, icon('max', 12));
     const sync = async () => {
-      const m = await win.isMaximized().catch(() => false);
+      const m = (await win?.isMaximized().catch(() => false)) ?? false;
       maxBtn.replaceChildren(icon(m ? 'restore' : 'max', 12));
       maxBtn.title = m ? tr('Restore') : tr('Maximize');
     };
-    void win.onResized(sync);
+    void win?.onResized(sync);
     void sync();
     return h(
       'div',
       { class: 'caption' },
-      h('button', { class: 'cap', title: tr('Minimize'), onclick: () => void win.minimize() }, icon('min', 12)),
+      h('button', { class: 'cap', title: tr('Minimize'), onclick: () => void win?.minimize() }, icon('min', 12)),
       maxBtn,
-      h('button', { class: 'cap close', title: tr('Close'), onclick: () => void win.close() }, icon('close', 12)),
+      h('button', { class: 'cap close', title: tr('Close'), onclick: () => void win?.close() }, icon('close', 12)),
     );
   }
 }
