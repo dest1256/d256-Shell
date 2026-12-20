@@ -1,0 +1,17 @@
+[package]
+name = "d256-theme"
+description = "d256 Shell: design tokens, themes, colour schemes, fonts and icons (egui)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+egui = { workspace = true }
+egui_extras = { workspace = true }
+
+[lints]
+workspace = true

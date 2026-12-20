@@ -1,0 +1,27 @@
+[package]
+name = "d256-ssh"
+description = "d256 Shell: SSH connections, authentication, known_hosts, keepalive"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+d256-core = { workspace = true }
+russh = { workspace = true }
+tokio = { workspace = true }
+zeroize = { workspace = true }
+getrandom = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+hmac = { workspace = true }
+sha1 = { workspace = true }
+
+[lints]
+workspace = true

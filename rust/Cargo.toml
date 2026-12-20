@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "tools/vault-check"]
+
+[workspace.package]
+version = "2.0.0"            # the Rust rewrite; the old Tauri application stays at 1.9.x
+edition = "2024"
+rust-version = "1.99"
+authors = ["dest1256"]
+license = "MIT"
+repository = "https://github.com/dest1256/d256-Shell"
+
+[workspace.dependencies]
+# Internal crates
+d256-core = { path = "crates/core" }
+d256-ssh = { path = "crates/ssh" }
+d256-sftp = { path = "crates/sftp" }
+d256-term = { path = "crates/term" }
+d256-editor = { path = "crates/editor" }
+d256-monitor = { path = "crates/monitor" }
+d256-theme = { path = "crates/theme" }
+# UI (see DEPENDENCIES.md for who/why; exact versions are fixed by Cargo.lock)
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland"] }
+egui = { version = "0.38.1", default-features = false }
+egui_extras = { version = "0.38.1", features = ["svg"] }
+egui_kittest = { version = "0.38.1", features = ["wgpu", "snapshot"] }
+
+alacritty_terminal = "0.26.0"
+open = "5.4.5"
+russh = "0.66.2"
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util", "fs"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+argon2 = "0.6.0"
+base64ct = { version = "1.8.3", features = ["alloc"] }
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+sha1 = "0.11.0"
+sha2 = "0.11.3"
+zeroize = "1.9.2"
+windows-sys = "0.101"
+
+[workspace.lints.rust]
+unsafe_code = "deny"          # `unsafe` only with #[allow(unsafe_code)] and a comment saying why
+missing_docs = "allow"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"          # not in network/file code; tests are exempt (clippy.toml)
+expect_used = "deny"
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

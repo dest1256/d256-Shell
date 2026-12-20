@@ -1,0 +1,12 @@
+{
+  "name": "d256 Shell (Rust)",
+  "build": { "dockerfile": "../docker/Dockerfile", "context": "../docker" },
+  "workspaceMount": "source=${localWorkspaceFolder}/..,target=/work,type=bind",
+  "workspaceFolder": "/work/rust",
+  "remoteUser": "dev",
+  "mounts": [
+    "source=d256rust-cargo,target=/home/dev/.cargo,type=volume",
+    "source=d256rust-target,target=/build,type=volume"
+  ],
+  "customizations": { "vscode": { "extensions": ["rust-lang.rust-analyzer", "tamasfe.even-better-toml"] } }
+}

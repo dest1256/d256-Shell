@@ -1,0 +1,21 @@
+[package]
+name = "d256-term"
+description = "d256 Shell: terminal emulation (alacritty_terminal) over an SSH channel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+alacritty_terminal = { workspace = true }
+d256-core = { workspace = true }
+d256-ssh = { workspace = true }
+russh = { workspace = true }
+tokio = { workspace = true }
+zeroize = { workspace = true }
+
+[lints]
+workspace = true

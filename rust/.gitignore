@@ -1,0 +1,7 @@
+/dist/
+/target/
+/parity/actual/
+/parity/diff/
+*.new.png
+*.diff.png
+.keepalive/

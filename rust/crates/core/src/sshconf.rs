@@ -1,0 +1,403 @@
+//! The command for the OpenSSH `ssh` program (Stage 5 d): a generated `ssh_config` plus the normalised arguments.
+//!
+//! A plain `-J` starts its hops with only the user's configuration (no key of ours, no `known_hosts` of ours, so a
+//! hop would ask its own questions). Therefore every hop and the target get a `Host` block of a generated, private,
+//! short-lived file `data\run\<id>.conf` with our policy, and `ssh` is started as `ssh -F <file> d256-target`.
+//! The file holds no secrets (only paths and names), is created readable by the current user only, and is removed
+//! when the process ends and at application start.
+
+use crate::sshargs::{ArgError, JumpSpec, SshArgs};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Alias of the target in the generated file (hops are `d256-hop-1`, `d256-hop-2` ...).
+pub const TARGET_ALIAS: &str = "d256-target";
+
+/// Where the OpenSSH `ssh` connects and the policy the application imposes (one `known_hosts`, no prompts inside ssh).
+#[derive(Debug, Clone)]
+pub struct OpenSshTarget {
+    /// Login.
+    pub user: String,
+    /// Host.
+    pub host: String,
+    /// Port of the host entry (`-p` of the arguments wins).
+    pub port: u16,
+    /// Private key file of the host entry.
+    pub key_path: Option<String>,
+    /// The single `known_hosts` of the application.
+    pub known_hosts: String,
+    /// Share one connection between the components of a host (Unix only, see [`control_path`]).
+    pub control: Option<Control>,
+}
+
+/// Connection sharing (`ControlMaster`): the first `ssh` of a host becomes the master, later ones (SFTP, monitor) ride on it.
+#[derive(Debug, Clone)]
+pub struct Control {
+    /// Full path of the control socket (from [`control_path`]).
+    pub path: String,
+    /// Seconds the master stays after its last client left (`ControlPersist`); 0 = it ends with the terminal.
+    pub persist_secs: u32,
+}
+
+/// `sun_path` is 104 bytes on BSD and 108 on Linux, and `ssh` adds a 17 byte temporary suffix while it creates the socket.
+const MAX_CONTROL_PATH: usize = 80;
+
+/// Socket of the shared connection of `user@host:port` in `dir` (`data/cm`): a short fixed name from a hash, so that
+/// every `ssh` of the same host finds it. `None` on Windows (OpenSSH there has no `ControlMaster`) and when the path would
+/// be too long for a socket: then every component simply opens its own connection. Falling back to `/tmp` is not done
+/// on purpose: a folder there could have been prepared by someone else.
+pub fn control_path(dir: &Path, user: &str, host: &str, port: u16) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    if cfg!(windows) {
+        return None;
+    }
+    let h = Sha256::digest(format!("{user}\0{host}\0{port}").as_bytes());
+    let name: String = h.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let p = dir.join(format!("{name}.sock")).to_string_lossy().into_owned();
+    (p.len() <= MAX_CONTROL_PATH && !p.contains(['"', '\n', '\r', '\\', ' ', '%'])).then_some(p)
+}
+
+/// What to run: write [`OpenSshCommand::config`] to a file, then `ssh -F <file> <args…>`.
+#[derive(Debug, Clone)]
+pub struct OpenSshCommand {
+    /// Text of the generated `ssh_config`.
+    pub config: String,
+    /// Arguments after `-F <file>`; the last one is the alias of the target.
+    pub args: Vec<String>,
+    /// There are jump hosts (see [`ConfFile::create`]).
+    pub has_jumps: bool,
+}
+
+/// A value of the generated file: always quoted, characters that could end the line or the quote are refused.
+fn conf_value(v: &str) -> Result<String, ArgError> {
+    if v.chars().any(|c| c.is_control() || c == '"') {
+        return Err(ArgError::Invalid(
+            "ssh_config".into(),
+            "a value with a quote or a control character".into(),
+        ));
+    }
+    // Windows OpenSSH reads `/` too, and a backslash inside quotes is an escape character for the parser.
+    let v = if cfg!(windows) {
+        v.replace('\\', "/")
+    } else {
+        v.to_owned()
+    };
+    if v.contains('\\') {
+        return Err(ArgError::Invalid(
+            "ssh_config".into(),
+            "a value with a backslash".into(),
+        ));
+    }
+    Ok(format!("\"{v}\""))
+}
+
+fn block(
+    out: &mut String,
+    alias: &str,
+    user: &str,
+    host: &str,
+    port: u16,
+    key: Option<&String>,
+) -> Result<(), ArgError> {
+    out.push_str(&format!("Host {alias}\n"));
+    out.push_str(&format!("  HostName {}\n", conf_value(host)?));
+    out.push_str(&format!("  Port {port}\n"));
+    out.push_str(&format!("  User {}\n", conf_value(user)?));
+    if let Some(k) = key.filter(|k| !k.is_empty()) {
+        out.push_str(&format!("  IdentityFile {}\n  IdentitiesOnly yes\n", conf_value(k)?));
+    }
+    Ok(())
+}
+
+/// Build the generated file and the arguments for `ssh`.
+pub fn openssh_command(args: &SshArgs, t: &OpenSshTarget) -> Result<OpenSshCommand, ArgError> {
+    let mut c = String::from("# generated by d256 Shell, no secrets; removed when the session ends\n");
+    let mut aliases = Vec::new();
+    for (i, j) in args.jumps.iter().enumerate() {
+        let JumpSpec { user, host, port } = j;
+        let alias = format!("d256-hop-{}", i + 1);
+        block(
+            &mut c,
+            &alias,
+            user.as_deref().unwrap_or(&t.user),
+            host,
+            *port,
+            t.key_path.as_ref(),
+        )?;
+        aliases.push(alias);
+    }
+    block(
+        &mut c,
+        TARGET_ALIAS,
+        &t.user,
+        &t.host,
+        args.port.unwrap_or(t.port),
+        t.key_path.as_ref(),
+    )?;
+    if !aliases.is_empty() {
+        c.push_str(&format!("  ProxyJump {}\n", aliases.join(",")));
+    }
+    // The policy for all our blocks (first value wins in ssh_config, so it goes last and only fills what is not set).
+    c.push_str("Host d256-*\n");
+    c.push_str(&format!("  UserKnownHostsFile {}\n", conf_value(&t.known_hosts)?));
+    c.push_str("  GlobalKnownHostsFile none\n  StrictHostKeyChecking yes\n  UpdateHostKeys no\n");
+    c.push_str("  NumberOfPasswordPrompts 1\n  HashKnownHosts no\n");
+    // the same keepalive as the built-in engine: a request every 30 s, the connection is dropped after 4 unanswered ones
+    c.push_str("  ServerAliveInterval 30\n  ServerAliveCountMax 4\n  ConnectTimeout 10\n");
+    if let Some(ctl) = &t.control {
+        c.push_str(&format!(
+            "  ControlMaster auto\n  ControlPath {}\n",
+            conf_value(&ctl.path)?
+        ));
+        if ctl.persist_secs > 0 {
+            c.push_str(&format!("  ControlPersist {}\n", ctl.persist_secs));
+        }
+    }
+
+    let mut rest = args.clone();
+    rest.port = None;
+    rest.jumps.clear();
+    let mut v = rest.openssh_args();
+    v.push("--".into());
+    v.push(TARGET_ALIAS.into());
+    Ok(OpenSshCommand {
+        config: c,
+        args: v,
+        has_jumps: !aliases.is_empty(),
+    })
+}
+
+/// A private folder under the system temporary folder (`0700` on Unix, short ASCII name) for copies that OpenSSH must
+/// read from an ASCII path; removed with everything in it when dropped.
+#[derive(Debug)]
+pub struct PrivateTemp {
+    dir: PathBuf,
+}
+
+impl PrivateTemp {
+    /// Create the folder. Fails when its own path is not ASCII (then nothing can be done here).
+    pub fn new() -> io::Result<Self> {
+        let dir = std::env::temp_dir().join(format!("d256shell-{}", random_name()?));
+        if !dir.to_string_lossy().is_ascii() {
+            return Err(io::Error::other("The temporary folder has a non-ASCII path."));
+        }
+        std::fs::create_dir(&dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        Ok(Self { dir })
+    }
+
+    /// Copy `src` into the folder as `name` (private file) and return the new path.
+    pub fn copy_in(&self, src: &Path, name: &str) -> io::Result<PathBuf> {
+        let to = self.dir.join(name);
+        let data = std::fs::read(src)?;
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            o.mode(0o600);
+        }
+        o.open(&to)?.write_all(&data)?;
+        Ok(to)
+    }
+}
+
+impl Drop for PrivateTemp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// A generated config file that is removed when dropped.
+#[derive(Debug)]
+pub struct ConfFile {
+    path: PathBuf,
+    /// A private folder created only for this file (removed with it).
+    own_dir: Option<PathBuf>,
+}
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+
+fn random_name() -> io::Result<String> {
+    let mut id = [0u8; 8];
+    getrandom::fill(&mut id).map_err(|e| io::Error::other(e.to_string()))?;
+    Ok(id.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Can the path be put unquoted into a shell command line?
+fn shell_safe(p: &Path) -> bool {
+    p.to_string_lossy()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/\\:._-~+@%,=".contains(c))
+}
+
+fn create_private_file(path: &Path, text: &str) -> io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)?.write_all(text.as_bytes())
+}
+
+impl ConfFile {
+    /// Write `text` to a new file `<run_dir>/<id>.conf` (readable by the current user only on Unix).
+    ///
+    /// `ascii_only`: the OpenSSH is given a path that has only ASCII letters (older Windows builds read paths in the
+    /// ANSI code page: `I:\Проекты\...` would not open); the same private-folder scheme is used.
+    ///
+    /// `has_jumps`: OpenSSH starts the hops of `ProxyJump` through a shell with the **absolute** `-F <path>` unquoted
+    /// (seen with OpenSSH 9.2; a relative `-F` is made absolute first), so for a configuration with hops the path must
+    /// not contain a space or another shell character (`C:\Users\Ivan Petrov\...`). Then the file goes into a new
+    /// private folder under the system temporary folder (the short 8.3 form on Windows) and is removed with the file.
+    /// No secrets are in the file, so this is no loss of confidentiality.
+    pub fn create(run_dir: &Path, text: &str, has_jumps: bool, ascii_only: bool) -> io::Result<Self> {
+        let name = format!("{}-{}.conf", random_name()?, COUNTER.fetch_add(1, Ordering::Relaxed));
+        crate::paths::create_private_dir(run_dir)?;
+        let path = run_dir.join(&name);
+        let fine = |p: &Path| (!has_jumps || shell_safe(p)) && (!ascii_only || p.to_string_lossy().is_ascii());
+        if fine(&path) {
+            create_private_file(&path, text)?;
+            return Ok(Self { path, own_dir: None });
+        }
+        let dir = std::env::temp_dir().join(format!("d256shell-{}", random_name()?));
+        let path = dir.join(&name);
+        if !shell_safe(&path) || !path.to_string_lossy().is_ascii() {
+            return Err(io::Error::other(
+                "Neither the data folder nor the temporary folder has a path that OpenSSH can use here (spaces or non-ASCII letters).",
+            ));
+        }
+        std::fs::create_dir(&dir)?; // fails if it exists: nobody can have prepared it
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+        }
+        if let Err(e) = create_private_file(&path, text) {
+            let _ = std::fs::remove_dir(&dir);
+            return Err(e);
+        }
+        Ok(Self {
+            path,
+            own_dir: Some(dir),
+        })
+    }
+
+    /// Path for `ssh -F`.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ConfFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+        if let Some(d) = &self.own_dir {
+            let _ = std::fs::remove_dir(d);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(host: &str) -> OpenSshTarget {
+        OpenSshTarget {
+            user: "tester".into(),
+            host: host.into(),
+            port: 22,
+            key_path: Some("/k dir/id".into()),
+            known_hosts: "/d dir/known_hosts".into(),
+            control: None,
+        }
+    }
+
+    #[test]
+    fn hops_and_target_get_blocks_with_the_policy() {
+        let a = SshArgs::parse("-p 2222 -J bob@j1:2200,j2 -L 8080:db:5432 -o ServerAliveInterval=15").unwrap();
+        let c = openssh_command(&a, &target("h.example")).unwrap();
+        let t = &c.config;
+        assert!(
+            t.contains("Host d256-hop-1\n  HostName \"j1\"\n  Port 2200\n  User \"bob\"\n  IdentityFile \"/k dir/id\"")
+        );
+        assert!(t.contains("Host d256-hop-2\n  HostName \"j2\"\n  Port 22\n  User \"tester\""));
+        assert!(t.contains("Port 2222\n  User \"tester\"\n  IdentityFile \"/k dir/id\"\n  IdentitiesOnly yes\n  ProxyJump d256-hop-1,d256-hop-2"));
+        assert!(t.contains(
+            "UserKnownHostsFile \"/d dir/known_hosts\"\n  GlobalKnownHostsFile none\n  StrictHostKeyChecking yes"
+        ));
+        assert_eq!(
+            c.args.join(" "),
+            "-L 8080:db:5432 -o ServerAliveInterval=15 -- d256-target"
+        );
+        assert!(
+            !c.args
+                .iter()
+                .any(|x| x == "-J" || x == "-p" || x.starts_with("ProxyCommand"))
+        );
+    }
+
+    #[test]
+    fn values_cannot_break_out_of_the_file() {
+        let mut t = target("h");
+        t.user = "u\"\n  ProxyCommand evil".into();
+        assert!(openssh_command(&SshArgs::default(), &t).is_err());
+        let mut t = target("h");
+        t.key_path = Some("/k/id\nProxyCommand evil".into());
+        assert!(openssh_command(&SshArgs::default(), &t).is_err());
+        // a host that looks like an option stays inside quotes and the alias is what ssh gets on its command line
+        let c = openssh_command(&SshArgs::default(), &target("-oProxyCommand=evil")).unwrap();
+        assert!(c.config.contains("HostName \"-oProxyCommand=evil\""));
+        assert_eq!(c.args.last().unwrap(), TARGET_ALIAS);
+    }
+
+    #[test]
+    fn leftovers_of_a_crashed_run_are_cleared_at_start() {
+        let root = std::env::temp_dir().join(format!("d256-clearrun-{}", std::process::id()));
+        let dirs = crate::paths::DataDirs { root: root.clone() };
+        std::fs::create_dir_all(dirs.run()).unwrap();
+        std::fs::write(dirs.run().join("old.conf"), "x").unwrap();
+        std::fs::write(dirs.run().join("ap-1.sock"), "x").unwrap();
+        crate::paths::clear_run(&dirs).unwrap();
+        assert_eq!(std::fs::read_dir(dirs.run()).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_control_path_is_short_stable_and_unix_only() {
+        let a = control_path(Path::new("/d/cm"), "u", "h", 22);
+        if cfg!(windows) {
+            assert!(a.is_none());
+            return;
+        }
+        let a = a.unwrap();
+        assert_eq!(Some(a.clone()), control_path(Path::new("/d/cm"), "u", "h", 22));
+        assert_ne!(Some(a.clone()), control_path(Path::new("/d/cm"), "u", "h", 2222));
+        assert!(a.starts_with("/d/cm/") && a.ends_with(".sock") && a.len() < 40, "{a}");
+        assert!(control_path(Path::new("/with space"), "u", "h", 22).is_none());
+    }
+
+    #[test]
+    fn the_file_is_private_and_removed() {
+        let dir = std::env::temp_dir().join(format!("d256-sshconf-{}", std::process::id()));
+        let f = ConfFile::create(&dir, "x", false, false).unwrap();
+        let p = f.path().to_path_buf();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "x");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        drop(f);
+        assert!(!p.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -1,0 +1,5 @@
+# Profiling tools on top of the dev image (Stage 5 performance work): distribution packages only.
+FROM d256-rust-dev:local
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends linux-perf valgrind && rm -rf /var/lib/apt/lists/*
+USER dev

@@ -1,0 +1,5 @@
+# Windows build (x86_64-pc-windows-gnu, mingw-w64 from Debian packages): static C runtime and static libgcc/winpthread,
+# so that the .exe imports only system DLLs (kernel32, user32, gdi32, opengl32 ...).
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=-static", "-C", "link-arg=-static-libgcc"]

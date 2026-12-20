@@ -1,0 +1,4 @@
+# Test container for full-screen programs (Stage 5): the existing test sshd + htop vim mc tmux less nano. TEST ONLY, never a real server.
+FROM devcontainer-sshd-password:latest
+RUN apt-get update && apt-get install -y --no-install-recommends htop vim mc tmux less nano ncurses-term procps \
+    && rm -rf /var/lib/apt/lists/*

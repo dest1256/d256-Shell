@@ -1,0 +1,28 @@
+[package]
+name = "d256-core"
+description = "d256 Shell: data folder paths, models, readers/writers of the existing data formats, translations"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde_json = { workspace = true }
+serde = { workspace = true }
+argon2 = { workspace = true }
+base64ct = { workspace = true }
+chacha20poly1305 = { workspace = true }
+getrandom = { workspace = true }
+hmac = { workspace = true }
+sha1 = { workspace = true }
+sha2 = { workspace = true }
+zeroize = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+
+[lints]
+workspace = true

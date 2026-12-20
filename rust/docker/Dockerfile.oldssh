@@ -1,0 +1,9 @@
+# TEST only: an old OpenSSH client (Ubuntu 20.04: 8.2p1, Debian buster: 7.9p1) to check the "expect" mode and the generated
+# ssh_config against real old clients. tools/oldssh.sh copies its files into a volume; the dev container runs the old `ssh`
+# through the loader of that copy (nothing is installed in the dev image).
+ARG BASE=ubuntu:20.04
+FROM ${BASE}
+RUN if grep -q buster /etc/os-release; then \
+      sed -i 's|deb.debian.org|archive.debian.org|g; s|security.debian.org|archive.debian.org|g; /buster-updates/d' /etc/apt/sources.list; \
+      echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99archive; \
+    fi && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends openssh-client patchelf && rm -rf /var/lib/apt/lists/*

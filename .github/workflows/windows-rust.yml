@@ -1,0 +1,81 @@
+# Windows job of the Rust rewrite (Stage 5 d): the workspace tests and the real OpenSSH of Windows (ConPTY, the askpass pipe,
+# the expect mode, ssh -F with jump hosts, paths with spaces and Cyrillic). Actions are pinned by commit SHA, permissions are minimal.
+# The sshd of the job is a TEST server on the runner itself (127.0.0.1) with a throw-away user; it never touches a real server.
+name: windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: rust # the workspace is in rust/ (drop this line if the repository root is the workspace)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+        with:
+          workspaces: rust
+
+      - name: Lint
+        shell: bash # bash stops at the first failing command
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Tests of the whole workspace (tests that need the docker sshd containers skip themselves)
+        run: cargo test --locked --workspace -- --test-threads=1
+
+      - name: OpenSSH client version of the runner
+        run: ssh -V
+
+      - name: Test sshd (OpenSSH Server, throw-away user, key and password login)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+            Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+          }
+          # a random password for the test user; masked in the log, passed to the tests through the job environment only
+          $pw = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ }) + 'aA1!'
+          Write-Host "::add-mask::$pw"
+          net user d256test $pw /add | Out-Null
+          # the profile folder is created on the first login; make it now with the .ssh folder of the user
+          $home_ = 'C:\Users\d256test'
+          New-Item -ItemType Directory -Force "$home_\.ssh" | Out-Null
+          $key = Join-Path $env:RUNNER_TEMP 'd256test_key'
+          ssh-keygen -q -t ed25519 -N '""' -f $key
+          Copy-Item "$key.pub" "$home_\.ssh\authorized_keys"
+          icacls "$home_" /grant "d256test:(OI)(CI)F" /T | Out-Null
+          icacls "$home_\.ssh\authorized_keys" /inheritance:r /grant "d256test:F" "SYSTEM:F" "Administrators:F" | Out-Null
+          $cfg = 'C:\ProgramData\ssh\sshd_config'
+          if (-not (Test-Path $cfg)) { Start-Service sshd; Stop-Service sshd }
+          Add-Content $cfg "`nPasswordAuthentication yes`nPubkeyAuthentication yes`nAllowUsers d256test`n"
+          Set-Service sshd -StartupType Manual
+          Start-Service sshd
+          Get-Service sshd
+          "D256_WIN_SSH_USER=d256test" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "D256_WIN_SSH_PASS=$pw" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "D256_WIN_SSH_KEY=$key" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "D256SHELL_TEST_SSH=1" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Real OpenSSH on Windows (ConPTY, askpass pipe, expect, -F with hops, spaces and Cyrillic, no password in cmdline or env)
+        run: cargo test --locked -p d256-app --test windows_ssh -- --test-threads=1 --nocapture
+
+      - name: Supply chain
+        shell: bash
+        run: |
+          cargo install --locked cargo-deny cargo-audit
+          cargo deny check
+          cargo audit

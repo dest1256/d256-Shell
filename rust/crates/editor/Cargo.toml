@@ -1,0 +1,13 @@
+[package]
+name = "d256-editor"
+description = "d256 Shell: own text editor widget (ropey + highlighting)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

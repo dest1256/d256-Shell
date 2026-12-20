@@ -1,0 +1,41 @@
+[package]
+name = "d256-app"
+description = "d256 Shell (Rust): the application window"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "d256_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "d256shell"
+path = "src/main.rs"
+
+[dependencies]
+d256-core = { workspace = true }
+d256-ssh = { workspace = true }
+d256-term = { workspace = true }
+d256-theme = { workspace = true }
+eframe = { workspace = true }
+egui = { workspace = true }
+open = { workspace = true }
+
+# Screen-reader support only where it is used (Windows); on Linux accesskit would pull the unmaintained zbus stack.
+[target.'cfg(windows)'.dependencies]
+eframe = { workspace = true, features = ["accesskit"] }
+
+[dev-dependencies]
+hmac = { workspace = true }
+sha1 = { workspace = true }
+zeroize = { workspace = true }
+egui_kittest = { workspace = true }
+tokio = { workspace = true }
+
+[lints]
+workspace = true
