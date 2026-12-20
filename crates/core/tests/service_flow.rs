@@ -394,3 +394,49 @@ fn a_server_with_dash_j_reaches_the_closed_target_and_asks_for_the_jump_password
     assert_eq!(r["home"], "/home/tester");
     svc.call("disconnect", json!({"session_id": sid})).unwrap();
 }
+
+/// A jump host that is also a server of the vault is logged in with ITS saved credentials: the user answers host
+/// keys only, and the target's password never reaches the hop.
+#[test]
+fn a_jump_host_saved_in_the_vault_is_logged_in_with_its_own_password() {
+    need_servers!();
+    let svc = service("flow-jump-vault");
+    add_server(&svc, "sshd-jump", PASS);
+    let id = svc
+        .call(
+            "save_server",
+            json!({"name": "inner", "host": "sshd-inner", "port": 22, "username": USER,
+                   "password": "innerpass", "ssh_extra_args": "-J sshd-jump"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let failed = || log_count("sshd-jump", &["Failed password", "authentication failure"]);
+    let before = failed();
+    let h = connect_in_thread(&svc, json!({"server_id": id, "attempt": "jv"}));
+    let mut asked = Vec::new();
+    let t = Instant::now();
+    while !h.is_finished() && t.elapsed() < Duration::from_secs(30) {
+        for p in svc
+            .call("poll_prompts", json!({"attempt": "jv"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            asked.push(p["kind"].as_str().unwrap().to_string());
+            svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                .unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let r = h.join().unwrap().unwrap();
+    assert_eq!(
+        asked,
+        ["host_key", "host_key"],
+        "no password question: {asked:?}"
+    );
+    assert_eq!(failed(), before);
+    svc.call("disconnect", json!({"session_id": r["session_id"]}))
+        .unwrap();
+}

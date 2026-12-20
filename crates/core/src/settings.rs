@@ -264,6 +264,9 @@ impl Settings {
     /// Atomic save (tmp + rename) of exactly these settings, without looking at what the file holds now.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        if let Ok(old) = fs::read(path) {
+            keep_bad_copy(path, &old);
+        }
         write_file_atomic(path, &json)
     }
 
@@ -277,6 +280,7 @@ impl Settings {
         let base = to_map(base);
         let (disk_typed, disk_raw) = match fs::read(path) {
             Ok(b) => {
+                keep_bad_copy(path, &b);
                 let (s, _) = Self::parse_lenient(&b);
                 let raw = match serde_json::from_slice::<serde_json::Value>(&b) {
                     Ok(serde_json::Value::Object(o)) => o,
@@ -307,6 +311,23 @@ fn to_map(s: &Settings) -> serde_json::Map<String, serde_json::Value> {
         Ok(serde_json::Value::Object(o)) => o,
         _ => serde_json::Map::new(),
     }
+}
+
+/// A settings file that is not a JSON object is about to be overwritten: keep what it held as `<file>.bad`, so that
+/// a hand-edit gone wrong is not lost for good.
+fn keep_bad_copy(path: &Path, old: &[u8]) {
+    let bytes = old.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(old);
+    if old.is_empty()
+        || matches!(
+            serde_json::from_slice::<serde_json::Value>(bytes),
+            Ok(serde_json::Value::Object(_))
+        )
+    {
+        return;
+    }
+    let mut bad = path.as_os_str().to_owned();
+    bad.push(".bad");
+    let _ = fs::write(std::path::PathBuf::from(bad), old);
 }
 
 /// tmp + fsync + rename. The temporary name is unique to this process and thread: two writers never share it.
@@ -525,6 +546,155 @@ mod lenient_tests {
         assert!(s.restore_tabs && s.scrollback == 4000);
     }
 
+    /// The odd files of the old version's tests (the Rust rewrite's registry carried the same list): what is read from them
+    /// is always a valid, clamped, stable set of settings.
+    #[test]
+    fn fifteen_odd_files_give_valid_clamped_settings() {
+        use serde_json::json;
+        let many: Vec<String> = (0..100).map(|i| format!("k{i}")).collect();
+        let docs = [
+            json!({}),
+            json!({"font_size": 9999, "scrollback": 1, "cursor_style": "x", "right_click": "y", "wheel_mode": "z"}),
+            json!({"font_size": 1, "parallel_transfers": 99, "drag_out_limit_mb": 0, "editor_limit_mb": 1000, "auto_lock_minutes": 5000}),
+            json!({"monitor_interval_ms": 5}),
+            json!({"monitor_interval_ms": 10_000_000}),
+            json!({"monitor_interval_sec": 5}),
+            json!({"monitor_interval_sec": 5, "monitor_interval_ms": 250}),
+            json!({"clone_mode": "never", "tabs_position": "bottom", "language": "klingon"}),
+            json!({"clone_mode": "view", "tabs_position": "left", "language": "ru", "scheme": "nord", "app_theme": ""}),
+            json!({"monitor_col_target": "", "monitor_cols": {"": ["cpu"], "local": ["a", "", "b"]}}),
+            json!({"script_names": {"a": "  Name  ", "b": "   ", "c": "x".repeat(300)}, "script_links": ["a", " ", "a", "a", "b"]}),
+            json!({"shell_profiles": [{"id": "p", "program": "sh"}, {"id": "", "program": "x"}, {"id": "q", "program": "  "}]}),
+            json!({"saved_tabs": [{"kind": "ssh"}, 5, "x", {"kind": "sftp"}]}),
+            json!({"future_option": true, "font_size": 20, "auto_password": "expect", "check_updates": false}),
+            json!({"monitor_cols": {"local": many}, "paste_warn_lines": 10, "paste_warn_bytes": 100, "sftp_log": false, "icons": {"k": "v"}}),
+        ];
+        let mut all = Vec::new();
+        for doc in &docs {
+            let (s, _) = Settings::parse_lenient(doc.to_string().as_bytes());
+            assert_eq!(s.clone().sanitized(), s, "already sanitized: {doc}");
+            // writing it and reading it again changes nothing
+            let again = Settings::parse_lenient(&serde_json::to_vec(&s).unwrap()).0;
+            assert_eq!(again, s, "stable: {doc}");
+            all.push(s);
+        }
+        let get = |i: usize| &all[i];
+        assert_eq!(get(0), &Settings::default());
+        assert_eq!((get(1).font_size, get(1).scrollback), (48, 100));
+        assert_eq!(
+            (
+                get(1).cursor_style.as_str(),
+                get(1).right_click.as_str(),
+                get(1).wheel_mode.as_str()
+            ),
+            ("bar", "copy-paste", "arrows")
+        );
+        assert_eq!(
+            (
+                get(2).font_size,
+                get(2).parallel_transfers,
+                get(2).drag_out_limit_mb
+            ),
+            (6, 8, 1)
+        );
+        assert_eq!(
+            (get(2).editor_limit_mb, get(2).auto_lock_minutes),
+            (100, 1440)
+        );
+        assert_eq!(
+            (get(3).monitor_interval_ms, get(4).monitor_interval_ms),
+            (100, 60_000)
+        );
+        assert_eq!(get(5).monitor_interval_ms, 5000, "old seconds are migrated");
+        assert_eq!(
+            get(6).monitor_interval_ms,
+            250,
+            "milliseconds win over seconds"
+        );
+        assert_eq!(
+            (
+                get(7).clone_mode.as_str(),
+                get(7).tabs_position.as_str(),
+                get(7).language.as_str()
+            ),
+            ("ask", "top", "auto")
+        );
+        assert_eq!(
+            (
+                get(8).clone_mode.as_str(),
+                get(8).tabs_position.as_str(),
+                get(8).language.as_str(),
+                get(8).app_theme.as_str()
+            ),
+            ("view", "left", "ru", "dark")
+        );
+        assert_eq!(get(9).monitor_col_target, "auto");
+        assert_eq!(
+            get(9).monitor_cols.get("local").unwrap(),
+            &["a".to_string(), "b".to_string()]
+        );
+        assert!(!get(9).monitor_cols.contains_key(""));
+        assert_eq!(get(10).script_names.len(), 2, "a blank name is dropped");
+        assert_eq!(get(10).script_names["a"], "Name");
+        assert_eq!(get(10).script_names["c"].chars().count(), 100);
+        assert_eq!(get(11).shell_profiles.len(), 1);
+        assert_eq!(get(12).saved_tabs.len(), 2, "only objects are tabs");
+        assert_eq!((get(13).font_size, get(13).check_updates), (20, false));
+        assert_eq!(get(14).monitor_cols["local"].len(), 60);
+        assert_eq!(get(14).paste_warn_lines, 10);
+    }
+
+    /// A settings.json that is not valid JSON is kept as settings.json.bad when the next save overwrites it.
+    #[test]
+    fn a_broken_file_is_kept_as_bad_when_overwritten() {
+        for merged in [false, true] {
+            let d = tmp_dir(if merged { "bad-m" } else { "bad" });
+            let p = d.join("settings.json");
+            fs::write(&p, "{not json").unwrap();
+            let (s, problems) = Settings::load_report(&p);
+            assert_eq!((s.clone(), problems.len()), (Settings::default(), 1));
+            let mut mine = s.clone();
+            mine.font_size = 16;
+            if merged {
+                mine.save_merged(&p, &s).unwrap();
+            } else {
+                mine.save(&p).unwrap();
+            }
+            assert_eq!(
+                fs::read_to_string(d.join("settings.json.bad")).unwrap(),
+                "{not json"
+            );
+            assert_eq!(Settings::load(&p).font_size, 16);
+            // a good file is never copied
+            let _ = fs::remove_file(d.join("settings.json.bad"));
+            mine.font_size = 17;
+            mine.save_merged(&p, &mine.clone()).unwrap();
+            assert!(!d.join("settings.json.bad").exists());
+        }
+    }
+
+    /// A save waits for the lock another copy holds and gives up after the timeout, writing nothing.
+    #[test]
+    fn the_lock_is_waited_for_and_given_up_after_the_timeout() {
+        use std::time::{Duration, Instant};
+        let d = tmp_dir("lock");
+        let p = d.join("settings.json");
+        let held = crate::filelock::FileLock::acquire(&p, Duration::from_secs(1)).unwrap();
+        let e = crate::filelock::FileLock::acquire(&p, Duration::from_millis(300))
+            .err()
+            .unwrap();
+        assert_eq!(e.kind(), std::io::ErrorKind::TimedOut);
+        assert!(!p.exists(), "nothing was written without the lock");
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        let start = Instant::now();
+        let _again = crate::filelock::FileLock::acquire(&p, Duration::from_secs(5)).unwrap();
+        assert!(start.elapsed() >= Duration::from_millis(200), "it waited");
+        t.join().unwrap();
+    }
+
     fn tmp_dir(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("d256shell-set-{}-{}", name, std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -627,6 +797,11 @@ mod lenient_tests {
         for h in handles {
             h.join().unwrap();
         }
+        let names: Vec<String> = fs::read_dir(p.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(!names.iter().any(|n| n.ends_with(".tmp")), "{names:?}");
         let s = Settings::load(&p);
         assert_eq!(
             (

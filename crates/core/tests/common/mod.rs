@@ -51,6 +51,7 @@ pub fn params(host: &str, password: Option<&str>, known_hosts: &Path) -> Connect
         connect_timeout: Duration::from_secs(10),
         key: None,
         jumps: Vec::new(),
+        key_optional: false,
     }
 }
 

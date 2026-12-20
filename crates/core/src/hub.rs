@@ -136,6 +136,21 @@ pub struct ConnectArgs {
     pub key_passphrase: Option<String>,
     /// The key kept in the vault (used instead of `key_path`).
     pub key_data: Option<String>,
+    /// What the vault saved for the jump hosts of `extra_args` that are servers of its own (the hop is then logged in
+    /// with ITS credentials).
+    pub jump_creds: Vec<JumpCred>,
+}
+
+/// Saved credentials of a server that is also used as a jump host.
+#[derive(Clone)]
+pub struct JumpCred {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub password: Option<String>,
+    pub key_path: Option<String>,
+    pub key_data: Option<String>,
+    pub key_passphrase: Option<String>,
 }
 
 pub struct ConnectOk {
@@ -307,16 +322,62 @@ impl Hub {
             .lock()
             .expect("lock")
             .insert(a.attempt.clone(), notify.clone());
+        let target_key = match (&a.key_data, &a.key_path) {
+            (Some(d), _) => Some(crate::sftp::KeyAuth {
+                path: String::new(),
+                passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
+                data: Some(d.clone()),
+            }),
+            (None, Some(path)) => Some(crate::sftp::KeyAuth {
+                path: path.clone(),
+                passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
+                data: None,
+            }),
+            _ => None,
+        };
         let jumps = crate::terminal::args::jump_hops(&a.extra_args)
             .map_err(|e| api_err("invalid", &e.0))?
             .into_iter()
-            .map(|j| crate::sftp::JumpHop {
-                username: j.user.unwrap_or_else(|| default_user(&a.username)),
-                host: j.host,
-                port: j.port,
+            .map(|j| {
+                // a hop that is a server of the vault is logged in with its own credentials; any other hop with the
+                // key of the target (then it asks the user for a password): never with the target's password
+                let own = a.jump_creds.iter().find(|c| {
+                    c.host.eq_ignore_ascii_case(&j.host)
+                        && c.port == j.port
+                        && j.user.as_ref().is_none_or(|u| *u == c.username)
+                });
+                match own {
+                    Some(c) => crate::sftp::JumpHop {
+                        username: c.username.clone(),
+                        host: j.host,
+                        port: j.port,
+                        password: c.password.clone().filter(|p| !p.is_empty()),
+                        key: match (&c.key_data, &c.key_path) {
+                            (Some(d), _) => Some(crate::sftp::KeyAuth {
+                                path: String::new(),
+                                passphrase: c.key_passphrase.clone().filter(|p| !p.is_empty()),
+                                data: Some(d.clone()),
+                            }),
+                            (None, Some(path)) => Some(crate::sftp::KeyAuth {
+                                path: path.clone(),
+                                passphrase: c.key_passphrase.clone().filter(|p| !p.is_empty()),
+                                data: None,
+                            }),
+                            _ => None,
+                        },
+                    },
+                    None => crate::sftp::JumpHop {
+                        username: j.user.unwrap_or_else(|| default_user(&a.username)),
+                        host: j.host,
+                        port: j.port,
+                        password: None,
+                        key: target_key.clone(),
+                    },
+                }
             })
             .collect();
         let params = ConnectParams {
+            key_optional: false,
             jumps,
             host: a.host.clone(),
             port: a.port,

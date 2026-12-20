@@ -61,15 +61,27 @@ pub struct ConnectParams {
     pub key: Option<KeyAuth>,
     /// Jump hosts (`-J`), first to last. Empty = a direct connection.
     pub jumps: Vec<JumpHop>,
+    /// The key above may be refused without ending the attempt: the next methods (password, keyboard-interactive) follow.
+    /// Used for a jump host with the key of the target, which that host may not know.
+    pub key_optional: bool,
 }
 
-/// One jump host. It is logged in with a password or keyboard-interactive answer typed by the user (never with the
-/// saved password of the target).
-#[derive(Debug, Clone)]
+/// One jump host. Login order: none, a key, a password, keyboard-interactive. The key and the password are the ones
+/// saved for this very host in the vault, else the key of the target (a hop that does not accept it asks the user for a
+/// password); the saved password of the TARGET is never sent to a hop.
+#[derive(Clone)]
 pub struct JumpHop {
     pub host: String,
     pub port: u16,
     pub username: String,
+    pub password: Option<String>,
+    pub key: Option<KeyAuth>,
+}
+
+impl std::fmt::Debug for JumpHop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "JumpHop({}@{}:{})", self.username, self.host, self.port)
+    }
 }
 
 trait Io: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send {}
@@ -404,11 +416,12 @@ impl SftpConnection {
                 host: hop.host.clone(),
                 port: hop.port,
                 username: hop.username.clone(),
-                password: None,
+                password: hop.password.clone(),
                 known_hosts: p.known_hosts.clone(),
                 connect_timeout: p.connect_timeout,
-                key: None,
+                key: hop.key.clone(),
                 jumps: Vec::new(),
+                key_optional: true,
             };
             authenticate(&mut h, &hop_params, &interaction, &hop_waiting)
                 .await
@@ -760,8 +773,9 @@ async fn authenticate(
 
     // Private key first (when configured). The password policy below is unchanged: it applies only to what the
     // server still offers after the key (a key rejected for good, with no saved password, is reported as such).
-    if let Some(k) = &p.key {
-        if !methods.contains(&MethodKind::PublicKey) {
+    let key_usable = methods.contains(&MethodKind::PublicKey);
+    if let Some(k) = p.key.as_ref().filter(|_| key_usable || !p.key_optional) {
+        if !key_usable {
             return Err(ConnectError::KeyError(
                 "The server does not accept key login (the publickey method is disabled).".into(),
             ));
@@ -787,7 +801,7 @@ async fn authenticate(
                 partial_success,
             } => {
                 // key + second factor ("partial success") or a saved password as fallback: go on, otherwise stop here
-                if !(partial_success || p.password.is_some()) {
+                if !(partial_success || p.password.is_some() || p.key_optional) {
                     return Err(ConnectError::KeyRejected);
                 }
                 methods = remaining_methods;

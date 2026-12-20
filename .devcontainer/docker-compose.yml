@@ -89,9 +89,10 @@ services:
   # container cannot reach it except through the jump host. The inner server has its own password.
   sshd-jump:
     build: { context: ../test-server }
-    environment: { MODE: password, LOG_NAME: sshd-jump }
+    environment: { MODE: jumpkey, LOG_NAME: sshd-jump }
     networks: [default, jumpnet]
-    volumes: ["sshlogs:/var/log/sshtest"]
+    volumes: ["sshlogs:/var/log/sshtest", "testkeys:/testkeys:ro"]
+    depends_on: [sshd-key]
   sshd-inner:
     build: { context: ../test-server }
     environment: { MODE: password, LOG_NAME: sshd-inner, TESTER_PASS: innerpass }

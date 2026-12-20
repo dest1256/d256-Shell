@@ -1,6 +1,7 @@
 #!/bin/bash
 # Lint: core (+ integration tests) on Linux, the Tauri app on the Windows target (GTK deps intentionally absent).
 cd "$(dirname "$0")/.."
+. scripts/env.sh
 noise='^ *Compiling\|^ *Checking\|^ *Downloaded\|^ *Downloading\|LNK4099\|failed to load reference'
 rc=0
 cargo fmt --all --check || rc=1

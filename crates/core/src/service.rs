@@ -949,6 +949,34 @@ impl Service {
         let password = override_pw
             .clone()
             .or(if saved.is_empty() { None } else { Some(saved) });
+        // jump hosts (-J) that are servers of the vault: their own saved credentials
+        let jump_creds: Vec<crate::hub::JumpCred> =
+            match crate::terminal::args::jump_hops(&extra_args) {
+                Ok(hops) if !hops.is_empty() => self
+                    .with_vault(|v| {
+                        Ok(v.data
+                            .servers
+                            .iter()
+                            .filter(|x| {
+                                hops.iter().any(|h| {
+                                    h.host.eq_ignore_ascii_case(&x.host) && h.port == x.port
+                                })
+                            })
+                            .map(|x| crate::hub::JumpCred {
+                                host: x.host.clone(),
+                                port: x.port,
+                                username: x.username.clone(),
+                                password: Some(x.password.clone()).filter(|p| !p.is_empty()),
+                                key_path: x.key_path.clone().filter(|p| !p.is_empty()),
+                                key_data: Some(x.key_data.clone()).filter(|d| !d.is_empty()),
+                                key_passphrase: Some(x.key_passphrase.clone())
+                                    .filter(|p| !p.is_empty()),
+                            })
+                            .collect())
+                    })
+                    .unwrap_or_default(),
+                _ => Vec::new(),
+            };
         let ok = self.hub.connect(ConnectArgs {
             attempt,
             server_id: server_id.clone(),
@@ -961,6 +989,7 @@ impl Service {
             key_path,
             key_passphrase,
             key_data,
+            jump_creds,
         })?;
         let (session_id, home) = (ok.session_id.clone(), ok.home.clone());
         if flag("save_password") {

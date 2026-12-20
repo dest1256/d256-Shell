@@ -12,3 +12,9 @@ User `tester` / password `testpass`; `otheruser` / `otherpass` (owner of the fil
 Test zone: `/home/tester/zone`; reference for the deletion check: `/protected` (+ `/protected.sha256`).
 Host keys are generated when the container starts and change when it is recreated.
 Do not connect these servers to anything except the tests. A stub without posix-rename will be added in stage 5.
+
+## State between runs
+The containers are long-lived. Anything that writes into the home of `tester` stays: the Rust rewrite's screenshot
+capture (`rust/parity/capture`) adds `~/.hushlogin` and `~/.bash_aliases`, which make the terminal tests fail (no
+coloured prompt, no "Last login" greeting). `bash scripts/reset-sshd-state.sh` (host) removes them; the entrypoint
+also does it at every container start.

@@ -1,6 +1,7 @@
 #!/bin/bash
 # Full local gate (dev container): lint, unit tests, integration tests, e2e, audit.
 cd "$(dirname "$0")/.."
+. scripts/env.sh
 rc=0
 noise='^ *Compiling\|^ *Checking\|^ *Downloaded\|^ *Downloading'
 

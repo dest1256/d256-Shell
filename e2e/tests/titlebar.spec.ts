@@ -38,7 +38,8 @@ async function openTabs(page: Page, n: number, theme: string, activeIndex: numbe
 
 interface Geo {
   brandLines: number;
-  brandW: number;
+  brandNoWrap: boolean;
+  brandFits: boolean;
   captionLeft: number;
   captionRight: number;
   win: number;
@@ -80,7 +81,8 @@ const geo = (page: Page): Promise<Geo> =>
     };
     return {
       brandLines: Math.round(r(span)!.height / lh),
-      brandW: r(q('.brand'))!.width,
+      brandNoWrap: getComputedStyle(span).whiteSpace === 'nowrap',
+      brandFits: r(q('.brand'))!.width >= span.scrollWidth + 4,
       captionLeft: caption.left,
       captionRight: caption.right,
       win: window.innerWidth,
@@ -119,8 +121,9 @@ for (const theme of ['dark', 'light']) {
         if (!CHECK) return;
         let g = await geo(page);
         expect(g.brandLines, 'the logo is on one line').toBe(1);
-        // the width depends on the fonts of the machine (Segoe UI on Windows, Noto Sans in the container): the text must just not be clipped
-        expect(g.brandW, 'the logo keeps its width').toBeGreaterThan(90);
+        // independent of the fonts of the machine: one line high, never wrapped, never squeezed below its text
+        expect(g.brandNoWrap, 'the logo never wraps').toBe(true);
+        expect(g.brandFits, 'the logo keeps the width of its text').toBe(true);
         expect(g.captionRight, 'the caption buttons are inside the window').toBeLessThanOrEqual(g.win + 0.5);
         expect(g.tabsRight, 'no tab goes under the caption buttons').toBeLessThanOrEqual(g.captionLeft + 0.5);
         expect(g.strip.right, 'the strip stops before the caption buttons').toBeLessThanOrEqual(g.captionLeft + 0.5);

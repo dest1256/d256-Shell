@@ -13,6 +13,8 @@ fn hop(host: &str) -> JumpHop {
         host: host.into(),
         port: 22,
         username: USER.into(),
+        password: None,
+        key: None,
     }
 }
 
@@ -146,4 +148,66 @@ async fn a_changed_host_key_of_the_target_behind_the_jump_host_is_refused() {
         "{:?}",
         r.err()
     );
+}
+
+fn key(path: &str) -> d256shell_core::sftp::KeyAuth {
+    d256shell_core::sftp::KeyAuth {
+        path: path.into(),
+        passphrase: None,
+        data: None,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hop_is_logged_in_with_a_key_without_any_question_but_the_host_key() {
+    need_servers!();
+    let d = tmp("jump-key");
+    let (i, calls) = interaction(true, |p| panic!("no password may be asked: {}", p.text));
+    let mut p = params("sshd-inner", Some(INNER_PASS), &d.join("known_hosts"));
+    let mut h = hop("sshd-jump");
+    h.key = Some(key("/testkeys/id_ed25519"));
+    p.jumps = vec![h];
+    let accepted = || log_count("sshd-jump", &["Accepted publickey for tester"]);
+    let before = accepted();
+    let c = SftpConnection::connect(p, i)
+        .await
+        .expect("key login on the hop");
+    assert!(calls.prompts.lock().unwrap().is_empty());
+    assert_eq!(accepted(), before + 1, "the hop saw a key login");
+    assert_eq!(c.home, "/home/tester");
+    c.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_key_the_hop_does_not_know_falls_through_to_the_password_question() {
+    need_servers!();
+    let d = tmp("jump-key-unknown");
+    // the key of the target, which the jump host does not accept: then the user is asked for the hop's password
+    let (i, calls) = interaction(true, |p| {
+        assert!(p.text.contains("sshd-jump"), "{}", p.text);
+        Some(PASS.into())
+    });
+    let mut p = params("sshd-inner", Some(INNER_PASS), &d.join("known_hosts"));
+    let mut h = hop("sshd-jump");
+    h.key = Some(key("/testkeys/id_other"));
+    p.jumps = vec![h];
+    let c = SftpConnection::connect(p, i)
+        .await
+        .expect("password after a refused key");
+    assert_eq!(calls.prompts.lock().unwrap().len(), 1);
+    c.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_saved_password_of_the_hop_itself_is_used_silently() {
+    need_servers!();
+    let d = tmp("jump-hop-pw");
+    let (i, calls) = interaction(true, |p| panic!("no question expected: {}", p.text));
+    let mut p = params("sshd-inner", Some(INNER_PASS), &d.join("known_hosts"));
+    let mut h = hop("sshd-jump");
+    h.password = Some(PASS.into());
+    p.jumps = vec![h];
+    let c = SftpConnection::connect(p, i).await.unwrap();
+    assert!(calls.prompts.lock().unwrap().is_empty());
+    c.close().await;
 }

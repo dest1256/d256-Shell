@@ -11,6 +11,8 @@ useradd -m -s /bin/bash otheruser 2>/dev/null || true
 echo 'otheruser:otherpass' | chpasswd
 
 H=/home/tester
+# the terminal tests expect the stock coloured prompt and the "Last login" greeting
+rm -f "$H/.hushlogin" "$H/.bash_aliases"
 mkdir -p "$H/zone/dir with spaces" "$H/zone/ro_dir" "$H/zone/empty" /protected
 echo hi > "$H/zone/file with spaces.txt"; echo hi > "$H/zone/юникод-файл.txt"
 echo hi > "$H/zone/-dash.txt"; echo hi > "$H/zone/it's \$weird *name.txt"
@@ -65,6 +67,15 @@ UsePAM no" >> $C
     # the dev container runs as uid 1000: ssh refuses keys that belong to somebody else or are readable by others
     chown -R 1000:1000 /testkeys && chmod 600 /testkeys/id_* && chmod 644 /testkeys/*.pub
     cd / ;;
+  jumpkey)
+    # the jump host of the -J tests: password AND the test keys of sshd-key (read from the shared /testkeys volume at
+    # every login, so a restart of sshd-key does not leave this server with old keys)
+    sed -i 's/PubkeyAuthentication no/PubkeyAuthentication yes/' $C
+    echo "PasswordAuthentication yes
+KbdInteractiveAuthentication no
+UsePAM no
+StrictModes no
+AuthorizedKeysFile /testkeys/id_ed25519.pub /testkeys/id_rsa.pub" >> $C ;;
   kbdint) echo "PasswordAuthentication no
 KbdInteractiveAuthentication yes
 UsePAM yes" >> $C ;;

@@ -2,6 +2,7 @@
 # Build UI + devbridge, then run Playwright e2e (dev container).
 set -e
 cd "$(dirname "$0")/.."
+. scripts/env.sh
 (cd ui && npm ci --silent && npm run build)
 cargo build --locked -p d256shell-devbridge
 cd e2e
