@@ -276,7 +276,7 @@ mod tab_shots {
     use d256_ssh::openssh::EnginePref;
     use d256_ssh::{AuthPrompt, HostKeyInfo};
     use d256_theme::{ThemeChoice, Tokens};
-    use egui_kittest::{Harness, kittest::Queryable};
+    use egui_kittest::Harness;
     use std::sync::Arc;
 
     fn server(name: &str) -> Server {
