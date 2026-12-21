@@ -303,14 +303,13 @@ pub static DEFS: &[Def] = &[
             Section::Connection,
         )
     },
-    // Which client carries SFTP of the file panel and the monitor (also in settings.v2.json). In this version Automatic
-    // means the built-in client for both.
+    // Which client carries SFTP of the file panel and the monitor (also in settings.v2.json).
     Def {
         scopes: Scopes::ALL,
         store: Store::V2,
         apply: Apply::NewSessions,
         keywords: &["sftp", "files", "openssh", "russh", "built-in", "engine", "client"],
-        hint: "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.",
+        hint: "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH starts its own ssh process for the files.",
         ..row(
             "sftp_engine",
             Kind::Enum(&["auto", "openssh", "builtin"]),
@@ -324,12 +323,42 @@ pub static DEFS: &[Def] = &[
         store: Store::V2,
         apply: Apply::NewSessions,
         keywords: &["monitor", "openssh", "russh", "built-in", "engine", "client"],
-        hint: "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.",
+        hint: "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.",
         ..row(
             "monitor_engine",
             Kind::Enum(&["auto", "openssh", "builtin"]),
             Dv::Str("auto"),
             "Monitor engine",
+            Section::Connection,
+        )
+    },
+    // Where the system ssh is used: one login for all of a session's processes, and arguments for all of them.
+    Def {
+        scopes: Scopes::GLOBAL,
+        store: Store::V2,
+        apply: Apply::NewSessions,
+        keywords: &["ssh", "openssh", "controlmaster", "multiplex", "login", "share"],
+        hint: "Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.",
+        ..row(
+            "ssh_multiplex",
+            Kind::Bool,
+            Dv::Bool(true),
+            "One login for the system ssh of a session",
+            Section::Connection,
+        )
+    },
+    Def {
+        scopes: Scopes::GLOBAL,
+        store: Store::V2,
+        apply: Apply::NewSessions,
+        export: false,
+        keywords: &["ssh", "openssh", "arguments", "options", "-o"],
+        hint: "Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).",
+        ..row(
+            "ssh_args",
+            text(1000),
+            Dv::Str(""),
+            "Arbitrary OpenSSH arguments",
             Section::Connection,
         )
     },

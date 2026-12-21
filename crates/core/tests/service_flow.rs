@@ -22,6 +22,13 @@ fn service(name: &str) -> Arc<Service> {
     );
     svc.call("create_vault", json!({"master": "long-enough-pw"}))
         .unwrap();
+    // these scenarios are the dialogs of the built-in client; this test binary is not the askpass helper that a system
+    // ssh process would need (the OpenSSH paths are tested in the devbridge terminal tests)
+    svc.call(
+        "set_settings",
+        json!({"sftp_engine": "builtin", "monitor_engine": "builtin", "terminal_engine": "builtin"}),
+    )
+    .unwrap();
     Arc::new(svc)
 }
 

@@ -65,6 +65,22 @@ pub fn find_ssh(configured: &str, data_openssh_dir: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
+/// The ssh of Git for Windows / MSYS2 / Cygwin: it works with a PTY of its own kind and with POSIX paths, so it is
+/// never picked automatically (only when the user names it in the settings).
+pub fn is_msys_ssh(path: &Path) -> bool {
+    let p = path.to_string_lossy().to_lowercase().replace('\\', "/");
+    [
+        "/git/usr/bin/",
+        "/git/bin/",
+        "/git/mingw",
+        "/msys",
+        "/cygwin",
+        "/mingw",
+    ]
+    .iter()
+    .any(|k| p.contains(k))
+}
+
 /// Run `ssh -V` (no console window on Windows) and parse it.
 pub fn detect(ssh: &Path) -> Result<SshVersion, String> {
     let mut cmd = std::process::Command::new(ssh);
@@ -144,5 +160,25 @@ mod tests {
             Some(fake)
         );
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_search_order_is_the_setting_then_the_portable_openssh_in_the_data_folder_then_the_system(
+    ) {
+        let root = std::env::temp_dir().join(format!("d256shell-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (data, other) = (root.join("OpenSSH"), root.join("other"));
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let (a, b) = (data.join(exe_name()), other.join(exe_name()));
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "x").unwrap();
+        // nothing configured: the portable copy beats whatever the system has
+        assert_eq!(find_ssh("", &data), Some(a.clone()));
+        // a path in the settings beats the portable copy
+        assert_eq!(find_ssh(&b.to_string_lossy(), &data), Some(b.clone()));
+        // a configured path that does not exist is skipped, the portable copy is next
+        assert_eq!(find_ssh("/no/such/ssh", &data), Some(a));
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -319,6 +319,24 @@ pub fn build_args(t: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, Args
     Ok(a)
 }
 
+/// Set `-o Name=value` options of an argument list built by [`build_args`]: an option that is there gets the new
+/// value, others are inserted in front (OpenSSH uses the FIRST value it sees).
+pub fn set_options(args: &mut Vec<String>, opts: &[(&str, &str)]) {
+    for (name, value) in opts {
+        let prefix = format!("{}=", name.to_lowercase());
+        let pos = args
+            .windows(2)
+            .position(|w| w[0] == "-o" && w[1].to_lowercase().starts_with(&prefix));
+        match pos {
+            Some(i) => args[i + 1] = format!("{name}={value}"),
+            None => {
+                args.insert(2.min(args.len()), "-o".into());
+                args.insert(3.min(args.len()), format!("{name}={value}"));
+            }
+        }
+    }
+}
+
 /// The same options for `ssh -s … host sftp`: the SFTP subsystem on stdin/stdout, no terminal.
 pub fn build_sftp_args(t: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, ArgsError> {
     let mut a = build_args(t, known_hosts)?;

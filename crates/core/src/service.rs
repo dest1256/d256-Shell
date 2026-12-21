@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Mutex;
 
+mod engines;
 mod folders;
 mod layers;
 mod local;
@@ -210,6 +211,11 @@ impl Service {
         self
     }
 
+    /// The folders of the program's data.
+    pub fn dirs(&self) -> &DataDirs {
+        &self.dirs
+    }
+
     fn settings_snapshot(&self) -> Settings {
         self.settings.lock().expect("lock").clone()
     }
@@ -229,38 +235,6 @@ impl Service {
         })?;
         let v = ssh::detect(&path).map_err(|m| ApiError::new("ssh_failed", m))?;
         Ok((path, v))
-    }
-
-    /// Which components run through a system `ssh` process: the file panel (`Some`: yes) and the monitor.
-    /// Automatic is the built-in client in this version.
-    fn component_engines(
-        &self,
-        server_id: Option<&str>,
-    ) -> Result<crate::hub::ComponentEngines, ApiError> {
-        let sftp = self.engine_for("sftp_engine", server_id);
-        let mon = self.engine_for("monitor_engine", server_id);
-        if sftp != "openssh" && mon != "openssh" {
-            return Ok((None, None));
-        }
-        let resolved = self.resolve_ssh();
-        let ctx = |r: &Result<(std::path::PathBuf, ssh::SshVersion), ApiError>| {
-            r.as_ref()
-                .map(|(program, v)| crate::hub::OpenSshCtx {
-                    program: program.clone(),
-                    known_hosts: self.dirs.known_hosts(),
-                    askpass_exe: self.askpass_exe.clone(),
-                    staging: self.dirs.staging(),
-                    askpass_ok: v.supports_askpass_force(),
-                })
-                .map_err(|e| e.message.clone())
-        };
-        let c = ctx(&resolved);
-        let sftp_ctx = if sftp == "openssh" {
-            Some(c.clone().map_err(|m| ApiError::new("ssh_not_found", m))?)
-        } else {
-            None
-        };
-        Ok((sftp_ctx, (mon == "openssh").then_some(c)))
     }
 
     /// Effective automatic password mode for this ssh version.
@@ -309,27 +283,19 @@ impl Service {
                 .unwrap_or(d)
                 .clamp(1, 1000) as u16
         };
-        let want = self.terminal_engine_for(self.hub.session_server_id(sid).as_deref());
-        let ssh = self.resolve_ssh();
-        let (engine, program, mode, version_raw) = match (want.as_str(), ssh) {
-            ("builtin", _) => (
+        let plan = self.plan_engines(self.hub.session_server_id(sid).as_deref());
+        let (engine, program, mode, version_raw) = match (plan.terminal, plan.ssh) {
+            (Engine::Builtin, _) => (
                 Engine::Builtin,
                 std::path::PathBuf::new(),
                 PasswordMode::Off,
                 String::new(),
             ),
-            ("openssh", Err(e)) => return Err(e),
-            (_, Ok((program, version))) => {
+            (Engine::OpenSsh, Err(e)) => return Err(e),
+            (Engine::OpenSsh, Ok((program, version))) => {
                 let mode = self.effective_mode(&version);
                 (Engine::OpenSsh, program, mode, version.raw.clone())
             }
-            // Automatic and no OpenSSH on this computer: the built-in client
-            (_, Err(_)) => (
-                Engine::Builtin,
-                std::path::PathBuf::new(),
-                PasswordMode::Off,
-                String::new(),
-            ),
         };
         let ctx = TermContext {
             engine,
@@ -338,6 +304,7 @@ impl Service {
             known_hosts: self.dirs.known_hosts(),
             askpass_exe: self.askpass_exe.clone(),
             staging: self.dirs.staging(),
+            global_extra: plan.extra.clone(),
         };
         let term_id = self
             .hub
@@ -642,6 +609,7 @@ impl Service {
             "settings_import_preview" => self.settings_import_preview(&params),
             "settings_import_apply" => self.settings_import_apply(&params),
             "ssh_info" => Ok(self.ssh_info()),
+            "engines_for" => Ok(self.engines_json(params.get("server_id").and_then(Value::as_str))),
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
             "local_monitor_sample" => Ok(self.local_monitor_sample(&params)),
@@ -1056,8 +1024,12 @@ impl Service {
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
-        let (sftp_ssh, monitor_via) = self.component_engines(server_id.as_deref())?;
+        let plan = self.plan_engines(server_id.as_deref());
+        let (sftp_ssh, monitor_via) = self.component_ctx(&plan)?;
+        let interactive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ok = self.hub.connect(ConnectArgs {
+            builtin_needed: plan.builtin_needed(),
+            interactive: interactive.clone(),
             sftp_ssh,
             monitor_via,
             attempt,
@@ -1086,12 +1058,17 @@ impl Service {
                 });
             }
         }
+        if let Some(id) = &server_id {
+            // the answer to “does it ask for a code?” is learned from every login and forgotten when it stops
+            self.note_asks_for_code(id, interactive.load(std::sync::atomic::Ordering::SeqCst));
+        }
         if flag("test_only") {
             self.hub.disconnect(&session_id);
         }
         Ok(json!({
             "session_id": session_id, "home": home, "sftp_error": ok.sftp_error,
             "sftp_engine": ok.sftp_engine, "monitor_engine": ok.monitor_engine,
+            "engine_notes": plan.notes,
             "name": name, "host": host, "port": port, "username": user,
         }))
     }

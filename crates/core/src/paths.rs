@@ -40,6 +40,9 @@ impl DataDirs {
     pub fn vault_bak(&self) -> PathBuf {
         self.root.join("vault.bin.bak")
     }
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
     pub fn known_hosts(&self) -> PathBuf {
         self.root.join("known_hosts")
     }
@@ -49,6 +52,10 @@ impl DataDirs {
     /// Overrides of folders and hosts (stage C). The old version never opens this file.
     pub fn settings_v2(&self) -> PathBuf {
         self.root.join("settings.v2.json")
+    }
+    /// What the program learned about servers (stage D3: “asks for a code”). The old version never opens it.
+    pub fn hints(&self) -> PathBuf {
+        self.root.join("connection-hints.json")
     }
     pub fn webview(&self) -> PathBuf {
         self.root.join("webview")

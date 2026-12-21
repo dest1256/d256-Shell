@@ -132,6 +132,44 @@ pub struct OpenSshCtx {
     pub staging: PathBuf,
     /// ssh understands SSH_ASKPASS_REQUIRE (8.4+); older clients are refused for SFTP in this version.
     pub askpass_ok: bool,
+    /// Folder for the control sockets of connection sharing (Unix); `None`: every process logs in by itself.
+    pub multiplex: Option<PathBuf>,
+    /// Part of the socket name, one per session: two sessions (two servers of the vault with different credentials
+    /// for the same host) never ride on each other's login.
+    pub mux_token: String,
+    /// Arguments of the setting “arbitrary OpenSSH arguments”, added to every ssh process (validated like the
+    /// per-server ones).
+    pub global_extra: String,
+}
+
+impl OpenSshCtx {
+    /// `extra` of the server and the general arguments together.
+    fn extra_with_global(&self, extra: &str) -> String {
+        format!("{} {}", self.global_extra.trim(), extra.trim())
+            .trim()
+            .to_owned()
+    }
+
+    /// Options common to all ssh processes of the program.
+    fn apply(&self, args: &mut Vec<String>) {
+        apply_multiplex(args, &self.multiplex, &self.mux_token);
+    }
+}
+
+/// Connection sharing: the first ssh process of a server becomes the master that stays 10 seconds after the last
+/// user, the others of the same user, host and port ride on it without a login of their own.
+fn apply_multiplex(args: &mut Vec<String>, dir: &Option<PathBuf>, token: &str) {
+    if let Some(dir) = dir {
+        let path = format!("{}/{token}-%C", dir.to_string_lossy());
+        crate::terminal::args::set_options(
+            args,
+            &[
+                ("ControlPersist", "10"),
+                ("ControlPath", &path),
+                ("ControlMaster", "auto"),
+            ],
+        );
+    }
 }
 
 /// How the monitor of a session gets its data: over the file connection (built-in) or a process of its own.
@@ -172,6 +210,11 @@ pub struct ConnectArgs {
     pub sftp_ssh: Option<OpenSshCtx>,
     /// `Some(Ok)`: the monitor runs through a process of its own; `Some(Err)`: it was asked for but ssh is unusable.
     pub monitor_via: MonitorVia,
+    /// A component needs the built-in client (terminal, files or monitor): only then a login with it is made at
+    /// all. When every component runs through the system ssh, the session has no built-in connection.
+    pub builtin_needed: bool,
+    /// Set when the login asked the user for something that is not a password (a 2FA code…).
+    pub interactive: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The login data of a session as `ssh` needs it.
@@ -184,6 +227,56 @@ struct ProcTarget<'a> {
     key_data: Option<&'a str>,
     password: Option<String>,
     passphrase: Option<String>,
+}
+
+/// What ssh writes when it stops (stderr) → the error the user should see when ssh IS the login.
+fn classify_ssh_failure(text: &str, saved_password: bool, has_key: bool) -> ConnectError {
+    let l = text.to_lowercase();
+    if l.contains("permission denied") && has_key && !saved_password {
+        ConnectError::KeyRejected
+    } else if l.contains("permission denied") {
+        ConnectError::AuthFailed {
+            saved_password_used: saved_password,
+        }
+    } else if l.contains("host key verification failed") {
+        ConnectError::HostKeyRejected
+    } else if l.contains("remote host identification has changed") {
+        ConnectError::Protocol(text.to_owned())
+    } else if [
+        "could not resolve",
+        "connection refused",
+        "timed out",
+        "no route",
+        "network is unreachable",
+        "connection reset",
+    ]
+    .iter()
+    .any(|k| l.contains(k))
+    {
+        ConnectError::Network(text.to_owned())
+    } else if l.contains("subsystem") || l.contains("sftp") {
+        ConnectError::SftpUnavailable(text.to_owned())
+    } else if text.trim().is_empty() {
+        ConnectError::Protocol("ssh ended without a message.".into())
+    } else {
+        ConnectError::Protocol(text.to_owned())
+    }
+}
+
+/// Key type and fingerprint out of ssh's “The authenticity of host … ECDSA key fingerprint is SHA256:…”.
+fn parse_host_key_question(text: &str) -> (String, String) {
+    let fp = text
+        .split_whitespace()
+        .find(|w| w.starts_with("SHA256:") || w.starts_with("MD5:"))
+        .map(|w| w.trim_end_matches(['.', ',', ')', '?']).to_owned())
+        .unwrap_or_default();
+    let kt = text
+        .split_whitespace()
+        .zip(text.split_whitespace().skip(1))
+        .find(|(_, b)| b.eq_ignore_ascii_case("key"))
+        .map(|(a, _)| a.to_lowercase())
+        .unwrap_or_default();
+    (kt, fp)
 }
 
 fn engine_name(openssh: bool) -> &'static str {
@@ -258,6 +351,8 @@ pub struct TermContext {
     pub askpass_exe: PathBuf,
     /// The staging folder of the program: a key kept in the vault gets its private copy there while the terminal is open.
     pub staging: PathBuf,
+    /// The general ssh arguments (setting “Arbitrary OpenSSH arguments”).
+    pub global_extra: String,
 }
 
 /// Removes the folder with a staged copy of a key unless it was handed over to the terminal entry.
@@ -364,7 +459,11 @@ impl Hub {
         }
     }
 
-    fn interaction(&self, attempt: &str) -> Arc<Interaction> {
+    fn interaction(
+        &self,
+        attempt: &str,
+        interactive: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Arc<Interaction> {
         let (p1, a1) = (self.prompts.clone(), attempt.to_string());
         let (p2, a2) = (self.prompts.clone(), attempt.to_string());
         Arc::new(Interaction {
@@ -380,7 +479,11 @@ impl Hub {
             }),
             prompt: Box::new(move |pr: AuthPrompt| -> BoxFut<Option<String>> {
                 let (p, a) = (p2.clone(), a2.clone());
+                let flag = interactive.clone();
                 Box::pin(async move {
+                    if pr.kind == PromptKind::Other {
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                     let view = json!({
                         "kind": "input", "text": pr.text, "echo": pr.echo,
                         "is_password": matches!(pr.kind, PromptKind::Password | PromptKind::Passphrase),
@@ -513,7 +616,7 @@ impl Hub {
                 _ => None,
             },
         };
-        let interaction = self.interaction(&a.attempt);
+        let interaction = self.interaction(&a.attempt, a.interactive.clone());
         let res = self.rt.block_on(async {
             tokio::select! {
                 r = self.login_and_sftp(params, interaction, a) => Some(r),
@@ -525,9 +628,9 @@ impl Hub {
 
         Ok(match res {
             None => return Err(api_err("cancelled", "Connection cancelled.")),
-            Some(Ok((link, Ok(conn)))) => (Some(Arc::new(conn)), None, Some(link)),
+            Some(Ok((link, Ok(conn)))) => (Some(Arc::new(conn)), None, link),
             // Logged in, but no SFTP: the terminal can still work.
-            Some(Ok((link, Err(ConnectError::SftpUnavailable(m))))) => (None, Some(m), Some(link)),
+            Some(Ok((link, Err(ConnectError::SftpUnavailable(m))))) => (None, Some(m), link),
             Some(Ok((_, Err(e)))) => return Err(self.map_connect_error(&a.attempt, e)),
             Some(Err(e)) => return Err(self.map_connect_error(&a.attempt, e)),
         })
@@ -540,11 +643,29 @@ impl Hub {
         params: ConnectParams,
         interaction: Arc<Interaction>,
         a: &ConnectArgs,
-    ) -> Result<(crate::sftp::Link, Result<SftpConnection, ConnectError>), ConnectError> {
+    ) -> Result<
+        (
+            Option<crate::sftp::Link>,
+            Result<SftpConnection, ConnectError>,
+        ),
+        ConnectError,
+    > {
         let Some(ctx) = &a.sftp_ssh else {
-            return SftpConnection::connect_link(params, interaction).await;
+            let (l, r) = SftpConnection::connect_link(params, interaction).await?;
+            return Ok((Some(l), r));
         };
-        let (link, _) = SftpConnection::connect_link_with(params, interaction, false).await?;
+        let mut ask_host_key = false;
+        let link = if a.builtin_needed {
+            let (l, _) = SftpConnection::connect_link_with(params, interaction, false).await?;
+            Some(l)
+        } else {
+            // No built-in login at all: only the host key is checked with the built-in client (the dialog and our
+            // known_hosts); when it cannot, the system ssh asks the same question itself.
+            let skip = std::env::var_os("D256_TEST_SKIP_PREFLIGHT").is_some();
+            ask_host_key =
+                skip || !SftpConnection::preflight_host_key(&params, &interaction).await?;
+            None
+        };
         let t = ProcTarget {
             host: &a.host,
             port: a.port,
@@ -555,8 +676,22 @@ impl Hub {
             password: a.password.clone().filter(|p| !p.is_empty()),
             passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
         };
-        let sftp = self.open_ssh_sftp(t, ctx, &a.attempt, true).await;
-        Ok((link, sftp))
+        let sftp = self
+            .open_ssh_sftp(t, ctx, &a.attempt, Some(&a.interactive), ask_host_key)
+            .await;
+        // Without a built-in login the process IS the login: what it reports is a connection error.
+        let sftp = match (link.is_none(), sftp) {
+            (true, Err(ConnectError::SftpUnavailable(m))) => Err(classify_ssh_failure(
+                &m,
+                a.password.is_some(),
+                a.key_path.is_some() || a.key_data.is_some(),
+            )),
+            (_, r) => r,
+        };
+        match (link, sftp) {
+            (None, Err(e)) if !matches!(e, ConnectError::SftpUnavailable(_)) => Err(e),
+            (l, r) => Ok((l, r)),
+        }
     }
 
     /// `ssh -s … host sftp` as a connection. `ask`: questions (2FA, a wrong password) may be put to the user under
@@ -566,7 +701,8 @@ impl Hub {
         t: ProcTarget<'_>,
         ctx: &OpenSshCtx,
         prompt_key: &str,
-        ask: bool,
+        ask: Option<&Arc<std::sync::atomic::AtomicBool>>,
+        ask_host_key: bool,
     ) -> Result<SftpConnection, ConnectError> {
         let un = |m: String| ConnectError::SftpUnavailable(m);
         if !ctx.askpass_ok {
@@ -584,22 +720,41 @@ impl Hub {
             (_, Some(p)) => Some(crate::keyfile::check(p).map_err(un)?),
             _ => None,
         };
-        let args = build_sftp_args(
+        let extra = ctx.extra_with_global(t.extra);
+        let mut args = build_sftp_args(
             &SshTarget {
                 host: t.host,
                 port: t.port,
                 username: t.username,
-                extra: t.extra,
+                extra: &extra,
                 identity: identity.as_deref(),
             },
             &ctx.known_hosts,
         )
         .map_err(|e| un(e.0))?;
+        ctx.apply(&mut args);
+        if ask_host_key {
+            crate::terminal::args::set_options(&mut args, &[("StrictHostKeyChecking", "ask")]);
+        }
         let killer = crate::sftp::proc::Killer::new();
         let k = killer.clone();
         let on_refuse: askpass::OnRefuse = Arc::new(move || k.kill());
         let server = AskpassServer::start(
-            self.askpass_handler(prompt_key, t.password, t.passphrase, ask),
+            self.askpass_handler(
+                prompt_key,
+                t.password,
+                t.passphrase,
+                ask.is_some(),
+                ask.cloned(),
+                (t.host.to_owned(), t.port),
+                ask.is_some().then(|| {
+                    (
+                        killer.rejected_flag(),
+                        killer.key_refused_flag(),
+                        identity.is_some(),
+                    )
+                }),
+            ),
             Some(on_refuse),
         )
         .map_err(|e| un(format!("Could not start askpass: {e}")))?;
@@ -624,7 +779,14 @@ impl Hub {
         )
         .map_err(un)?;
         guard.attach(Some(server), key_dir.0.take());
-        SftpConnection::from_process(stream, guard, t.username).await
+        match SftpConnection::from_process(stream, guard, t.username).await {
+            Err(_) if killer.key_refused() => Err(ConnectError::KeyRejected),
+            Err(_) if killer.saved_password_rejected() => Err(ConnectError::AuthFailed {
+                saved_password_used: true,
+            }),
+            Err(_) if killer.was_killed() => Err(ConnectError::AuthCancelled),
+            r => r,
+        }
     }
 
     fn register_session(
@@ -1061,7 +1223,7 @@ impl Hub {
         };
         let c = self
             .rt
-            .block_on(self.open_ssh_sftp(t, &ctx, session_id, false))
+            .block_on(self.open_ssh_sftp(t, &ctx, session_id, None, false))
             .map_err(|e| {
                 api_err(
                     "monitor_unavailable",
@@ -1163,17 +1325,24 @@ impl Hub {
             (None, Some(p)) => Some(crate::keyfile::check(p).map_err(|m| api_err("key_error", m))?),
             _ => None,
         };
-        let args = build_args(
+        let extra = format!("{} {}", ctx.global_extra.trim(), info.extra_args.trim());
+        let mut args = build_args(
             &SshTarget {
                 host: &info.host,
                 port: info.port,
                 username: &info.username,
-                extra: &info.extra_args,
+                extra: extra.trim(),
                 identity: identity.as_deref(),
             },
             &ctx.known_hosts,
         )
         .map_err(|e| api_err("invalid_args", e.0))?;
+        // The terminal never shares a login: the program finds the shell of a terminal (duplicate) by the TCP
+        // connection of its own ssh.
+        crate::terminal::args::set_options(
+            &mut args,
+            &[("ControlMaster", "no"), ("ControlPath", "none")],
+        );
 
         let mut env: Vec<(String, String)> = Vec::new();
         let mut expect_password = None;
@@ -1199,6 +1368,9 @@ impl Hub {
                         info.password(),
                         info.key_passphrase.clone(),
                         true,
+                        None,
+                        (info.host.clone(), info.port),
+                        None,
                     ),
                     Some(on_refuse),
                 )
@@ -1256,7 +1428,12 @@ impl Hub {
             .link
             .clone()
             .filter(|l| !l.is_closed())
-            .ok_or_else(|| api_err("no_session", "The connection is closed."))?;
+            .ok_or_else(|| {
+                api_err(
+                    "no_session",
+                    "This session has no built-in connection (it was opened with the system ssh for everything). Open it again.",
+                )
+            })?;
         let marker = new_id();
         let term = self
             .rt
@@ -1316,21 +1493,72 @@ impl Hub {
 
     /// Answers ssh's askpass requests: the saved password exactly once for an ordinary password prompt,
     /// everything else (2FA codes, a second password request after a wrong one) goes to the user.
+    #[allow(clippy::too_many_arguments)]
     fn askpass_handler(
         &self,
         term_id: &str,
         saved: Option<String>,
         passphrase: Option<String>,
         interactive: bool,
+        flag: Option<Arc<std::sync::atomic::AtomicBool>>,
+        host: (String, u16),
+        rejected: Option<(
+            Arc<std::sync::atomic::AtomicBool>,
+            Arc<std::sync::atomic::AtomicBool>,
+            bool,
+        )>,
     ) -> askpass::Handler {
         let prompts = self.prompts.clone();
         let handle = self.rt.handle().clone();
         let tid = term_id.to_string();
+        let has_saved = saved.is_some();
         let policy = SavedPasswordPolicy::new(saved).with_passphrase(passphrase);
         Arc::new(move |prompt: &str| -> Option<String> {
+            // ssh asks about an unknown host key itself (only when the built-in client could not check it first)
+            if prompt.contains("continue connecting") {
+                if !interactive {
+                    return None;
+                }
+                let (key_type, fingerprint) = parse_host_key_question(prompt);
+                let view = json!({
+                    "kind": "host_key", "host": host.0, "port": host.1,
+                    "key_type": key_type, "fingerprint": fingerprint,
+                });
+                return match handle.block_on(prompts.ask(&tid, view)) {
+                    Answer::Accept(true) => Some("yes".into()),
+                    _ => None,
+                };
+            }
             policy.decide(prompt, &|i: AskInfo<'_>| {
                 if !interactive {
                     return None;
+                }
+                // ssh as the login of a new session: a refused saved password is the usual “wrong password”
+                // dialog of the program (not an input prompt of ssh); ssh is ended
+                // a password prompt after a key that was refused, with no saved password: the key is wrong
+                if let Some((_, k, true)) = &rejected {
+                    if i.is_password
+                        && !prompt.to_lowercase().contains("passphrase")
+                        && !i.saved_password_rejected
+                        && !has_saved
+                    {
+                        k.store(true, std::sync::atomic::Ordering::SeqCst);
+                        return None;
+                    }
+                }
+                if let (Some((r, _, _)), true) = (
+                    &rejected,
+                    i.is_password
+                        && i.saved_password_rejected
+                        && !prompt.to_lowercase().contains("passphrase"),
+                ) {
+                    r.store(true, std::sync::atomic::Ordering::SeqCst);
+                    return None;
+                }
+                if !i.is_password {
+                    if let Some(f) = &flag {
+                        f.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
                 }
                 let view = json!({
                     "kind": "input", "text": i.prompt, "echo": false,

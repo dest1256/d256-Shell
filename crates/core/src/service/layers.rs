@@ -170,7 +170,7 @@ impl Service {
         })
     }
 
-    fn layers(&self) -> std::sync::MutexGuard<'_, SettingsStore> {
+    pub(super) fn layers(&self) -> std::sync::MutexGuard<'_, SettingsStore> {
         self.layers.store.lock().expect("lock")
     }
 
@@ -356,11 +356,6 @@ impl Service {
         }
         self.set_settings(&Value::Object(rest))?;
         Ok(self.get_settings_all())
-    }
-
-    /// `auto`, `openssh` or `builtin` for a connection to a saved server (folders and the server may set their own).
-    pub(super) fn terminal_engine_for(&self, server_id: Option<&str>) -> String {
-        self.engine_for("terminal_engine", server_id)
     }
 
     /// The engine of one component (`terminal_engine`, `sftp_engine`, `monitor_engine`).

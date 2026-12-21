@@ -41,6 +41,13 @@ fn service(name: &str, exe: &str) -> Arc<Service> {
     .with_askpass_exe(PathBuf::from(exe));
     svc.call("create_vault", json!({"master": "long-enough-pw"}))
         .unwrap();
+    // The scenarios below are about the terminal: files and monitor stay on the built-in client and processes do not
+    // share a login, unless a test says otherwise (stage D2/D3 tests do).
+    svc.call(
+        "set_settings",
+        json!({"sftp_engine": "builtin", "monitor_engine": "builtin", "ssh_multiplex": false}),
+    )
+    .unwrap();
     Arc::new(svc)
 }
 
@@ -1315,4 +1322,551 @@ fn a_server_can_choose_its_own_engine_for_each_component() {
     let other = add_server(&svc, "sshd-nosftp", PASS);
     let r2 = connect_full(&svc, &other, |_| None);
     assert_eq!(r2["sftp_engine"], "builtin", "{r2}");
+}
+
+// ------------------------------------------------------------------------------------------------ stage D3: no built-in login, transfers, shared login
+
+fn svc_known_hosts(svc: &Service) -> PathBuf {
+    svc.dirs().known_hosts()
+}
+
+fn svc_data_dir(svc: &Service) -> PathBuf {
+    svc.dirs().root().to_path_buf()
+}
+
+fn all_openssh(name: &str) -> Arc<Service> {
+    osh_service(
+        name,
+        json!({"sftp_engine": "openssh", "monitor_engine": "openssh", "terminal_engine": "openssh"}),
+    )
+}
+
+#[test]
+fn when_everything_runs_through_openssh_the_built_in_client_never_logs_in() {
+    need_servers!();
+    let svc = all_openssh("td1");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    let r = connect_full(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let session = r["session_id"].as_str().unwrap().to_string();
+    // one login (the ssh process of the files): the host key was checked by the built-in client WITHOUT logging in
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]) - before,
+        1
+    );
+    let (mut t, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "openssh");
+    t.expect(READY, 0, T);
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+    // three ssh processes, three logins, nothing else
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]) - before,
+        3
+    );
+    // a session without a built-in connection says so instead of opening a shell of it
+    svc.call("set_settings", json!({"terminal_engine": "builtin"}))
+        .unwrap();
+    let e = svc
+        .call(
+            "term_open",
+            json!({"session_id": session, "cols": 80, "rows": 24}),
+        )
+        .map(|_| ())
+        .unwrap_err();
+    assert!(e.message.contains("built-in connection"), "{e:?}");
+}
+
+#[test]
+fn an_unknown_host_key_is_asked_once_by_the_built_in_client_and_ssh_trusts_it() {
+    need_servers!();
+    let svc = all_openssh("td2");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    // `connect` answers host key questions itself: count them through the known_hosts file instead
+    let kh = svc_known_hosts(&svc);
+    assert!(!kh.exists() || std::fs::read_to_string(&kh).unwrap().is_empty());
+    let session = connect(&svc, &sid, |_| None);
+    let text = std::fs::read_to_string(&kh).unwrap();
+    assert_eq!(
+        text.lines().filter(|l| !l.trim().is_empty()).count(),
+        1,
+        "{text}"
+    );
+    // the second session: no question, same file
+    let session2 = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    assert_ne!(session, session2);
+    assert_eq!(
+        std::fs::read_to_string(&kh)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn when_the_built_in_client_cannot_check_the_key_ssh_asks_the_same_question() {
+    need_servers!();
+    std::env::set_var("D256_TEST_SKIP_PREFLIGHT", "1");
+    let svc = all_openssh("td3");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let kh = svc_known_hosts(&svc);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let attempt = "att-td3".to_string();
+    let s2 = svc.clone();
+    let (id, at) = (sid.clone(), attempt.clone());
+    let h = thread::spawn(move || s2.call("connect", json!({"server_id": id, "attempt": at})));
+    let t = Instant::now();
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": attempt}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(p["kind"], "host_key", "{p}");
+            assert_eq!(p["host"], "sshd-password");
+            assert!(
+                p["fingerprint"].as_str().unwrap().starts_with("SHA256:"),
+                "{p}"
+            );
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                .unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    std::env::remove_var("D256_TEST_SKIP_PREFLIGHT");
+    let r = h.join().unwrap().unwrap();
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(std::fs::read_to_string(&kh)
+        .unwrap()
+        .contains("sshd-password"));
+    // ssh wrote the key into OUR known_hosts: the built-in client now knows the host without asking
+    let svc_b = osh_service("td3b", json!({}));
+    std::fs::copy(&kh, svc_known_hosts(&svc_b)).unwrap();
+    let sid_b = add_server(&svc_b, "sshd-password", PASS);
+    let session_b = connect(&svc_b, &sid_b, |p| panic!("unexpected question: {p}"));
+    assert!(!session_b.is_empty());
+    let _ = r;
+}
+
+#[test]
+fn declining_the_host_key_of_ssh_ends_the_connection_cleanly() {
+    need_servers!();
+    std::env::set_var("D256_TEST_SKIP_PREFLIGHT", "1");
+    let svc = all_openssh("td4");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let attempt = "att-td4".to_string();
+    let s2 = svc.clone();
+    let (id, at) = (sid.clone(), attempt.clone());
+    let h = thread::spawn(move || s2.call("connect", json!({"server_id": id, "attempt": at})));
+    let t = Instant::now();
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": attempt}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            svc.call("answer_prompt", json!({"id": p["id"], "accept": false}))
+                .unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    std::env::remove_var("D256_TEST_SKIP_PREFLIGHT");
+    let e = h.join().unwrap().unwrap_err();
+    assert!(
+        ["auth_cancelled", "host_key_rejected"].contains(&e.code),
+        "{e:?}"
+    );
+    assert!(!std::fs::read_to_string(svc_known_hosts(&svc))
+        .unwrap_or_default()
+        .contains("sshd-password"));
+}
+
+#[test]
+fn a_wrong_password_with_everything_on_openssh_is_an_error_not_a_half_open_session() {
+    need_servers!();
+    let svc = all_openssh("td5");
+    let sid = add_server(&svc, "sshd-password", "wrong-password");
+    let attempt = "att-td5".to_string();
+    let s2 = svc.clone();
+    let (id, at) = (sid.clone(), attempt.clone());
+    let h = thread::spawn(move || s2.call("connect", json!({"server_id": id, "attempt": at})));
+    let t = Instant::now();
+    let mut asked = 0;
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": attempt}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            if p["kind"] == "host_key" {
+                svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                    .unwrap();
+            } else {
+                // the refused saved password is the program's own “wrong password” error, not a question of ssh
+                asked += 1;
+                svc.call("answer_prompt", json!({"id": p["id"]})).unwrap();
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let e = h.join().unwrap().unwrap_err();
+    assert_eq!(
+        asked, 0,
+        "no question: the UI shows its wrong-password dialog"
+    );
+    assert_eq!(e.code, "auth_failed", "{e:?}");
+    assert_eq!(
+        e.details.as_ref().unwrap()["saved_password_used"],
+        true,
+        "{e:?}"
+    );
+}
+
+#[test]
+fn transfers_run_over_openssh_with_progress_cancel_and_exact_bytes() {
+    need_servers!();
+    let svc = osh_service("td6", json!({"sftp_engine": "openssh"}));
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let r = connect_full(&svc, &sid, |_| None);
+    assert_eq!(r["sftp_engine"], "openssh");
+    let session = r["session_id"].as_str().unwrap().to_string();
+    let home = r["home"].as_str().unwrap().to_string();
+    let work = tmp("td6-files");
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).unwrap();
+    let big: Vec<u8> = (0..24 * 1024 * 1024u32)
+        .map(|i| (i.wrapping_mul(31) >> 3) as u8)
+        .collect();
+    let src = work.join("d3-big.bin");
+    std::fs::write(&src, &big).unwrap();
+    let wait = |id: &str, want: &[&str]| -> Value {
+        let t = Instant::now();
+        loop {
+            let list = svc.call("transfer_list", json!({})).unwrap();
+            let j = list
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|j| j["id"] == id)
+                .cloned()
+                .unwrap();
+            if want.contains(&j["state"].as_str().unwrap()) {
+                return j;
+            }
+            assert!(
+                t.elapsed() < Duration::from_secs(120),
+                "transfer hangs: {j}"
+            );
+            thread::sleep(Duration::from_millis(30));
+        }
+    };
+    // upload with progress
+    let up = svc
+        .call(
+            "transfer_start",
+            json!({"session_id": session, "kind": "upload",
+            "items": [{"path": src.to_string_lossy(), "action": "replace"}], "dest": home}),
+        )
+        .unwrap();
+    let id = up["id"].as_str().unwrap().to_string();
+    let mut saw_progress = false;
+    let t = Instant::now();
+    loop {
+        let j = wait(&id, &["queued", "running", "done", "error"]);
+        let done = j["done"].as_u64().unwrap();
+        if done > 0 && done < j["total"].as_u64().unwrap() {
+            saw_progress = true;
+        }
+        if j["state"] == "done" || j["state"] == "error" {
+            assert_eq!(j["state"], "done", "{j}");
+            break;
+        }
+        assert!(t.elapsed() < Duration::from_secs(120));
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(saw_progress, "the progress was visible while the file went");
+    // download it back: the same bytes
+    let dl_dir = work.join("down");
+    std::fs::create_dir_all(&dl_dir).unwrap();
+    let remote = format!("{home}/d3-big.bin");
+    let dl = svc
+        .call(
+            "transfer_start",
+            json!({"session_id": session, "kind": "download",
+            "items": [{"path": remote, "action": "replace"}], "dest": dl_dir.to_string_lossy()}),
+        )
+        .unwrap();
+    wait(dl["id"].as_str().unwrap(), &["done"]);
+    assert!(
+        std::fs::read(dl_dir.join("d3-big.bin")).unwrap() == big,
+        "bytes differ"
+    );
+    // a cancelled download leaves neither the part file nor a damaged copy
+    let dl2_dir = work.join("down2");
+    std::fs::create_dir_all(&dl2_dir).unwrap();
+    let dl2 = svc
+        .call(
+            "transfer_start",
+            json!({"session_id": session, "kind": "download",
+            "items": [{"path": remote, "action": "replace"}], "dest": dl2_dir.to_string_lossy()}),
+        )
+        .unwrap();
+    let id2 = dl2["id"].as_str().unwrap().to_string();
+    let _ = wait(&id2, &["running", "done"]);
+    svc.call("transfer_cancel", json!({"id": id2})).unwrap();
+    let j = wait(&id2, &["cancelled", "done"]);
+    if j["state"] == "cancelled" {
+        let left: Vec<_> = std::fs::read_dir(&dl2_dir).unwrap().flatten().collect();
+        assert!(
+            left.is_empty(),
+            "nothing is left of a cancelled download: {left:?}"
+        );
+    }
+    svc.call(
+        "fs",
+        json!({"session_id": session, "op": "delete", "paths": [remote]}),
+    )
+    .unwrap();
+}
+
+#[test]
+fn the_ssh_processes_of_a_session_share_one_login_when_asked_to() {
+    need_servers!();
+    let svc = osh_service(
+        "td7",
+        json!({"sftp_engine": "openssh", "monitor_engine": "openssh", "ssh_multiplex": true}),
+    );
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    let session = connect(&svc, &sid, |_| None);
+    // the terminal does NOT share (the shell of a terminal is found by the TCP connection of its own ssh)
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]) - before,
+        1,
+        "files and monitor ride on one login"
+    );
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+    // the master goes away by itself a few seconds after the last user
+    let t = Instant::now();
+    let masters = || {
+        std::process::Command::new("pgrep")
+            .args(["-f", "-c", "ssh: .*d256cm-.*\\[mux\\]"])
+            .output()
+            .ok()
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .trim()
+                    .parse::<usize>()
+                    .ok()
+            })
+            .unwrap_or(0)
+    };
+    while masters() > 0 && t.elapsed() < Duration::from_secs(40) {
+        thread::sleep(Duration::from_millis(500));
+    }
+    assert_eq!(masters(), 0, "no master process is left behind");
+}
+
+#[test]
+fn a_server_that_asked_for_a_code_gets_the_built_in_client_for_files_and_monitor() {
+    need_servers!();
+    let svc = osh_service("td8", json!({"terminal_engine": "auto"}));
+    // Automatic everywhere
+    svc.call(
+        "set_settings",
+        json!({"sftp_engine": "auto", "monitor_engine": "auto"}),
+    )
+    .unwrap();
+    let sid = add_server(&svc, "sshd-2fa", PASS);
+    let e = svc.call("engines_for", json!({"server_id": sid})).unwrap();
+    assert_eq!(e["files"], "openssh", "{e}");
+    // the first login learns that it asks for a code (the built-in client is not needed, ssh asks it)
+    let session = connect(&svc, &sid, |_| Some(totp_now()));
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+    let e = svc.call("engines_for", json!({"server_id": sid})).unwrap();
+    assert_eq!(e["files"], "builtin", "{e}");
+    assert_eq!(e["monitor"], "builtin", "{e}");
+    assert_eq!(e["terminal"], "openssh", "{e}");
+    assert!(e["notes"].to_string().contains("code"), "{e}");
+    // and the next connect asks for the code ONCE
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let session = connect(&svc, &sid, |_| {
+        asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(totp_now())
+    });
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
+    svc.call("list_dir", json!({"session_id": session, "path": "/"}))
+        .unwrap();
+    // a file of hints is separate from the settings of 1.9.x
+    let hints = std::fs::read_to_string(svc_data_dir(&svc).join("connection-hints.json")).unwrap();
+    assert!(hints.contains(&sid));
+}
+
+#[test]
+fn the_general_ssh_arguments_reach_every_process_and_bad_ones_are_ignored() {
+    need_servers!();
+    let svc = all_openssh("td9");
+    svc.call(
+        "set_settings",
+        json!({"ssh_args": "-o Compression=yes -o ServerAliveInterval=7"}),
+    )
+    .unwrap();
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ps -eo args | grep 'ssh .*-s .*sftp' | grep -v grep"])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        text.contains("Compression=yes") && text.contains("ServerAliveInterval=7"),
+        "{text}"
+    );
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+    // an option the per-server check refuses (-F: another config file) is refused here too
+    svc.call(
+        "set_settings",
+        json!({"ssh_args": "-F /etc/d256-test-config"}),
+    )
+    .unwrap();
+    let sid2 = add_server(&svc, "sshd-password", PASS);
+    let session2 = connect(&svc, &sid2, |_| None);
+    let out = std::process::Command::new("sh")
+        .args(["-c", "ps -eo args | grep 'ssh .*-s .*sftp' | grep -v grep"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("d256-test-config"));
+    svc.call("disconnect", json!({"session_id": session2}))
+        .unwrap();
+}
+
+#[test]
+fn the_key_file_of_the_sftp_process_is_private_exists_only_while_it_runs_and_orphans_are_cleared() {
+    need_servers!();
+    use std::os::unix::fs::PermissionsExt;
+    let svc = osh_service(
+        "td10",
+        json!({"sftp_engine": "openssh", "terminal_engine": "builtin"}),
+    );
+    let text = std::fs::read_to_string("/testkeys/id_ed25519").unwrap();
+    let sid = svc
+        .call(
+            "save_server",
+            json!({"name": "vk", "host": "sshd-key", "port": 22, "username": USER,
+                   "password": "", "key_data": text}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let staging = svc.dirs().staging();
+    // an orphan of an earlier run (crash): cleared when the program starts
+    let orphan = staging.join("keys-orphan");
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::write(orphan.join("key"), "old").unwrap();
+    d256shell_core::paths::clear_staging(svc.dirs()).unwrap();
+    assert!(
+        !orphan.exists(),
+        "the orphan is gone after the start-up clean"
+    );
+
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let dirs: Vec<_> = std::fs::read_dir(&staging)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("keys-"))
+        .collect();
+    assert_eq!(dirs.len(), 1, "one staged key while the process lives");
+    let d = dirs[0].path();
+    assert_eq!(
+        std::fs::metadata(&d).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(
+        std::fs::metadata(d.join("key"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    // the key is never in the arguments of ssh, only its path
+    let ps = std::process::Command::new("sh")
+        .args(["-c", "ps -eo args | grep 'ssh .*-s .*sftp' | grep -v grep"])
+        .output()
+        .unwrap();
+    let ps = String::from_utf8_lossy(&ps.stdout).to_string();
+    assert!(ps.contains("keys-") && !ps.contains("PRIVATE KEY"), "{ps}");
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+    let t = Instant::now();
+    while staging.join(d.file_name().unwrap()).exists() && t.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert!(!d.exists(), "the key file goes away with the session");
+}
+
+#[test]
+fn an_unsaved_key_passphrase_is_asked_through_the_dialog_when_everything_runs_on_openssh() {
+    need_servers!();
+    let svc = all_openssh("td11");
+    let sid = add_key_server(&svc, "id_enc", None, "");
+    let asked = std::sync::Mutex::new(Vec::<String>::new());
+    let session = connect(&svc, &sid, |p| {
+        asked
+            .lock()
+            .unwrap()
+            .push(p["text"].as_str().unwrap_or("").to_string());
+        Some("keypass".into())
+    });
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    assert!(asked[0].to_lowercase().contains("passphrase"), "{asked:?}");
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn someone_elses_key_is_a_key_rejected_error_when_everything_runs_on_openssh() {
+    need_servers!();
+    let svc = all_openssh("td12");
+    let sid = add_key_server(&svc, "id_other", None, "");
+    let s2 = svc.clone();
+    let id = sid.clone();
+    let h =
+        thread::spawn(move || s2.call("connect", json!({"server_id": id, "attempt": "att-td12"})));
+    let t = Instant::now();
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": "att-td12"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            if p["kind"] == "host_key" {
+                svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                    .unwrap();
+            } else {
+                panic!("unexpected question: {p}");
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let e = h.join().unwrap().unwrap_err();
+    assert_eq!(e.code, "key_rejected", "{e:?}");
 }

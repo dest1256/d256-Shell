@@ -241,6 +241,10 @@ export async function settingsDialog(): Promise<void> {
   const engine = sel('set-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.terminal_engine);
   const sftpEngine = sel('set-sftp-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.sftp_engine);
   const monEngine = sel('set-monitor-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.monitor_engine);
+  const muxOn = h('input', { type: 'checkbox', id: 'set-ssh-multiplex', 'data-testid': 'set-ssh-multiplex' }) as HTMLInputElement;
+  muxOn.checked = cur.ssh_multiplex;
+  const sshArgs = text('set-ssh-args', cur.ssh_args);
+  sshArgs.placeholder = '-o Compression=yes';
   // appearance: the cards set these (the program theme is previewed at once, a cancel puts the saved one back)
   let pickedScheme = cur.scheme;
   let pickedTheme = cur.app_theme;
@@ -402,6 +406,8 @@ export async function settingsDialog(): Promise<void> {
               terminal_engine: engine.value as Settings['terminal_engine'],
               sftp_engine: sftpEngine.value as Settings['sftp_engine'],
               monitor_engine: monEngine.value as Settings['monitor_engine'],
+              ssh_multiplex: muxOn.checked,
+              ssh_args: sshArgs.value.trim(),
               scheme: pickedScheme,
               app_theme: pickedTheme,
               app_theme_auto: themeAuto.checked,
@@ -514,7 +520,11 @@ export async function settingsDialog(): Promise<void> {
         h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
         field(t('Files engine'), sftpEngine),
         field(t('Monitor engine'), monEngine),
-        h('p', { class: 'muted small' }, t('Files and monitor: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for the monitor, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')),
+        h('p', { class: 'muted small' }, t('Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
+        h('label', { class: 'check' }, muxOn, ' ' + t('One login for the system ssh of a session')),
+        h('p', { class: 'muted small' }, t('Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
+        field(t('Arbitrary OpenSSH arguments'), sshArgs),
+        h('p', { class: 'muted small' }, t('Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).')),
         h('h4', {}, t('System ssh')),
         h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),
         field(t('Path to ssh (ssh.exe on Windows)'), sshPath),

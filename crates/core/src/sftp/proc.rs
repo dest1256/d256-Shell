@@ -28,13 +28,42 @@ pub struct ProcGuard {
 
 /// Lets the askpass server end the process when the user refuses to answer.
 #[derive(Clone)]
-pub struct Killer(Arc<Mutex<Option<Arc<Mutex<Child>>>>>);
+pub struct Killer(
+    Arc<Mutex<Option<Arc<Mutex<Child>>>>>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+);
 
 impl Killer {
     pub fn new() -> Killer {
-        Killer(Arc::new(Mutex::new(None)))
+        Killer(
+            Arc::new(Mutex::new(None)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        )
+    }
+    /// Set by the askpass handler when ssh asked again after the saved password was refused.
+    pub fn rejected_flag(&self) -> Arc<AtomicBool> {
+        self.2.clone()
+    }
+    /// Set when ssh fell back to a password prompt after the key of a server without a saved password was refused.
+    pub fn key_refused_flag(&self) -> Arc<AtomicBool> {
+        self.3.clone()
+    }
+    pub fn key_refused(&self) -> bool {
+        self.3.load(Ordering::SeqCst)
+    }
+    pub fn saved_password_rejected(&self) -> bool {
+        self.2.load(Ordering::SeqCst)
+    }
+    /// Was the process ended by [`Killer::kill`] (the user refused a question)?
+    pub fn was_killed(&self) -> bool {
+        self.1.load(Ordering::SeqCst)
     }
     pub fn kill(&self) {
+        self.1.store(true, Ordering::SeqCst);
         if let Some(c) = self.0.lock().expect("lock").as_ref() {
             let _ = c.lock().expect("lock").kill();
         }

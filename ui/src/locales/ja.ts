@@ -968,5 +968,17 @@ const catalog: Record<string, string> = {
   "The monitor could not start ssh: {0}. Choose the built-in client for the monitor if the server asks for a code.": "モニターは ssh を起動できませんでした: {0}。サーバーがコードを要求する場合は、モニターに内蔵クライアントを選んでください。",
   "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.": "自動: 内蔵クライアント。システムの OpenSSH はファイル用に専用の ssh プロセスを起動します。",
   "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自動: 内蔵クライアント。システムの OpenSSH はモニター用に長時間稼働の ssh プロセスを 1 つ保持し、質問は一切しません。",
+  "Arbitrary OpenSSH arguments": "任意の OpenSSH 引数",
+  "One login for the system ssh of a session": "セッションのシステム ssh で 1 回のログインを共有",
+  "Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.": "Linux と macOS: セッションのファイルとモニターはシステム ssh の 1 回のログインを共有します（ControlMaster）。パスワードやコードは 1 回だけ尋ねられます。ターミナルは常に自分でログインします。",
+  "Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).": "プログラムのすべての ssh プロセスに、サーバーの引数の前に追加されます（同じチェック: -o、-J、-i、-L … は可、-F、-E、-S … は不可）。",
+  "This session has no built-in connection (it was opened with the system ssh for everything). Open it again.": "このセッションには内蔵接続がありません（すべてシステム ssh で開かれました）。開き直してください。",
+  "The ssh of Git for Windows / MSYS is not used automatically.": "Git for Windows / MSYS の ssh は自動では使われません。",
+  "The system OpenSSH is older than 8.4.": "システムの OpenSSH は 8.4 より古いです。",
+  "This server asks for a code: one login is enough.": "このサーバーはコードを要求します。ログインは 1 回で十分です。",
+  "ssh ended without a message.": "ssh はメッセージなしで終了しました。",
+  "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH starts its own ssh process for the files.": "自動: システムの OpenSSH 8.4 以降が見つかればそれを、なければ内蔵クライアントを使います。OpenSSH はファイル用に専用の ssh プロセスを起動します。",
+  "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自動: システムの OpenSSH 8.4 以降が見つかればそれを、なければ内蔵クライアントを使います。OpenSSH はモニター用に長時間稼働の ssh プロセスを 1 つ保持し、質問は一切しません。",
+  "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "ファイルとモニター: 「自動」は、システムの OpenSSH 8.4 以降が見つかればそれを使い（Git for Windows の ssh は自動では選ばれません）、なければ内蔵クライアントを使います。以前にコードを要求したサーバーには内蔵クライアントが使われます。OpenSSH はファイル用に専用の ssh プロセスを、モニター用に質問をしない長時間稼働のプロセスを 1 つ起動します。「自動」が内蔵クライアントを選んだ場合、タブのバッジのツールチップに理由が表示されます。",
 };
 export default catalog;

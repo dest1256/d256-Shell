@@ -524,6 +524,41 @@ impl SftpConnection {
         Ok((link, sftp))
     }
 
+    /// Check the host key of the server with the built-in client (the key question, `known_hosts`) WITHOUT logging in.
+    /// `Ok(true)`: the key is known and trusted now; `Ok(false)`: this client cannot tell (jump hosts, a server it
+    /// cannot negotiate with, the network) and the system ssh has to check the key itself.
+    pub async fn preflight_host_key(
+        p: &ConnectParams,
+        interaction: &Arc<Interaction>,
+    ) -> Result<bool, ConnectError> {
+        if !p.jumps.is_empty() {
+            return Ok(false);
+        }
+        let Ok(Ok(tcp)) = tokio::time::timeout(
+            p.connect_timeout,
+            tokio::net::TcpStream::connect((p.host.as_str(), p.port)),
+        )
+        .await
+        else {
+            return Ok(false);
+        };
+        let _ = tcp.set_nodelay(true);
+        match handshake(Box::new(tcp), &p.host, p.port, p, interaction).await {
+            Ok((h, _)) => {
+                let _ = h
+                    .disconnect(russh::Disconnect::ByApplication, "", "en")
+                    .await;
+                Ok(true)
+            }
+            Err(
+                e @ (ConnectError::HostKeyChanged(_)
+                | ConnectError::HostKeyRevoked(_)
+                | ConnectError::HostKeyRejected),
+            ) => Err(e),
+            Err(_) => Ok(false),
+        }
+    }
+
     async fn open_sftp(
         handle: Arc<Handle<Client>>,
         user: &str,

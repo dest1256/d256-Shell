@@ -52,6 +52,8 @@ export interface Connected {
   /** The client that carries the files and the monitor of this session. */
   sftp_engine?: 'openssh' | 'builtin';
   monitor_engine?: 'openssh' | 'builtin';
+  /** Why Automatic did not take the system OpenSSH for the files or the monitor. */
+  engine_notes?: string[];
   name: string;
   host: string;
   port: number;
@@ -119,6 +121,10 @@ export interface Settings {
   /** Which client carries SFTP of the file panel / the monitor. */
   sftp_engine: 'auto' | 'openssh' | 'builtin';
   monitor_engine: 'auto' | 'openssh' | 'builtin';
+  /** Unix: the system ssh processes of a session share one login. */
+  ssh_multiplex: boolean;
+  /** Arbitrary OpenSSH arguments for every ssh process of the program. */
+  ssh_args: string;
   ssh_path: string;
   auto_password: 'auto' | 'askpass' | 'expect' | 'off';
   font_family: string;

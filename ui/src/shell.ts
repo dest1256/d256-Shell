@@ -546,7 +546,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       onReconnect: () => reconnect(),
     });
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
-    if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Monitor')}: ${engineName(info.monitor_engine ?? 'builtin')}`;
+    if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Monitor')}: ${engineName(info.monitor_engine ?? 'builtin')}` + (info.engine_notes?.length ? ' — ' + info.engine_notes.map((n) => t(n)).join(' ') : '');
     const over = await overridesFor(s.serverId);
     const terminal = new TerminalView(info.session_id, s.serverId, {
       onEngine: (e) => {

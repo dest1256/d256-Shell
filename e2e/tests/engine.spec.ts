@@ -59,6 +59,9 @@ test('a server can choose its own engine in its Settings tab; Automatic uses the
   await acceptHostKey(page);
   await waitFor(page, /\$ $/m);
   await expect(page.getByTestId('tab-badge-s1')).toHaveText('OpenSSH');
+  // Automatic for the files and the monitor: the system OpenSSH too (8.4+), no login of the built-in client at all
+  await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /Files: OpenSSH · Monitor: OpenSSH/);
+  await expect(page.getByTestId('explorer-row').first()).toBeVisible({ timeout: 30_000 });
 
   // the server overrides it
   await page.getByTestId('tab-home').click();
@@ -164,4 +167,24 @@ test('a server can choose its own files engine in its Settings tab', async ({ pa
   await acceptHostKey(page);
   await waitFor(page, /\$ $/m);
   await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /OpenSSH.*Built-in|Files: OpenSSH/);
+});
+
+test('Settings → Security: one login for the system ssh and arbitrary OpenSSH arguments are saved, bad arguments are ignored', async ({ page }) => {
+  await start(page);
+  await page.getByTestId('settings').click();
+  await page.getByTestId('settings-tab-security').click();
+  await expect(page.getByTestId('set-ssh-multiplex')).toBeChecked();
+  await page.getByTestId('set-ssh-multiplex').uncheck();
+  await page.getByTestId('set-ssh-args').fill('-o Compression=yes');
+  await page.getByTestId('settings-save').click();
+  const s = (await rpc(bridge.url, 'get_settings')) as { ssh_multiplex: boolean; ssh_args: string };
+  expect([s.ssh_multiplex, s.ssh_args]).toEqual([false, '-o Compression=yes']);
+  // the session still opens (an argument that is not allowed would be ignored, not break the connection)
+  await rpc(bridge.url, 'set_settings', { ssh_args: '-F /etc/passwd' });
+  await connectFirst(page);
+  await acceptHostKey(page);
+  await waitFor(page, /\$ $/m);
+  const fs = await import('node:fs');
+  const legacy = `${bridge.dataDir}/settings.json`;
+  if (fs.existsSync(legacy)) expect(fs.readFileSync(legacy, 'utf8')).not.toContain('ssh_multiplex');
 });
