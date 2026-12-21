@@ -47,13 +47,13 @@ test('program themes: a click previews at once, Cancel puts the saved one back, 
   expect(await cssVar(page, '--term-bg')).toBe('#ffffff');
 });
 
-test('terminal schemes: 28 of them with a search; the chosen one is applied to the open terminal', async ({ page }) => {
+test('terminal schemes: 29 of them with a search; the chosen one is applied to the open terminal', async ({ page }) => {
   await start(page);
   await page.getByTestId('rail-terminals').click();
   await page.getByTestId('profile-item').first().dblclick();
   await expect(page.getByTestId('tab-local1')).toBeVisible();
   await openSettings(page, 'appearance');
-  expect(await page.getByTestId('scheme-grid').locator('button').count()).toBe(28);
+  expect(await page.getByTestId('scheme-grid').locator('button').count()).toBe(29);
   await page.getByTestId('scheme-find').fill('solarized');
   expect(await page.getByTestId('scheme-grid').locator('button').count()).toBe(2); // dark and light
   await page.getByTestId('scheme-find').fill('light');

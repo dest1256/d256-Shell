@@ -9,6 +9,7 @@ import { native } from './native';
 import { pwField, errText } from './util';
 import { applyLanguage, LANGUAGES, t, tm } from './i18n';
 import { fetchLatest, openRelease } from './updates';
+import { exportSettings, importSettings, layerPanel, resetSections, searchResults } from './layers';
 
 export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = 'ssh'): Promise<boolean> {
   /** A connection for files only: no terminal, no ssh arguments. */
@@ -84,6 +85,17 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
     const syncKey = () => (keyBox.style.display = useKey.checked ? '' : 'none');
     useKey.addEventListener('change', syncKey);
     syncKey();
+    // tabs: the connection and (for a saved server) its own settings, which override those of its folders
+    const srvSettings = h('div', { 'data-testid': 'srv-pane-settings', style: 'display:none' });
+    const showPane = (settings: boolean) => {
+      (document.getElementById('srv-pane-conn') as HTMLElement).style.display = settings ? 'none' : '';
+      srvSettings.style.display = settings ? '' : 'none';
+      srvTabs.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 1) === settings));
+      if (settings && !srvSettings.firstChild) srvSettings.append(layerPanel('host', existing!.id));
+    };
+    const srvTabs = existing
+      ? h('div', { class: 'set-tabs', role: 'tablist' }, h('button', { type: 'button', class: 'set-tab on', role: 'tab', 'data-testid': 'srv-tab-conn', onclick: () => showPane(false) }, t('Connection')), h('button', { type: 'button', class: 'set-tab', role: 'tab', 'data-testid': 'srv-tab-settings', onclick: () => showPane(true) }, t('Settings')))
+      : h('div', { style: 'display:none' });
     const save = async () => {
       err.textContent = '';
       try {
@@ -114,6 +126,8 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
       'form',
       { 'data-testid': 'server-form', onsubmit: (e) => (e.preventDefault(), void save()) },
       h('h3', {}, sftpOnly ? (existing ? t('Edit SFTP connection') : t('New SFTP connection')) : existing ? t('Edit server') : t('New server')),
+      srvTabs,
+      h('div', { 'data-testid': 'srv-pane-conn', id: 'srv-pane-conn' },
       f('f-name', t('Name'), existing?.name),
       h('div', { class: 'row' }, f('f-host', t('Address'), existing?.host), f('f-port', t('Port'), String(existing?.port ?? 22), 'number')),
       f('f-user', t('User'), existing?.username),
@@ -123,6 +137,8 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
       f('f-dir', t('Start folder (optional)'), existing?.initial_dir ?? ''),
       f('f-args', t('Extra ssh arguments (optional)'), existing?.ssh_extra_args ?? ''),
       sftpOnly ? h('p', { class: 'muted small', 'data-testid': 'sftp-only-note' }, t('Files only: no terminal is opened for this connection.')) : null,
+      ),
+      srvSettings,
       err,
       h(
         'div',
@@ -199,6 +215,9 @@ const AUTO_MODES: Array<[string, string]> = [
   ['expect', t('Only careful typing into the terminal (for old ssh)')],
   ['off', t('Do not fill in the password automatically')],
 ];
+
+/** Sections of the table that each tab of the settings window shows (for "reset the section"). */
+const SECTION_OF: Record<string, string[]> = { general: ['General'], appearance: ['Appearance'], terminal: ['Terminal'], files: ['Files and SFTP'], monitor: ['Monitor'], security: ['Security', 'Connection'] };
 
 /** Settings: ssh location and password mode, terminal appearance and behaviour. */
 export async function settingsDialog(): Promise<void> {
@@ -333,22 +352,48 @@ export async function settingsDialog(): Promise<void> {
       return b;
     })),
     panel: (id: string, ...kids: (HTMLElement | null)[]) => {
-      const p = h('div', { class: 'set-panel', role: 'tabpanel', 'data-testid': `settings-panel-${id}` }, ...kids);
+      const sec = SECTION_OF[id];
+      const reset = sec
+        ? h('div', { class: 'row end' }, h('button', { type: 'button', class: 'btn small', 'data-testid': `reset-section-${id}`, onclick: async () => ((await resetSections(sec)) && ((reopen = true), closeDlg(false))) }, t('Reset the section to defaults')))
+        : null;
+      const p = h('div', { class: 'set-panel', role: 'tabpanel', 'data-testid': `settings-panel-${id}` }, ...kids, reset);
       panels.set(id, p);
       return p;
     },
   };
   queueMicrotask(() => show('general'));
+  // search over all settings: the results replace the tabs while there is a query
+  let reopen = false;
+  let closeDlg: (v: boolean | null) => void = () => undefined;
+  let seq = 0;
+  const results = h('div', { class: 'set-results', 'data-testid': 'settings-results', style: 'display:none' });
+  const search = h('input', { type: 'search', class: 'set-search', 'data-testid': 'settings-search', placeholder: t('Search settings…'), 'aria-label': t('Search settings…') }) as HTMLInputElement;
+  const runSearch = async () => {
+    const q = search.value.trim();
+    const mine = ++seq;
+    const body = document.querySelector('[data-testid="settings-body"]') as HTMLElement | null;
+    tabs.bar.style.display = q ? 'none' : '';
+    if (body) body.style.display = q ? 'none' : '';
+    results.style.display = q ? '' : 'none';
+    if (!q) return;
+    const found = await searchResults(q, getSettings, () => void runSearch());
+    if (mine === seq) {
+      clear(results);
+      results.append(found);
+    }
+  };
+  search.addEventListener('input', () => void runSearch());
 
-  const done = await modal<boolean>((close) =>
-    h(
+  const done = await modal<boolean>((close) => {
+    closeDlg = close;
+    return h(
       'form',
       {
         'data-testid': 'settings-dialog',
         onsubmit: async (e) => {
           e.preventDefault();
           try {
-            await updateSettings({
+            const patch: Partial<Settings> = {
               ssh_path: sshPath.value.trim(),
               auto_password: mode.value as Settings['auto_password'],
               scheme: pickedScheme,
@@ -380,7 +425,11 @@ export async function settingsDialog(): Promise<void> {
               sftp_trees: sftpTrees.checked,
               sftp_keys: sftpKeys.checked,
               startup_profile: startup.value,
-            });
+            };
+            // only what this form changed: a value edited through the search (saved at once) is not overwritten by the old one
+            const cs = cur as unknown as Record<string, unknown>;
+            const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(cs[k])));
+            if (Object.keys(changed).length) await updateSettings(changed as Partial<Settings>);
             close(true);
             if (applyLanguage(lang.value)) location.reload();
           } catch (x) {
@@ -389,6 +438,8 @@ export async function settingsDialog(): Promise<void> {
         },
       },
       h('h3', {}, t('Settings')),
+      search,
+      results,
       tabs.bar,
       h(
         'div',
@@ -409,6 +460,9 @@ export async function settingsDialog(): Promise<void> {
         h('label', { class: 'check' }, updOn, ' ' + t('Check for updates at start')),
         h('p', { class: 'muted small' }, t('One request to GitHub (api.github.com) when the program starts; nothing about you is sent. Updates are never installed by themselves.')),
         h('div', { class: 'row' }, updBtn, updMsg),
+        h('h4', {}, t('Export and import')),
+        h('p', { class: 'muted small' }, t('The file holds the settings of the program and of folders and servers. Passwords and keys are never in it.')),
+        h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', 'data-testid': 'settings-export', onclick: () => void exportSettings() }, t('Export…')), h('button', { type: 'button', class: 'btn', 'data-testid': 'settings-import', onclick: async () => ((await importSettings()) && ((reopen = true), closeDlg(false))) }, t('Import…'))),
       ),
       tabs.panel(
         'appearance',
@@ -460,9 +514,10 @@ export async function settingsDialog(): Promise<void> {
       ),
       err,
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false), 'data-testid': 'settings-cancel' }, t('Cancel')), h('button', { type: 'submit', class: 'primary', 'data-testid': 'settings-save' }, t('Save'))),
-    ),
-  );
+    );
+  });
   if (!done) applyTheme(); // a cancel puts the saved theme back
+  if (reopen) return settingsDialog(); // after a reset or an import the form shows the new values
 }
 
 /** Is the scheme light (its background)? */

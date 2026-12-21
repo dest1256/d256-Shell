@@ -35,6 +35,7 @@ export function backendStrings() {
   const out = new Map(); // key -> "file:line"
   for (const d of dirs) {
     for (const f of walk(d)) {
+      if (f.endsWith('tests.rs')) continue; // test files are not shown to users
       let text = readFileSync(f, 'utf8');
       const cut = text.search(/#\[cfg\(test\)\]/); // unit tests are not shown to users
       if (cut >= 0) text = text.slice(0, cut);

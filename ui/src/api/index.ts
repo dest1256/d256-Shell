@@ -234,6 +234,18 @@ export const api = {
   fs: <T = Record<string, never>>(session_id: string, op: string, params: Record<string, unknown> = {}) => call<T>('fs', { session_id, op, ...params }),
   disconnect: (session_id: string) => call<object>('disconnect', { session_id }),
   getSettings: () => call<Settings>('get_settings'),
+  settingsRegistry: () => call<{ defs: SettingDef[] }>('registry').then((r) => r.defs),
+  layerGet: (kind: 'folder' | 'host', id: string) => call<LayerView>('layer_get', { kind, id }),
+  layerSet: (kind: 'folder' | 'host', id: string, key: string, value: unknown) => call<object>('layer_set', { kind, id, key, value }),
+  /** Remove one override (`key`), those of a section (`section`) or all of them. */
+  layerReset: (kind: 'folder' | 'host', id: string, what: { key?: string; section?: string } = {}) => call<object>('layer_reset', { kind, id, ...what }),
+  /** What the folders and the server override for a connection (nothing for a quick connection). */
+  settingsFor: (server_id: string) => call<{ settings: Settings; overrides: Partial<Settings> }>('settings_for', { server_id }),
+  settingsReset: (what: { key?: string; section?: string } = {}) => call<Settings>('settings_reset', { ...what }),
+  settingsExport: (folder?: string) => call<{ doc: unknown; path?: string }>('settings_export', { folder }),
+  settingsFileRead: (path: string) => call<{ doc: unknown }>('settings_file_read', { path }),
+  settingsImportPreview: (doc: unknown, mode: 'merge' | 'replace') => call<ImportPreviewView>('settings_import_preview', { doc, mode }),
+  settingsImportApply: (doc: unknown, mode: 'merge' | 'replace') => call<{ applied: number }>('settings_import_apply', { doc, mode }),
   setSettings: (patch: Partial<Settings>) => call<Settings>('set_settings', { ...patch }),
   sshInfo: () => call<SshInfo>('ssh_info'),
   termContext: (term_id: string) => call<TermContext>('term_context', { term_id }),
@@ -479,4 +491,54 @@ export interface NoteFull {
   title: string;
   text: string;
   updated: number;
+}
+
+// ------------------------------------------------------------------------------------------------ settings registry (stage C)
+
+/** One row of the table of settings (from the core): what the screens draw. */
+export interface SettingDef {
+  key: string;
+  kind: { type: 'bool' } | { type: 'int'; min: number; max: number } | { type: 'enum'; values: string[] } | { type: 'str'; max_len: number; nonempty: boolean } | { type: 'list' | 'objects' | 'map' | 'listmap'; max_items: number };
+  default: unknown;
+  label: string;
+  hint: string;
+  /** English title of the section (a catalog key). */
+  section: string;
+  /** May be set for a folder / for a host. */
+  folder: boolean;
+  host: boolean;
+  apply: 'live' | 'new_sessions' | 'restart';
+  widget: 'auto' | 'scheme_cards' | 'theme_cards' | 'path' | 'profile_picker';
+  visible: boolean;
+  keywords: string[];
+}
+
+/** Where a value comes from. */
+export interface SettingSource {
+  type: 'default' | 'global' | 'folder' | 'host';
+  id?: string;
+  name?: string;
+}
+
+export interface LayerItem {
+  key: string;
+  /** Set on this folder / host itself. */
+  own: boolean;
+  value: unknown;
+  source: SettingSource;
+  /** What it would be without the own value. */
+  inherited: { value: unknown; source: SettingSource } | null;
+}
+
+export interface LayerView {
+  layer: { kind: string; id: string; name: string };
+  chain: { id: string; name: string }[];
+  items: LayerItem[];
+  warnings: string[];
+}
+
+export interface ImportPreviewView {
+  changes: { layer: { kind: string; id?: string; name?: string }; key: string; label: string | null; old: unknown; new: unknown }[];
+  rejected: { place: string; key: string; reason: string }[];
+  unchanged: number;
 }

@@ -73,6 +73,7 @@ export const SCHEMES: Scheme[] = [
   mk('oceanicnext', 'Oceanic Next', '#1B2B34', '#C0C5CE', ['#1B2B34', '#EC5F67', '#99C794', '#FAC863', '#6699CC', '#C594C5', '#5FB3B3', '#C0C5CE'], ['#65737E', '#EC5F67', '#99C794', '#FAC863', '#6699CC', '#C594C5', '#5FB3B3', '#D8DEE9']),
   mk('matrix', 'Matrix', '#000000', '#00FF41', ['#000000', '#FF3B3B', '#00FF41', '#CFFF00', '#00B3FF', '#C000FF', '#00FFD5', '#B8FFB8'], ['#0B3D0B', '#FF6B6B', '#5DFF80', '#E6FF5C', '#5CC8FF', '#D98CFF', '#5CFFE6', '#FFFFFF']),
   mk('amber', 'Amber', '#1A1000', '#FFB000', ['#1A1000', '#FF5F3B', '#A6D600', '#FFB000', '#D9902B', '#E0764A', '#D4B24C', '#FFD37A'], ['#6B4A00', '#FF8566', '#C5F03B', '#FFD24D', '#F0B04D', '#F09A70', '#E8CF7A', '#FFF1D0']),
+  mk('redalert', 'Red Alert', '#2A0A0A', '#F0DADA', ['#2A0A0A', '#FF5F5F', '#8FBF7F', '#E6C07B', '#6F9FD8', '#C678DD', '#56B6C2', '#E8D5D5'], ['#5C3A3A', '#FF8080', '#A8D99A', '#F5D78E', '#8DB8F0', '#D79BEA', '#7FD0DA', '#FFF1F1']),
 ];
 
 export function schemeById(id: string): Scheme {

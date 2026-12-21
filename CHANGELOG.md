@@ -1,7 +1,7 @@
 # Changelog
 
 ## 1.10.0 (in development)
-Stage A: bug fixes (light themes, damaged settings, several copies of the program, translations, jump hosts). Stage B: memory.
+Stage A: bug fixes (light themes, damaged settings, several copies of the program, translations, jump hosts). Stage B: memory. Stage C: settings of folders and servers.
 
 **Fixed**
 - **Light themes.** The focused input field had a hard-coded dark background (`#1f1f1f`) with dark text in light themes; hover and pressed states of buttons and fields, scroll bars, charts, the file-manager banner, folders, the progress bar and the multi-line paste window used dark-theme colours too. All of them now come from the theme (new variables `--btn-hover`, `--btn-press`, `--input-hover`, `--input-focus`, `--line-strong`, `--scroll`, `--chart-bg`, `--folder`, `--danger-soft`…). A new e2e test measures the text contrast in every field and button state in six themes.
@@ -10,11 +10,33 @@ Stage A: bug fixes (light themes, damaged settings, several copies of the progra
 - **Translations of the backend messages.** 76 error and notification texts of the program core (key files, scripts, folders, notes, icons, extra ssh arguments, file sizes…) had no translation in any of the 7 catalogs; they are translated now. A message of the form “<what failed>: <system detail>” is translated up to the colon. `scripts/check-i18n.mjs` now also collects the messages from the Rust sources and fails when one is missing in a catalog or its `{n}` placeholders differ.
 - **Jump hosts (`-J`) for SFTP and the monitor.** Until now `-J` in “Extra ssh arguments” worked only for the terminal (the system `ssh`); the file manager and the monitor connected directly and failed for a target behind a jump host. They now log in to every hop with the built-in client and open a `direct-tcpip` channel through it to the next node. Every hop is checked against the same `known_hosts` with the same dialogs (new key, changed key). A hop is logged in in the order none → key → password → keyboard-interactive: when the hop is a server saved in the vault (same host and port), with ITS saved password and key; otherwise with the key of the target (a hop that does not accept it asks the user for its own password). The saved password of the target is never sent to a hop. `user@host:port` and `[ipv6]:port`, several hops (`-J a,b`) and `-o ProxyJump=…` are understood. The field “Extra ssh arguments” is also shown for SFTP-only connections now. `ProxyCommand` is still used only by the terminal.
 
+**Settings of folders and servers**
+- **Layers.** Every setting is now a row of one table in the core (`crates/core/src/registry`: key, type, default, range, caption, section, where it may be overridden, when it takes effect). Values are resolved in layers: default → general settings → folders (nested, the nearest wins) → the server. May be overridden for a folder or a server: terminal colour scheme, font and its size, history (scrollback), cursor, transfer options (keep the modification time, offer to compress, drag-out limit) and the monitor interval. General only: language, program theme, path to ssh, updates, auto-lock, parallel transfers and everything else.
+- **“Settings” tab in the window of a server and a “Folder settings” button on every folder.** Each value shows where it comes from (“Inherited from the folder “Production””, “Inherited from the general settings”, “Set here”); a button returns it to the inherited value; a section or everything can be reset at once. Open terminals follow a change at once (a size set for a server is not changed by the zoom of the terminal: the zoom then lasts for this terminal only).
+- **Stored in a separate file `settings.v2.json`.** The overrides are keyed by the id of the folder or server; 1.9.x never opens this file, so it cannot lose them, and `settings.json` is not touched by them (checked by a test). Several copies of the program share it under the same file lock as `settings.json`; a file written by a newer version is left unchanged. The overrides of a deleted server or folder are deleted with it.
+- **Search in Settings** over the captions, hints, keys and keywords of all settings, in the language of the interface; a result is edited at once and has its own “Reset to default”. Every tab has “Reset the section to defaults” (with a confirmation). The Save button now writes only what the form changed, so a value edited through the search is not overwritten.
+- **Export and import of settings** (Settings → General): a JSON file with the general settings and the overrides of all folders and servers (never a password or key). Import shows a preview first — place, setting, old → new value, the entries that are refused and how many are already the same — and changes nothing until “Apply”; two modes: take the values of the file, or make the settings exactly like the file.
+- **A new terminal colour scheme “Red Alert”** (29 in all), made for the example below.
+- **Example: a reddish terminal for “Production”.** Folders → create “Production” → drag the production servers into it → the button “Folder settings” on the folder → Terminal colour scheme “Red Alert” (and, if wanted, a larger font). Every server in that folder and its subfolders opens in red terminals; a server that needs something else sets its own value in its “Settings” tab.
+
 **Memory**
 - **Only the language in use is loaded.** The seven translation catalogs (about 70 kB each) were all in the main script; now each is its own file and only the chosen one is read. The editor (CodeMirror with all the syntax highlighters, ~780 kB) and the task-manager window of the monitor are loaded when a file, a script, a note or the detailed monitor is opened for the first time. The main script went from 2041 kB to 698 kB (the “larger than 2000 kB” warning of the build is gone).
 - **WebGL only for the terminal on screen.** A terminal of a hidden tab gives its GPU context and glyph atlas back and takes a new one when it is shown again (with several tabs each used to keep its own).
 - **History of a new installation is 5 000 lines** instead of 10 000 (a full history of 200 columns costs about 12 MB per terminal); the setting “History (lines)” is unchanged and an existing `settings.json` keeps its value.
 - **WebView2 (Windows):** arguments `--in-process-gpu`, `--renderer-process-limit=1`, `--disable-background-networking`, `--disable-component-update`, `--disable-sync`, `--no-pings` and the features Translate, MediaRouter, AutofillServerCommunication and OptimizationHints off (the default arguments of wry are kept; the GPU stays on); while the window is minimised the WebView2 memory target is **Low** (`ICoreWebView2_19`; on an older runtime nothing happens). Two direct dependencies for it, only for Windows and in the versions that were already in `Cargo.lock`: `webview2-com` and `windows-core`.
+Measured on Windows 10 (Task Manager, one SSH tab open, private working set):
+
+| | 1.9.1 | 1.10.0 (stage B) |
+|---|---|---|
+| Total | 122.7 MB | **105.4 MB** (−17 MB, about 14 %) |
+| Processes | 8 | 7 (no separate GPU process: `--in-process-gpu`) |
+| WebView2 GPU | 36.9 | — (inside the browser process) |
+| WebView2 browser (manager) | 23.8 | 55.3 |
+| WebView2 renderer | 44.1 | 33.9 |
+| WebView2 network / storage | 6.2 / 3.1 | 4.8 / 2.9 |
+| d256Shell | 5.9 | 5.7 |
+| ssh / conhost | 1.9 / 0.9 | 1.9 / 1.0 |
+
 - `scripts/measure-memory.ps1` (run by hand on Windows): the private memory of the program and of all its WebView2 processes for an empty window, one tab and five tabs → `memory-<label>.csv`.
 
 **For developers**
@@ -22,6 +44,7 @@ Stage A: bug fixes (light themes, damaged settings, several copies of the progra
 - The test scripts share `scripts/env.sh`: the old app builds into its own directory (`~/.cache/d256tauri-target`) instead of the `/build` volume of the Rust rewrite, and `scripts/test-e2e.sh` works in the dev container as it is.
 - The terminal tests failed when the Rust rewrite's screenshot capture had left `~/.hushlogin` and `~/.bash_aliases` in the home of `tester` on the long-lived `sshd-password` container (no coloured prompt, no “Last login”). `scripts/reset-sshd-state.sh` removes such debris; the test server's entrypoint does it at every start.
 - A settings file that is not valid JSON is kept as `settings.json.bad` when the next save overwrites it.
+- The settings registry and its store were ported from the Rust rewrite (branch `rust-ci`) with their 26 tests; here the global values stay in `settings.json`, written only by the old code path, and the store handles the folder and server layers. New RPC: `registry`, `layer_get`, `layer_set`, `layer_reset`, `settings_for`, `settings_reset`, `settings_export`, `settings_file_read`, `settings_import_preview`, `settings_import_apply`.
 
 ## 1.9.1 — 2026-12-20
 Title bar with many tabs.

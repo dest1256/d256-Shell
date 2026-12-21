@@ -174,6 +174,8 @@ export class MonitorSource {
   private stopped = true;
   /** The user paused the graphs (no polling until resumed). */
   paused = false;
+  /** Interval set for the server or its folders (ms); `undefined`: the general one. */
+  private intervalOverride: number | undefined;
 
   constructor(
     private session: () => string,
@@ -193,8 +195,19 @@ export class MonitorSource {
     for (const l of this.listeners) l();
   }
 
+  private intervalMs(): number {
+    return this.intervalOverride ?? getSettings().monitor_interval_ms;
+  }
+
+  /** The interval for this server (`undefined`: the general one); applies at once. */
+  setIntervalOverride(ms: number | undefined): void {
+    if (ms === this.intervalOverride) return;
+    this.intervalOverride = ms;
+    this.restart();
+  }
+
   get intervalSec(): number {
-    return getSettings().monitor_interval_ms / 1000;
+    return this.intervalMs() / 1000;
   }
 
   start(): void {
@@ -218,7 +231,7 @@ export class MonitorSource {
 
   private schedule(): void {
     if (this.stopped) return;
-    this.timer = window.setTimeout(() => void this.tick(), Math.max(100, getSettings().monitor_interval_ms));
+    this.timer = window.setTimeout(() => void this.tick(), Math.max(100, this.intervalMs()));
   }
 
   private missingDevices(): boolean {

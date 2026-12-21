@@ -13,6 +13,7 @@ pub mod logging;
 pub mod monitor;
 pub mod paths;
 pub mod prompt;
+pub mod registry;
 pub mod remote_path;
 pub mod service;
 pub mod settings;

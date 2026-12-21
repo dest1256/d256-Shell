@@ -13,6 +13,7 @@ import { h, modal, toast } from './dom';
 import { icon } from './icons';
 import { schemeById } from './schemes';
 import { getSettings, onSettings, updateSettings } from './settings';
+import type { Settings } from './api';
 import { t } from './i18n';
 
 export type TermState = 'busy' | 'ok' | 'off';
@@ -123,6 +124,8 @@ export class TerminalView {
   private raf = 0;
   private fontSave: number | undefined;
   private unsub: () => void;
+  /** What the folders of the server and the server itself set for the terminal (font, scheme, scrollback, cursor). */
+  private over: Partial<Settings> = {};
   /** Set for a local shell / script: no SSH session behind this terminal. */
   private local: { profile?: string; script?: string } | null;
 
@@ -130,14 +133,15 @@ export class TerminalView {
     private sessionId: string,
     private serverId: string | undefined,
     private hooks: TerminalHooks,
-    opts: { prefill?: string; testid?: string; startup?: string[]; env?: string[]; local?: { profile?: string; script?: string } } = {},
+    opts: { over?: Partial<Settings>; prefill?: string; testid?: string; startup?: string[]; env?: string[]; local?: { profile?: string; script?: string } } = {},
   ) {
     this.local = opts.local ?? null;
+    this.over = opts.over ?? {};
     this.host = h('div', { class: 'term-host', 'data-testid': opts.testid ?? 'terminal' });
     this.prefill = opts.prefill ?? null;
     this.startup = opts.startup ?? [];
     this.envCommands = opts.env ?? [];
-    const s = getSettings();
+    const s = this.eff();
     this.term = new Terminal({
       allowProposedApi: true,
       fontFamily: s.font_family,
@@ -551,22 +555,35 @@ export class TerminalView {
     this.term.options.fontSize = n;
     this.scheduleFit();
     window.clearTimeout(this.fontSave);
-    this.fontSave = window.setTimeout(() => void updateSettings({ font_size: n }).catch(() => undefined), 500);
+    // a size set for the server/folder is not the general one: the zoom then lasts for this terminal only
+    if (this.over.font_size === undefined) this.fontSave = window.setTimeout(() => void updateSettings({ font_size: n }).catch(() => undefined), 500);
   }
 
   private zoomReset(): void {
-    this.term.options.fontSize = 14;
+    this.term.options.fontSize = this.over.font_size ?? 14;
     this.scheduleFit();
-    void updateSettings({ font_size: 14 }).catch(() => undefined);
+    if (this.over.font_size === undefined) void updateSettings({ font_size: 14 }).catch(() => undefined);
   }
 
   private applyScheme(): void {
-    const t = schemeById(getSettings().scheme).theme;
+    const t = schemeById(this.eff().scheme).theme;
     this.el.style.background = t.background ?? '#000';
   }
 
+  /** The general settings with this server's overrides on top. */
+  private eff(): Settings {
+    return { ...getSettings(), ...this.over };
+  }
+
+  /** The overrides of the server or its folders changed: apply them. */
+  setOverrides(o: Partial<Settings>): void {
+    if (this.disposed || JSON.stringify(o) === JSON.stringify(this.over)) return;
+    this.over = o;
+    this.applySettings();
+  }
+
   private applySettings(): void {
-    const s = getSettings();
+    const s = this.eff();
     const o = this.term.options;
     o.fontFamily = s.font_family;
     if (o.fontSize !== s.font_size) o.fontSize = s.font_size;

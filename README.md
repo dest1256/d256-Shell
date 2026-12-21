@@ -67,7 +67,7 @@ In the server form the private key can be pasted or loaded from a file: its text
 
 ### Themes, remembered tabs, archives
 
-**15 program themes** and **28 terminal colour schemes** (Settings → Appearance) with a live preview, a follow-the-system mode and a mode that takes the program colours from the terminal scheme. **Remember the tabs** like a browser: SSH sessions, SFTP managers (with the open files), notes and scripts come back at the next start; a server connects when you open its tab. A **folder or many files** from the SFTP manager can be sent as one `tar.gz` and unpacked by a command typed into your own terminal (you see and confirm it).
+**15 program themes** and **29 terminal colour schemes** (Settings → Appearance) with a live preview, a follow-the-system mode and a mode that takes the program colours from the terminal scheme. **Settings per folder and server:** the colour scheme (for example a red one for a “Production” folder), font, history, cursor, transfer options and monitor interval can be set for a folder or one server, each value shows where it is inherited from; search in Settings, reset by setting or section, export and import with a preview. **Remember the tabs** like a browser: SSH sessions, SFTP managers (with the open files), notes and scripts come back at the next start; a server connects when you open its tab. A **folder or many files** from the SFTP manager can be sent as one `tar.gz` and unpacked by a command typed into your own terminal (you see and confirm it).
 
 ### SFTP manager
 

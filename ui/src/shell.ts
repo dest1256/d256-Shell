@@ -8,6 +8,7 @@ import { createFolders, decorateRows, registerSpring } from './folders';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { connectFlow } from './connect';
 import { changeMasterDialog, serverForm, settingsDialog } from './dialogs';
+import { overridesFor, watchOverrides } from './layers';
 import { clear, confirmDialog, h, modal, popupMenu, promptDialog, toast } from './dom';
 import { Explorer } from './explorer';
 import { SftpManager } from './sftpmgr';
@@ -540,6 +541,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       onReconnect: () => reconnect(),
     });
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
+    const over = await overridesFor(s.serverId);
     const terminal = new TerminalView(info.session_id, s.serverId, {
       onClose: () => void closeTab(id),
       onState: (st) => {
@@ -547,7 +549,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         tab.state = st;
         renderTabs();
       },
-    });
+    }, { over });
     const panes = new PaneSet();
     // mini task manager under the terminal (numbers, small graphs); a click opens the detailed pane
     // one monitor per server, shared by all its tabs; a quick connection has none to share
@@ -556,6 +558,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     let unregister: (() => void) | null = info.sftp_error ? null : monitors.register(target, info.name, sessionNow);
     const watch = monitors.watch(target, () => activeId === id, () => (panes.active === 'monitor' ? null : BAR_PARTS));
     const mon = watch.src;
+    const offOver = watchOverrides(s.serverId, (o) => {
+      terminal.setOverrides(o);
+      mon.setIntervalOverride(o.monitor_interval_ms);
+    });
     const mcol = monitorColumn(target, () => activeId === id);
     const bar = new MonitorBar(mon, () => void openMonitor(), info.sftp_error ? t('Monitoring is unavailable: the server has no SFTP') : undefined, () => mcol.toggle());
     bar.setVisible(getSettings().monitor_enabled);
@@ -563,6 +569,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.onShow = () => panes.activate(panes.active || 'term');
     tab.dispose = () => {
       terminal.dispose();
+      offOver();
       watch.release();
       unregister?.();
       bar.dispose();
@@ -603,7 +610,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         sessionNow(),
         s.serverId,
         { onClose: () => void side.close(pid), onState: () => undefined },
-        { prefill: plan.prefill ? plan.prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: plan.startup, env: plan.env },
+        { over: await overridesFor(s.serverId), prefill: plan.prefill ? plan.prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: plan.startup, env: plan.env },
       );
       copy.el.addEventListener('focusin', () => (source = copy));
       side.add({
@@ -766,7 +773,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     }
     const id = `sftp${++sftpCounter}`;
     const tab: Tab = { id, title: t('SFTP · {0}', opts.label), icon: 'upload', iconKey: opts.serverId ? iconKey('server', opts.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'ok', view: h('div', { class: 'session', 'data-testid': 'sftp-tab' }) };
+    let sftpOver = await overridesFor(opts.serverId);
+    const offSftpOver = watchOverrides(opts.serverId, (o) => (sftpOver = o));
     const mgr = new SftpManager({
+      overrides: () => sftpOver,
       sessionId: info.session_id,
       initialDir,
       initialLocal: restore?.local,
@@ -802,7 +812,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     });
     tab.view.append(mgr.el);
     tab.onShow = () => mgr.show();
-    tab.dispose = () => mgr.dispose();
+    tab.dispose = () => (offSftpOver(), mgr.dispose());
     tab.dirty = () => mgr.dirty();
     tab.saved = () => {
       if (!opts.serverId) return null;

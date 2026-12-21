@@ -173,6 +173,7 @@ impl Service {
             }
             v.save().map(|_| json!({ "ok": true }))
         })
+        .inspect(|_| self.forget_layer(&crate::registry::Layer::Folder(id.to_owned())))
     }
 
     /// Move a folder into another one (`parent` empty = to the top).

@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 
 mod folders;
+mod layers;
 mod local;
 
 #[derive(Debug, Serialize)]
@@ -116,6 +117,8 @@ pub struct Service {
     settings: Mutex<Settings>,
     /// What settings.json held when this copy last read or wrote it (the ancestor of the merge on save).
     settings_base: Mutex<Settings>,
+    /// Overrides of folders and hosts (`settings.v2.json`).
+    layers: layers::Layers,
     /// Program that ssh starts as SSH_ASKPASS: this executable (it switches to helper mode by env var).
     askpass_exe: std::path::PathBuf,
     /// Counters of this computer (the local monitor keeps state between samples).
@@ -187,7 +190,9 @@ impl Service {
         }
         hub.transfers
             .set_parallel(settings.parallel_transfers as usize);
+        let layers = layers::Layers::open(&dirs);
         Self {
+            layers,
             dirs,
             kdf,
             vault: Mutex::new(None),
@@ -348,7 +353,10 @@ impl Service {
         let mut r = self.call_inner(method, params);
         if let (Ok(Value::Object(o)), false) = (
             &mut r,
-            matches!(method, "get_settings" | "set_settings" | "sync_external"),
+            matches!(
+                method,
+                "get_settings" | "set_settings" | "sync_external" | "settings_for" | "registry"
+            ),
         ) {
             if let Ok(mut g) = self.vault.lock() {
                 if let Some(v) = g.as_mut() {
@@ -570,6 +578,16 @@ impl Service {
             }
             "set_settings" => self.set_settings(&params),
             "sync_external" => self.sync_external(),
+            "registry" => Ok(self.registry_list()),
+            "layer_get" => self.layer_get(&params),
+            "layer_set" => self.layer_set(&params),
+            "layer_reset" => self.layer_reset(&params),
+            "settings_for" => self.settings_for(&params),
+            "settings_reset" => self.settings_reset(&params),
+            "settings_export" => self.settings_export(&params),
+            "settings_file_read" => self.settings_file_read(&params),
+            "settings_import_preview" => self.settings_import_preview(&params),
+            "settings_import_apply" => self.settings_import_apply(&params),
             "ssh_info" => Ok(self.ssh_info()),
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
@@ -696,6 +714,7 @@ impl Service {
                     v.data.servers.retain(|s| s.id != id);
                     v.save().map(|_| json!({}))
                 })
+                .inspect(|_| self.forget_layer(&crate::registry::Layer::Host(id.clone())))
             }
             _ => Err(ApiError::new(
                 "unknown_method",
@@ -775,7 +794,14 @@ impl Service {
                     .transfer_plan(&need("session_id")?, &need("kind")?, &paths, &need("dest")?)
             }
             "transfer_start" => {
-                let st = self.settings_snapshot();
+                // transfer options may be set for a folder or host (stage C)
+                let st = self.effective_settings(
+                    self.hub
+                        .session_server_id(
+                            p.get("session_id").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .as_deref(),
+                );
                 let kind = kind(&need("kind")?)?;
                 let items = p
                     .get("items")
@@ -1316,6 +1342,212 @@ mod tests {
                 && g["placement"].as_object().unwrap().is_empty(),
             "{g}"
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn layers_folder_chain_host_and_forget() {
+        let (s, root) = svc("layers");
+        s.call("create_vault", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        let prod = s
+            .call("folder_save", json!({"name": "Production"}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let eu = s
+            .call("folder_save", json!({"name": "EU", "parent": prod}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let a = s.call("save_server", srv("a")).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let b = s.call("save_server", srv("b")).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.call(
+            "folder_place",
+            json!({"keys": [format!("server:{a}")], "folder": eu}),
+        )
+        .unwrap();
+        s.call(
+            "set_settings",
+            json!({"scheme": "dracula", "font_size": 15}),
+        )
+        .unwrap();
+        // the folder sets the scheme, the host the font size
+        s.call(
+            "layer_set",
+            json!({"kind":"folder","id":prod,"key":"scheme","value":"solarized-dark"}),
+        )
+        .unwrap();
+        s.call(
+            "layer_set",
+            json!({"kind":"host","id":a,"key":"font_size","value":20}),
+        )
+        .unwrap();
+        let fa = s.call("settings_for", json!({"server_id": a})).unwrap()["settings"].clone();
+        assert_eq!(fa["scheme"], "solarized-dark");
+        assert_eq!(fa["font_size"], 20);
+        // another host outside the folder, and the global settings, are untouched
+        let fb = s.call("settings_for", json!({"server_id": b})).unwrap()["settings"].clone();
+        assert_eq!(
+            (fb["scheme"].as_str(), fb["font_size"].as_i64()),
+            (Some("dracula"), Some(15))
+        );
+        assert_eq!(
+            s.call("get_settings", json!({})).unwrap()["scheme"],
+            "dracula"
+        );
+        // the screen of the host: where each value comes from
+        let l = s.call("layer_get", json!({"kind":"host","id":a})).unwrap();
+        let item = |k: &str| {
+            l["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|i| i["key"] == k)
+                .unwrap()
+                .clone()
+        };
+        assert_eq!(item("scheme")["source"]["name"], "Production");
+        assert_eq!(item("scheme")["own"], false);
+        assert_eq!(item("font_size")["own"], true);
+        assert_eq!(item("font_size")["inherited"]["source"]["type"], "global");
+        // nested folder: EU inherits from Production
+        let le = s
+            .call("layer_get", json!({"kind":"folder","id":eu}))
+            .unwrap();
+        let sch = le["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["key"] == "scheme")
+            .unwrap()
+            .clone();
+        assert_eq!(sch["source"]["id"], json!(prod));
+        // keys that are global-only are refused, wrong values too
+        assert!(s
+            .call(
+                "layer_set",
+                json!({"kind":"host","id":a,"key":"language","value":"ru"})
+            )
+            .is_err());
+        assert!(s
+            .call(
+                "layer_set",
+                json!({"kind":"host","id":a,"key":"font_size","value":9999})
+            )
+            .is_err());
+        // reset one override: back to the inherited value
+        s.call(
+            "layer_reset",
+            json!({"kind":"host","id":a,"key":"font_size"}),
+        )
+        .unwrap();
+        assert_eq!(
+            s.call("settings_for", json!({"server_id": a})).unwrap()["settings"]["font_size"],
+            15
+        );
+        // the old version's file does not hold the overrides and keeps the global values
+        let legacy = std::fs::read_to_string(root.join("settings.json")).unwrap();
+        assert!(!legacy.contains("solarized-dark"), "{legacy}");
+        let v2 = std::fs::read_to_string(root.join("settings.v2.json")).unwrap();
+        assert!(v2.contains("solarized-dark"));
+        // deleting the folder and the server removes their overrides
+        s.call(
+            "layer_set",
+            json!({"kind":"host","id":a,"key":"font_size","value":18}),
+        )
+        .unwrap();
+        s.call("delete_server", json!({"id": a})).unwrap();
+        s.call("folder_delete", json!({"id": prod})).unwrap();
+        let v2 = std::fs::read_to_string(root.join("settings.v2.json")).unwrap();
+        assert!(
+            !v2.contains("solarized-dark") && !v2.contains("\"font_size\": 18"),
+            "{v2}"
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn global_reset_export_and_import_preview() {
+        let (s, root) = svc("exportimp");
+        s.call("create_vault", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        let f = s.call("folder_save", json!({"name": "Prod"})).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.call("set_settings", json!({"font_size": 17, "scrollback": 9000}))
+            .unwrap();
+        s.call(
+            "layer_set",
+            json!({"kind":"folder","id":f,"key":"cursor_style","value":"bar"}),
+        )
+        .unwrap();
+        let doc = s.call("settings_export", json!({})).unwrap()["doc"].clone();
+        assert_eq!(doc["global"]["font_size"], 17);
+        assert_eq!(doc["folders"][&f]["cursor_style"], "bar");
+        // reset one key to the default, then the whole section
+        let r = s
+            .call("settings_reset", json!({"key": "font_size"}))
+            .unwrap();
+        assert_ne!(r["font_size"], 17);
+        let r = s
+            .call("settings_reset", json!({"section": "Terminal"}))
+            .unwrap();
+        assert_ne!(r["scrollback"], 9000);
+        // the preview shows what the file would change and changes nothing
+        let p = s
+            .call(
+                "settings_import_preview",
+                json!({"doc": doc, "mode": "merge"}),
+            )
+            .unwrap();
+        let keys: Vec<_> = p["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["key"].as_str().unwrap().to_owned())
+            .collect();
+        assert!(
+            keys.contains(&"font_size".to_owned()) && keys.contains(&"scrollback".to_owned()),
+            "{keys:?}"
+        );
+        assert_ne!(s.call("get_settings", json!({})).unwrap()["font_size"], 17);
+        // apply: global through settings.json, folder through the v2 file
+        s.call("layer_reset", json!({"kind":"folder","id":f}))
+            .unwrap();
+        let a = s
+            .call(
+                "settings_import_apply",
+                json!({"doc": doc, "mode": "merge"}),
+            )
+            .unwrap();
+        assert!(a["applied"].as_u64().unwrap() >= 3);
+        let g = s.call("get_settings", json!({})).unwrap();
+        assert_eq!(
+            (g["font_size"].as_i64(), g["scrollback"].as_i64()),
+            (Some(17), Some(9000))
+        );
+        let l = s
+            .call("layer_get", json!({"kind":"folder","id":f}))
+            .unwrap();
+        assert!(l["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["key"] == "cursor_style" && i["own"] == true));
+        // something that is not a settings file is refused
+        assert!(s
+            .call("settings_import_preview", json!({"doc": {"x": 1}}))
+            .is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

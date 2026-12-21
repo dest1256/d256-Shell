@@ -1057,6 +1057,15 @@ impl Hub {
             .map_err(|e| api_err("io", e))
     }
 
+    /// The saved server a connection belongs to (`None`: quick connect or unknown session).
+    pub fn session_server_id(&self, session_id: &str) -> Option<String> {
+        self.sessions
+            .lock()
+            .expect("lock")
+            .get(session_id)
+            .and_then(|s| s.info.server_id.clone())
+    }
+
     pub fn term_session(&self, id: &str) -> Option<String> {
         self.term(id).ok().map(|t| t.ssh_session.clone())
     }

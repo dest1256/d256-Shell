@@ -331,7 +331,7 @@ fn keep_bad_copy(path: &Path, old: &[u8]) {
 }
 
 /// tmp + fsync + rename. The temporary name is unique to this process and thread: two writers never share it.
-fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(

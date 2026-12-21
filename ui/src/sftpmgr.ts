@@ -2,7 +2,7 @@
 // list, a status log on top, the function keys (F2 ... F9) and the transfer queue at the bottom. The panes are the same
 // explorer as everywhere else; this file adds the trees, the log, the queue, copy / move between the panes, comparison
 // of the two folders and the quick filter.
-import { api, ApiError, DirEntry, TransferView, transfers } from './api';
+import { api, ApiError, DirEntry, Settings, TransferView, transfers } from './api';
 import { clear, confirmDialog, h, modal, toast } from './dom';
 import { Explorer, formatSize, Mark } from './explorer';
 import { icon } from './icons';
@@ -279,6 +279,8 @@ interface PaneUi {
 }
 
 export interface SftpManagerOpts {
+  /** What the folders of the server and the server itself set (transfer options). */
+  overrides?: () => Partial<Settings>;
   sessionId: string;
   /** Log in again; the new session id, or null. */
   reconnect: () => Promise<string | null>;
@@ -602,7 +604,7 @@ export class SftpManager {
       if (!ok) return;
     }
     const dest = drop?.dest ?? to.explorer.currentPath;
-    if (upload && !move && getSettings().compress_uploads && this.o.terminalFor?.()) {
+    if (upload && !move && (this.o.overrides?.().compress_uploads ?? getSettings().compress_uploads) && this.o.terminalFor?.()) {
       const how = await this.offerArchive(items.map((i) => i.path));
       if (how === 'cancel') return;
       if (how === 'archive') return void (await this.uploadArchive(items.map((i) => i), dest));

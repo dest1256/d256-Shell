@@ -8,6 +8,7 @@ import { t } from './i18n';
 import { iconFor, iconKey } from './iconkit';
 import { icon } from './icons';
 import type { Section } from './sections';
+import { folderSettingsDialog, overridesChanged } from './layers';
 import { getSettings } from './settings';
 import { errText, pref } from './util';
 
@@ -201,6 +202,7 @@ export function createFolders(ctx: FoldersCtx): FoldersSection {
     if (!(await confirmDialog(t('Delete folder?'), t('“{0}” will be deleted. What is inside stays: it moves up one level, nothing else is deleted.', f.name), t('Delete'), true))) return;
     try {
       await api.folderDelete(f.id);
+      overridesChanged();
       open.delete(f.id);
       saveOpen();
       if (selected === f.id) selected = '';
@@ -214,6 +216,7 @@ export function createFolders(ctx: FoldersCtx): FoldersSection {
     try {
       if (keys.length === 1 && keys[0].startsWith('folder:')) await api.folderMove(keys[0].slice(7), folder);
       else await api.folderPlace(keys, folder);
+      overridesChanged();
       if (folder) {
         open.add(folder);
         saveOpen();
@@ -307,7 +310,7 @@ export function createFolders(ctx: FoldersCtx): FoldersSection {
       h('button', { type: 'button', class: 'caret', 'aria-label': isOpen ? t('Collapse') : t('Expand'), 'data-testid': 'folder-caret', onclick: (e) => (e.stopPropagation(), toggle()) }, isOpen ? '▾' : '▸'),
       h('span', { class: 'srv-ico' }, icon('folder', 16)),
       h('div', { class: 'grow' }, h('div', { class: 'srv-name' }, f.name), h('div', { class: 'sub' }, t('Items: {0}', count(f)))),
-      h('div', { class: 'srv-actions' }, iconBtn('plus', t('New subfolder'), 'folder-new-sub', () => void create(f.id)), iconBtn('rename', t('Rename (F2)'), 'folder-rename', () => void rename(f)), iconBtn('trash', t('Delete (Del)'), 'folder-delete', () => void remove(f))),
+      h('div', { class: 'srv-actions' }, iconBtn('plus', t('New subfolder'), 'folder-new-sub', () => void create(f.id)), iconBtn('rename', t('Rename (F2)'), 'folder-rename', () => void rename(f)), iconBtn('settings', t('Folder settings'), 'folder-settings', () => void folderSettingsDialog(f.id, f.name)), iconBtn('trash', t('Delete (Del)'), 'folder-delete', () => void remove(f))),
     );
     attachItemDrag(row, `folder:${f.id}`, f.name);
     return row;
