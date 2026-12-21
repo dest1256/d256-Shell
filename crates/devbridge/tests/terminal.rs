@@ -1057,3 +1057,58 @@ fn engine_can_be_set_per_server_and_auto_falls_back_to_builtin_without_openssh()
     let (_, info) = Term::open(&svc, &session);
     assert_eq!(info["engine"], "openssh"); // Automatic: OpenSSH is installed here
 }
+
+#[test]
+fn builtin_duplicate_finds_its_own_shell_among_several_of_one_session() {
+    need_servers!();
+    let svc = builtin_service("tb-ctx");
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    let ctx = |t: &Term| svc.call("term_context", json!({"term_id": t.id})).unwrap();
+
+    t.send("cd /tmp\r");
+    t.expect("/tmp\x1b[00m$ ", 0, T);
+    let c = ctx(&t);
+    assert_eq!(c["found"], true, "{c}");
+    assert_eq!(c["cwd"], "/tmp");
+    assert!(c["fg"].is_null(), "{c}");
+
+    // a program in the foreground and a virtualenv
+    let at = t.out.len();
+    t.send("export VIRTUAL_ENV=/opt/venv-test; cd /var/log; tail -f /etc/hostname\r");
+    t.expect("\n", at + 40, T);
+    thread::sleep(Duration::from_millis(600));
+    let c = ctx(&t);
+    assert_eq!(c["cwd"], "/var/log", "{c}");
+    assert_eq!(c["fg"], json!(["tail", "-f", "/etc/hostname"]), "{c}");
+    assert_eq!(c["env"]["VIRTUAL_ENV"], "/opt/venv-test", "{c}");
+
+    // two more built-in terminals of the SAME session: every one finds exactly its own shell
+    let session = svc_session_of(&svc, &t);
+    let (mut t2, _) = Term::open(&svc, &session);
+    t2.expect(READY, 0, T);
+    let (mut t3, _) = Term::open(&svc, &session);
+    t3.expect(READY, 0, T);
+    t2.send("cd /usr\r");
+    t2.expect("/usr\x1b[00m$ ", 0, T);
+    t3.send("cd /etc\r");
+    t3.expect("/etc\x1b[00m$ ", 0, T);
+    assert_eq!(ctx(&t2)["cwd"], "/usr");
+    assert_eq!(ctx(&t3)["cwd"], "/etc");
+    assert!(ctx(&t2)["fg"].is_null() && ctx(&t3)["fg"].is_null());
+    assert_eq!(ctx(&t)["cwd"], "/var/log");
+}
+
+#[test]
+fn builtin_duplicate_without_accepted_variable_gives_the_output_only_and_no_error() {
+    need_servers!();
+    let svc = builtin_service("tb-noenv");
+    let mut t = builtin_login(&svc, "sshd-noenv", PASS);
+    // the terminal itself works
+    let at = t.out.len();
+    t.send("echo works-$((20+22)); echo \"[${LC_D256_TERM:-unset}]\"\r");
+    t.expect("[unset]", at, T);
+    // but there is no way to find its shell: no context, no error
+    let c = svc.call("term_context", json!({"term_id": t.id})).unwrap();
+    assert_eq!(c["found"], false, "{c}");
+    assert!(c["reason"].as_str().is_some_and(|r| !r.is_empty()));
+}

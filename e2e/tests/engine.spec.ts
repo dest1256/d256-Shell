@@ -89,3 +89,36 @@ test('built-in engine with a 2FA server: the code is asked once, when connecting
   await waitFor(page, /\$ $/m);
   await expect(page.getByTestId('prompt-input')).toHaveCount(0); // no second question
 });
+
+test('Duplicate terminal works with the built-in engine: folder, venv and the running program are repeated', async ({ page }) => {
+  await start(page);
+  await rpc(bridge.url, 'set_settings', { terminal_engine: 'builtin' });
+  await connectFirst(page);
+  await acceptHostKey(page);
+  await waitFor(page, /\$ $/m);
+  await expect(page.getByTestId('tab-badge-s1')).toHaveText('Built-in');
+  await page.getByTestId('terminal').click();
+  await page.keyboard.type("mkdir -p /tmp/vv/bin && printf 'export VIRTUAL_ENV=/tmp/vv\\n' > /tmp/vv/bin/activate && . /tmp/vv/bin/activate");
+  await page.keyboard.press('Enter');
+  await page.keyboard.type("printf 'UNIQUE-LINE-XYZ\\n' > /tmp/dupfile && cd /tmp && tail -f dupfile");
+  await page.keyboard.press('Enter');
+  await waitFor(page, /\nUNIQUE-LINE-XYZ/);
+  await page.waitForTimeout(500);
+  await page.keyboard.press('Control+Shift+d');
+  const dlg = page.getByTestId('clone-dialog');
+  await expect(dlg).toBeVisible();
+  await expect(dlg).toContainText('folder /tmp');
+  expect((await page.getByTestId('clone-lines').inputValue()).split('\n')).toEqual(['cd /tmp', '. /tmp/vv/bin/activate', 'tail -f dupfile']);
+  await page.getByTestId('clone-ok').click();
+  await expect(page.getByTestId('terminal-copy')).toBeVisible();
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const t = (document.querySelector('[data-testid="terminal-copy"]') as unknown as { __term: XTerm }).__term.buffer.active;
+        const out: string[] = [];
+        for (let i = 0; i < t.length; i++) out.push(t.getLine(i)?.translateToString(true) ?? '');
+        return out.join('\n');
+      }),
+    { timeout: 30_000 })
+    .toMatch(/new shell[\s\S]*tail -f dupfile[\s\S]*UNIQUE-LINE-XYZ/);
+});

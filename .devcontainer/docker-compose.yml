@@ -19,7 +19,7 @@ services:
       # Integration tests run against these containers (never against real servers).
       D256SHELL_TEST_SSH: "1"
       D256SHELL_TEST_LOGS: /sshlogs
-    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-key, sshd-jump, sshd-inner]
+    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner]
 
   sshd-password:
     build: { context: ../test-server }
@@ -40,6 +40,11 @@ services:
     build: { context: ../test-server }
     environment: { MODE: nosftp, LOG_NAME: sshd-nosftp }
     ports: ["127.0.0.1:2225:22"]
+    volumes: ["sshlogs:/var/log/sshtest"]
+  sshd-noenv:
+    build: { context: ../test-server }
+    environment: { MODE: noenv, LOG_NAME: sshd-noenv }
+    ports: ["127.0.0.1:2230:22"]
     volumes: ["sshlogs:/var/log/sshtest"]
   sshd-otherkey:
     build: { context: ../test-server }

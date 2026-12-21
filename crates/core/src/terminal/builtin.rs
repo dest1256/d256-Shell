@@ -18,6 +18,7 @@ enum Cmd {
 pub struct BuiltinTerm {
     shared: Arc<Shared>,
     tx: mpsc::UnboundedSender<Cmd>,
+    marker: String,
 }
 
 impl BuiltinTerm {
@@ -27,8 +28,9 @@ impl BuiltinTerm {
         link: &Link,
         cols: u16,
         rows: u16,
+        marker: String,
     ) -> Result<Arc<BuiltinTerm>, String> {
-        let mut ch = link.open_shell(cols, rows).await?;
+        let mut ch = link.open_shell(cols, rows, Some(&marker)).await?;
         let shared = Shared::new();
         let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
         let sh = shared.clone();
@@ -65,7 +67,12 @@ impl BuiltinTerm {
             }
             sh.finish(code.unwrap_or(0));
         });
-        Ok(Arc::new(BuiltinTerm { shared, tx }))
+        Ok(Arc::new(BuiltinTerm { shared, tx, marker }))
+    }
+
+    /// The value of `LC_D256_TERM` that the shell of this terminal was started with.
+    pub fn marker(&self) -> &str {
+        &self.marker
     }
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {

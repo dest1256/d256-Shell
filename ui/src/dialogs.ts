@@ -507,7 +507,7 @@ export async function settingsDialog(): Promise<void> {
         'security',
         h('h4', {}, t('Terminal engine')),
         field(t('Terminal engine'), engine),
-        h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.')),
+        h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
         h('h4', {}, t('System ssh')),
         h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),
         field(t('Path to ssh (ssh.exe on Windows)'), sshPath),

@@ -381,12 +381,19 @@ impl Link {
         &self,
         cols: u16,
         rows: u16,
+        marker: Option<&str>,
     ) -> Result<russh::Channel<russh::client::Msg>, String> {
         let ch = self
             .handle
             .channel_open_session()
             .await
             .map_err(|e| e.to_string())?;
+        // Sent before the shell, without waiting for an answer: a server that does not accept it just ignores it.
+        if let Some(m) = marker {
+            let _ = ch
+                .set_env(false, crate::terminal::context::MARKER_VAR, m)
+                .await;
+        }
         ch.request_pty(
             true,
             "xterm-256color",

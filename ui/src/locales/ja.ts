@@ -954,10 +954,12 @@ const catalog: Record<string, string> = {
   "Built-in": "内蔵",
   "OpenSSH": "OpenSSH",
   "Terminal engine": "ターミナルエンジン",
-  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵クライアントには ssh プロセスがないため、ターミナルの複製ではフォルダーや実行中のプログラムを再現できません。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
   "The connection is closed.": "接続が閉じられています。",
   "Could not open a shell: {0}": "シェルを開けませんでした: {0}",
   "The built-in terminal does not report the folder and the running program.": "内蔵ターミナルはフォルダーと実行中のプログラムを報告しません。",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵ターミナルはサーバーが受け入れる必要がある変数 (LC_D256_TERM) でサーバー上の自分のシェルを見つけます。受け入れられない場合、ターミナルの複製は出力のみを表示します。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵クライアントには ssh プロセスがないため、ターミナルの複製ではフォルダーや実行中のプログラムを再現できません。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
+  "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "このターミナルのシェルがサーバー上で見つかりません（プロセス環境に SSH_CONNECTION/SSH_CLIENT も LC_D256_TERM もありません）。",
 };
 export default catalog;

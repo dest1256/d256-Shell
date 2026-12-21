@@ -140,9 +140,33 @@ pub fn analyze(stats: &HashMap<i64, Stat>, shell: i64, leader: i64) -> Chain {
     }
 }
 
+/// How the shell of a terminal is recognised among the processes of the server.
+pub enum ShellMatch {
+    /// The system `ssh` of the terminal uses this local port (the server sees it in `SSH_CONNECTION`).
+    Port(u16),
+    /// The built-in terminal sent `LC_D256_TERM=<marker>` before it started the shell.
+    Marker(String),
+}
+
+/// The variable the built-in terminal sets to find its own shell on the server.
+pub const MARKER_VAR: &str = "LC_D256_TERM";
+
+impl ShellMatch {
+    fn matches(&self, environ: &str) -> bool {
+        match self {
+            ShellMatch::Port(p) => ssh_client_port(environ) == Some(*p),
+            ShellMatch::Marker(m) => {
+                let want = format!("{MARKER_VAR}={m}");
+                environ.split('\0').any(|v| v == want)
+            }
+        }
+    }
+}
+
 impl SftpConnection {
-    /// Find the shell of the terminal whose `ssh` uses local port `local_port` and describe its state.
-    pub async fn shell_context(self: &Arc<Self>, local_port: u16) -> Result<Value, String> {
+    /// Find the shell of a terminal and describe its state.
+    pub async fn shell_context(self: &Arc<Self>, how: ShellMatch) -> Result<Value, String> {
+        let how = Arc::new(how);
         let names: Vec<String> = self
             .sftp
             .read_dir("/proc".to_string())
@@ -184,12 +208,12 @@ impl SftpConnection {
         for chunk in leaders.chunks(32) {
             let mut set = JoinSet::new();
             for pid in chunk {
-                let (c, pid) = (self.clone(), *pid);
+                let (c, pid, how) = (self.clone(), *pid, how.clone());
                 set.spawn(async move {
                     let env = c
                         .read_small(&format!("/proc/{pid}/environ"), 256 * 1024)
                         .await?;
-                    (ssh_client_port(&env) == Some(local_port)).then_some(pid)
+                    how.matches(&env).then_some(pid)
                 });
             }
             while let Some(r) = set.join_next().await {
@@ -200,7 +224,7 @@ impl SftpConnection {
         }
         let Some(shell_pid) = shell else {
             return Ok(
-                json!({ "found": false, "reason": "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT in the process environment)." }),
+                json!({ "found": false, "reason": "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment)." }),
             );
         };
         let st = stats[&shell_pid].clone();

@@ -954,10 +954,12 @@ const catalog: Record<string, string> = {
   "Built-in": "Intégré",
   "OpenSSH": "OpenSSH",
   "Terminal engine": "Moteur du terminal",
-  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré. Le client intégré n’a pas de processus ssh : la copie d’un terminal ne peut donc pas reprendre le dossier ni le programme en cours. Un dossier ou un serveur peut choisir son propre moteur dans son onglet Réglages.",
   "The connection is closed.": "La connexion est fermée.",
   "Could not open a shell: {0}": "Impossible d’ouvrir un shell : {0}",
   "The built-in terminal does not report the folder and the running program.": "Le terminal intégré ne signale ni le dossier ni le programme en cours.",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré. Le terminal intégré retrouve son shell sur le serveur grâce à une variable (LC_D256_TERM) que le serveur doit accepter ; sans elle, la copie d’un terminal n’affiche que la sortie. Un dossier ou un serveur peut choisir son propre moteur dans son onglet Réglages.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré. Le client intégré n’a pas de processus ssh : la copie d’un terminal ne peut donc pas reprendre le dossier ni le programme en cours. Un dossier ou un serveur peut choisir son propre moteur dans son onglet Réglages.",
+  "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "Le shell de ce terminal est introuvable sur le serveur (ni SSH_CONNECTION/SSH_CLIENT ni LC_D256_TERM dans l’environnement des processus).",
 };
 export default catalog;

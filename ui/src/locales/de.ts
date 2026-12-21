@@ -954,10 +954,12 @@ const catalog: Record<string, string> = {
   "Built-in": "Eingebaut",
   "OpenSSH": "OpenSSH",
   "Terminal engine": "Terminal-Engine",
-  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automatisch: das System-OpenSSH, wenn es gefunden wird, sonst der eingebaute Client. Der eingebaute Client hat keinen ssh-Prozess, daher kann die Kopie eines Terminals Ordner und laufendes Programm nicht wiederholen. Ein Ordner oder Server kann auf seiner Registerkarte Einstellungen eine eigene Engine wählen.",
   "The connection is closed.": "Die Verbindung ist geschlossen.",
   "Could not open a shell: {0}": "Die Shell konnte nicht geöffnet werden: {0}",
   "The built-in terminal does not report the folder and the running program.": "Das eingebaute Terminal meldet weder Ordner noch laufendes Programm.",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "Automatisch: das System-OpenSSH, wenn es gefunden wird, sonst der eingebaute Client.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "Automatisch: das System-OpenSSH, wenn es gefunden wird, sonst der eingebaute Client. Das eingebaute Terminal findet seine Shell auf dem Server über eine Variable (LC_D256_TERM), die der Server akzeptieren muss; ohne sie zeigt die Kopie eines Terminals nur die Ausgabe. Ein Ordner oder Server kann auf seiner Registerkarte Einstellungen eine eigene Engine wählen.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automatisch: das System-OpenSSH, wenn es gefunden wird, sonst der eingebaute Client. Der eingebaute Client hat keinen ssh-Prozess, daher kann die Kopie eines Terminals Ordner und laufendes Programm nicht wiederholen. Ein Ordner oder Server kann auf seiner Registerkarte Einstellungen eine eigene Engine wählen.",
+  "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "Die Shell dieses Terminals wurde auf dem Server nicht gefunden (weder SSH_CONNECTION/SSH_CLIENT noch LC_D256_TERM in der Prozessumgebung).",
 };
 export default catalog;

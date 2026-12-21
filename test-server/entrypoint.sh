@@ -42,6 +42,12 @@ case "$MODE" in
     echo "PasswordAuthentication yes
 KbdInteractiveAuthentication no
 UsePAM no" >> $C ;;
+  noenv)
+    # a server that accepts no environment variables from the client (no AcceptEnv LC_*): the built-in terminal's marker is refused
+    sed -i '/^AcceptEnv/d' /etc/ssh/sshd_config
+    echo "PasswordAuthentication yes
+KbdInteractiveAuthentication no
+UsePAM no" >> $C ;;
   password) sed -i 's/PermitRootLogin no/PermitRootLogin yes/' $C; echo 'root:rootpass' | chpasswd   # test-only: lets tests check "su - user" without a password prompt
     echo "PasswordAuthentication yes
 KbdInteractiveAuthentication no

@@ -954,10 +954,12 @@ const catalog: Record<string, string> = {
   "Built-in": "内置",
   "OpenSSH": "OpenSSH",
   "Terminal engine": "终端引擎",
-  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置客户端没有 ssh 进程，因此复制终端时无法重现文件夹和正在运行的程序。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
   "The connection is closed.": "连接已关闭。",
   "Could not open a shell: {0}": "无法打开 Shell：{0}",
   "The built-in terminal does not report the folder and the running program.": "内置终端不会报告文件夹和正在运行的程序。",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置终端通过服务器必须接受的变量 (LC_D256_TERM) 在服务器上找到自己的 Shell；否则复制终端时只显示输出。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置客户端没有 ssh 进程，因此复制终端时无法重现文件夹和正在运行的程序。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
+  "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "在服务器上未找到此终端的 Shell（进程环境中没有 SSH_CONNECTION/SSH_CLIENT 或 LC_D256_TERM）。",
 };
 export default catalog;

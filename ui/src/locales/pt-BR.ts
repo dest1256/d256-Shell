@@ -954,10 +954,12 @@ const catalog: Record<string, string> = {
   "Built-in": "Integrado",
   "OpenSSH": "OpenSSH",
   "Terminal engine": "Mecanismo do terminal",
-  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automático: o OpenSSH do sistema, se encontrado; senão, o cliente integrado. O cliente integrado não tem processo ssh, então a cópia de um terminal não consegue repetir a pasta nem o programa em execução. Uma pasta ou servidor pode escolher o próprio mecanismo na aba Configurações.",
   "The connection is closed.": "A conexão está fechada.",
   "Could not open a shell: {0}": "Não foi possível abrir um shell: {0}",
   "The built-in terminal does not report the folder and the running program.": "O terminal integrado não informa a pasta nem o programa em execução.",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "Automático: o OpenSSH do sistema, se encontrado; senão, o cliente integrado.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "Automático: o OpenSSH do sistema, se encontrado; senão, o cliente integrado. O terminal integrado encontra o seu shell no servidor por uma variável (LC_D256_TERM) que o servidor precisa aceitar; sem ela, a cópia de um terminal mostra apenas a saída. Uma pasta ou servidor pode escolher o próprio mecanismo na aba Configurações.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automático: o OpenSSH do sistema, se encontrado; senão, o cliente integrado. O cliente integrado não tem processo ssh, então a cópia de um terminal não consegue repetir a pasta nem o programa em execução. Uma pasta ou servidor pode escolher o próprio mecanismo na aba Configurações.",
+  "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "O shell deste terminal não foi encontrado no servidor (não há SSH_CONNECTION/SSH_CLIENT nem LC_D256_TERM no ambiente dos processos).",
 };
 export default catalog;

@@ -1061,6 +1061,7 @@ impl Hub {
             .clone()
             .filter(|l| !l.is_closed())
             .ok_or_else(|| api_err("no_session", "The connection is closed."))?;
+        let marker = new_id();
         let term = self
             .rt
             .block_on(crate::terminal::builtin::BuiltinTerm::open(
@@ -1068,6 +1069,7 @@ impl Hub {
                 &link,
                 cols,
                 rows,
+                marker,
             ))
             .map_err(|m| api_err("terminal", format!("Could not open a shell: {m}")))?;
         let term_id = new_id();
@@ -1190,11 +1192,21 @@ impl Hub {
     /// What the terminal's shell is doing (folder, foreground program, virtualenv), read from `/proc` over SFTP.
     pub fn term_context(&self, term_id: &str) -> Result<Value, ApiError> {
         let t = self.term(term_id)?;
-        if matches!(t.session, Backend::Builtin(_)) {
-            // the shell runs on the server: there is no local process whose connection could be traced
-            return Ok(
-                json!({ "found": false, "reason": "The built-in terminal does not report the folder and the running program." }),
-            );
+        if let Backend::Builtin(b) = &t.session {
+            // the shell runs on the server: it is found by the variable that was sent before it started. Without SFTP,
+            // /proc or the variable (the server did not accept it) there is just no context: the copy shows the output only.
+            let none = |why: &str| Ok(json!({ "found": false, "reason": why }));
+            let Ok(conn) = self.sftp(&t.ssh_session) else {
+                return none(
+                    "The built-in terminal does not report the folder and the running program.",
+                );
+            };
+            return match self.rt.block_on(conn.shell_context(
+                crate::terminal::context::ShellMatch::Marker(b.marker().to_owned()),
+            )) {
+                Ok(v) => Ok(v),
+                Err(m) => none(&m),
+            };
         }
         let conn = self.sftp(&t.ssh_session)?;
         let (port, pid) = {
@@ -1209,7 +1221,7 @@ impl Hub {
             );
         };
         self.rt
-            .block_on(conn.shell_context(local))
+            .block_on(conn.shell_context(crate::terminal::context::ShellMatch::Port(local)))
             .map_err(|m| api_err("sftp", m))
     }
     /// Kill ssh, close the PTY and forget the terminal.
