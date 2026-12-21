@@ -111,6 +111,8 @@ export interface ServerInput {
 }
 
 export interface Settings {
+  /** Which client runs the terminal (kept in settings.v2.json, unknown to 1.9.x). */
+  terminal_engine: 'auto' | 'openssh' | 'builtin';
   ssh_path: string;
   auto_password: 'auto' | 'askpass' | 'expect' | 'off';
   font_family: string;
@@ -168,6 +170,8 @@ export interface TermOpened {
   term_id: string;
   mode: 'askpass' | 'expect' | 'off';
   ssh_version: string;
+  /** Which client runs the terminal. */
+  engine?: 'openssh' | 'builtin';
 }
 
 export interface Status {

@@ -368,8 +368,47 @@ fn preferred_for(known_types: &[String]) -> russh::Preferred {
     p
 }
 
+/// The logged-in connection without SFTP: opens shell channels (the built-in terminal). It shares the connection with
+/// [`SftpConnection`]; the link ends when the last user of the connection lets go.
+#[derive(Clone)]
+pub struct Link {
+    handle: Arc<Handle<Client>>,
+}
+
+impl Link {
+    /// A shell with a pseudo-terminal of the given size.
+    pub async fn open_shell(
+        &self,
+        cols: u16,
+        rows: u16,
+    ) -> Result<russh::Channel<russh::client::Msg>, String> {
+        let ch = self
+            .handle
+            .channel_open_session()
+            .await
+            .map_err(|e| e.to_string())?;
+        ch.request_pty(
+            true,
+            "xterm-256color",
+            u32::from(cols.max(1)),
+            u32::from(rows.max(1)),
+            0,
+            0,
+            &[],
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+        ch.request_shell(true).await.map_err(|e| e.to_string())?;
+        Ok(ch)
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.handle.is_closed()
+    }
+}
+
 pub struct SftpConnection {
-    handle: Handle<Client>,
+    handle: Arc<Handle<Client>>,
     pub sftp: SftpSession,
     /// Server-side canonical home directory (`realpath(".")`).
     pub home: String,
@@ -392,6 +431,18 @@ impl SftpConnection {
         p: ConnectParams,
         interaction: Arc<Interaction>,
     ) -> Result<SftpConnection, ConnectError> {
+        match Self::connect_link(p, interaction).await? {
+            (_, Ok(c)) => Ok(c),
+            (_, Err(e)) => Err(e),
+        }
+    }
+
+    /// Log in and open SFTP. The login (host key, authentication, jump hosts) is common to everything; a server
+    /// without SFTP still gives a [`Link`] that opens shells, and the SFTP error next to it.
+    pub async fn connect_link(
+        p: ConnectParams,
+        interaction: Arc<Interaction>,
+    ) -> Result<(Link, Result<SftpConnection, ConnectError>), ConnectError> {
         let first = p
             .jumps
             .first()
@@ -443,7 +494,18 @@ impl SftpConnection {
         let (mut handle, waiting) = handshake(stream, &p.host, p.port, &p, &interaction).await?;
 
         authenticate(&mut handle, &p, &interaction, &waiting).await?;
+        let handle = Arc::new(handle);
+        let link = Link {
+            handle: handle.clone(),
+        };
+        let sftp = Self::open_sftp(handle, &p.username).await;
+        Ok((link, sftp))
+    }
 
+    async fn open_sftp(
+        handle: Arc<Handle<Client>>,
+        user: &str,
+    ) -> Result<SftpConnection, ConnectError> {
         let proto = |e: &dyn std::fmt::Display| ConnectError::Protocol(e.to_string());
         let mut ch = handle.channel_open_session().await.map_err(|e| proto(&e))?;
         // From here on the login worked: a missing SFTP subsystem is reported separately so that the
@@ -479,12 +541,19 @@ impl SftpConnection {
             sftp,
             home,
             home_uid,
-            user: p.username.clone(),
+            user: user.to_owned(),
             stale: Mutex::new(Vec::new()),
             light: tokio::sync::OnceCell::new(),
             mon: Default::default(),
             names: Default::default(),
         })
+    }
+
+    /// The shell-capable view of this connection.
+    pub fn link(&self) -> Link {
+        Link {
+            handle: self.handle.clone(),
+        }
     }
 
     /// The SFTP channel for small reads (`/proc`, `/sys`, the files read by the terminal duplication): a second channel

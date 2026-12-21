@@ -949,5 +949,15 @@ const catalog: Record<string, string> = {
   "This setting is not exported.": "Ce réglage n’est pas exporté.",
   "Could not write the file: {0}": "Impossible d’écrire le fichier : {0}",
   "Could not read the file: {0}": "Impossible de lire le fichier : {0}",
+  "Automatic": "Automatique",
+  "System OpenSSH": "OpenSSH du système",
+  "Built-in": "Intégré",
+  "OpenSSH": "OpenSSH",
+  "Terminal engine": "Moteur du terminal",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré. Le client intégré n’a pas de processus ssh : la copie d’un terminal ne peut donc pas reprendre le dossier ni le programme en cours. Un dossier ou un serveur peut choisir son propre moteur dans son onglet Réglages.",
+  "The connection is closed.": "La connexion est fermée.",
+  "Could not open a shell: {0}": "Impossible d’ouvrir un shell : {0}",
+  "The built-in terminal does not report the folder and the running program.": "Le terminal intégré ne signale ni le dossier ni le programme en cours.",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "Automatique : l’OpenSSH du système s’il est trouvé, sinon le client intégré.",
 };
 export default catalog;

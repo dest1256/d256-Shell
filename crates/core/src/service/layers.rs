@@ -7,7 +7,7 @@
 use super::{ApiError, Service};
 use crate::registry::{
     Apply, Ctx, Def, ImportError, ImportMode, Kind, Layer, Registry, SetError, SettingsStore,
-    Source, Widget,
+    Source, Store, Widget,
 };
 use serde_json::{json, Map, Value};
 use std::sync::Mutex;
@@ -313,6 +313,67 @@ impl Service {
         Ok(json!({ "settings": self.effective_settings(id), "overrides": over }))
     }
 
+    /// The general settings with the values of the keys that live in `settings.v2.json` (unknown to 1.9.x).
+    pub(super) fn get_settings_all(&self) -> Value {
+        let mut v = serde_json::to_value(self.settings_snapshot()).expect("serialize");
+        let mut st = self.layers();
+        st.reload();
+        if let Some(o) = v.as_object_mut() {
+            for d in Registry::standard()
+                .defs()
+                .iter()
+                .filter(|d| d.store == Store::V2)
+            {
+                if let Some(x) = st.global(d.key) {
+                    o.insert(d.key.to_owned(), x);
+                }
+            }
+        }
+        v
+    }
+
+    /// `set_settings` for all keys: those of `settings.v2.json` go to the store, the rest to `settings.json`.
+    pub(super) fn set_settings_all(&self, patch: &Value) -> Result<Value, ApiError> {
+        let reg = Registry::standard();
+        let mut rest = Map::new();
+        let mut v2: Vec<(&str, Value)> = Vec::new();
+        for (k, val) in patch.as_object().into_iter().flatten() {
+            match reg.get(k) {
+                Some(d) if d.store == Store::V2 => v2.push((d.key, val.clone())),
+                _ => {
+                    rest.insert(k.clone(), val.clone());
+                }
+            }
+        }
+        if !v2.is_empty() {
+            let mut st = self.layers();
+            st.reload();
+            for (k, val) in v2 {
+                st.set(&Layer::Global, k, val).map_err(set_err)?;
+            }
+            st.save()
+                .map_err(|e| ApiError::new("io", format!("Could not save the settings: {e}")))?;
+        }
+        self.set_settings(&Value::Object(rest))?;
+        Ok(self.get_settings_all())
+    }
+
+    /// `auto`, `openssh` or `builtin` for a connection to a saved server (folders and the server may set their own).
+    pub(super) fn terminal_engine_for(&self, server_id: Option<&str>) -> String {
+        let ctx = match (server_id, self.names()) {
+            (Some(id), Ok(n)) => Ctx {
+                folders: self.host_chain(&n, id),
+                host: Some(id.to_owned()),
+            },
+            _ => Ctx::default(),
+        };
+        let mut st = self.layers();
+        st.reload();
+        st.get("terminal_engine", &ctx)
+            .and_then(|r| r.value.as_str().map(str::to_owned))
+            .unwrap_or_else(|| "auto".into())
+    }
+
     /// Called when a server or folder is deleted: its overrides go with it (they would be orphans).
     pub(super) fn forget_layer(&self, layer: &Layer) {
         let mut st = self.layers();
@@ -339,7 +400,7 @@ impl Service {
             .iter()
             .map(|d| (d.key.to_owned(), d.default_value()))
             .collect();
-        self.set_settings(&Value::Object(patch))
+        self.set_settings_all(&Value::Object(patch))
     }
 
     /// The export document; with `folder` it is also written there as `d256-shell-settings.json` (the answer has `path`).
@@ -435,7 +496,7 @@ impl Service {
                     Some((c.key, c.new.unwrap_or_else(|| d.default_value())))
                 })
                 .collect();
-            self.set_settings(&Value::Object(patch))?;
+            self.set_settings_all(&Value::Object(patch))?;
         }
         Ok(json!({ "applied": count }))
     }

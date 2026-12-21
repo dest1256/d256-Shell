@@ -2,6 +2,7 @@
 import { api, Settings } from './api';
 
 const DEFAULTS: Settings = {
+  terminal_engine: 'auto',
   ssh_path: '',
   auto_password: 'auto',
   font_family: "'Cascadia Mono', Consolas, 'Courier New', monospace",

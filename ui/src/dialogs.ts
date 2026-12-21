@@ -238,6 +238,7 @@ export async function settingsDialog(): Promise<void> {
   const sshPath = text('set-ssh-path', cur.ssh_path);
   sshPath.placeholder = t('empty: detect automatically');
   const mode = sel('set-auto', AUTO_MODES, cur.auto_password);
+  const engine = sel('set-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.terminal_engine);
   // appearance: the cards set these (the program theme is previewed at once, a cancel puts the saved one back)
   let pickedScheme = cur.scheme;
   let pickedTheme = cur.app_theme;
@@ -396,6 +397,7 @@ export async function settingsDialog(): Promise<void> {
             const patch: Partial<Settings> = {
               ssh_path: sshPath.value.trim(),
               auto_password: mode.value as Settings['auto_password'],
+              terminal_engine: engine.value as Settings['terminal_engine'],
               scheme: pickedScheme,
               app_theme: pickedTheme,
               app_theme_auto: themeAuto.checked,
@@ -503,6 +505,9 @@ export async function settingsDialog(): Promise<void> {
       ),
       tabs.panel(
         'security',
+        h('h4', {}, t('Terminal engine')),
+        field(t('Terminal engine'), engine),
+        h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.')),
         h('h4', {}, t('System ssh')),
         h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),
         field(t('Path to ssh (ssh.exe on Windows)'), sshPath),

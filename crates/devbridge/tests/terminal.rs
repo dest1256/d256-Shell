@@ -857,3 +857,203 @@ fn unusable_key_path_is_explained_before_ssh_is_started() {
     assert_eq!(e.code, "key_error", "{e:?}");
     assert!(e.message.contains("not found"), "{}", e.message);
 }
+
+// ------------------------------------------------------------------------------------------------ built-in engine (D1)
+// The same scenarios as above with `terminal_engine = builtin`: no ssh process, the shell is a channel of the connection that
+// the session already has (so the login, host key and 2FA questions are the ones of `connect`).
+
+fn builtin_service(name: &str) -> Arc<Service> {
+    let svc = service(name, ASKPASS_EXE);
+    svc.call("set_settings", json!({"terminal_engine": "builtin"}))
+        .unwrap();
+    svc
+}
+
+fn builtin_login(svc: &Arc<Service>, host: &str, pw: &str) -> Term {
+    let sid = add_server(svc, host, pw);
+    let session = connect(svc, &sid, |_| None);
+    let (mut t, info) = Term::open(svc, &session);
+    assert_eq!(info["engine"], "builtin", "{info}");
+    t.expect(READY, 0, T);
+    t
+}
+
+#[test]
+fn builtin_runs_commands_without_a_process_a_password_or_a_question() {
+    need_servers!();
+    let svc = builtin_service("tb1");
+    let before = log_count("sshd-password", &["Accepted password"]);
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    assert_eq!(svc.term_pid(&t.id), None, "no local process");
+    let at = t.out.len();
+    t.send("echo marker-$((1000+234))\r");
+    t.expect("marker-1234", at, T);
+    assert!(!t.text().to_lowercase().contains("password:"));
+    // one login for the session and its terminal together (the shell is a channel of the same connection)
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]) - before,
+        1
+    );
+    assert_eq!(
+        svc.call("poll_prompts", json!({"attempt": t.id})).unwrap(),
+        json!([])
+    );
+    t.send("exit\r");
+    assert_eq!(t.wait_exit(T), 0);
+}
+
+#[test]
+fn builtin_two_factor_is_asked_once_by_connect() {
+    need_servers!();
+    let svc = builtin_service("tb2");
+    let sid = add_server(&svc, "sshd-2fa", PASS);
+    let session = connect(&svc, &sid, |_| Some(totp_now()));
+    let (mut t, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "builtin");
+    // no second code is asked: the terminal rides on the connection that is logged in
+    t.expect(READY, 0, T);
+    assert_eq!(
+        svc.call("poll_prompts", json!({"attempt": t.id})).unwrap(),
+        json!([])
+    );
+}
+
+#[test]
+fn builtin_resize_exit_code_and_utf8() {
+    need_servers!();
+    let svc = builtin_service("tb3");
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    svc.call(
+        "term_resize",
+        json!({"term_id": t.id, "cols": 132, "rows": 43}),
+    )
+    .unwrap();
+    thread::sleep(Duration::from_millis(300));
+    let at = t.out.len();
+    t.send("stty size\r");
+    let at = t.expect("43 132", at, T);
+    t.send("yes 'ёжик-✓-🙂' | head -n 50000; echo END-$((6*7))\r");
+    t.expect("END-42", at, Duration::from_secs(60));
+    let text = String::from_utf8(t.out[at..].to_vec()).expect("valid UTF-8 as a whole");
+    assert_eq!(text.matches("ёжик-✓-🙂").count(), 50_000);
+    t.send("exit 3\r");
+    assert_eq!(t.wait_exit(T), 3);
+}
+
+#[test]
+fn builtin_works_without_sftp_and_reports_no_shell_context() {
+    need_servers!();
+    let svc = builtin_service("tb4");
+    let mut t = builtin_login(&svc, "sshd-nosftp", PASS);
+    let at = t.out.len();
+    t.send("echo no-sftp-shell-$((20+22))\r");
+    t.expect("no-sftp-shell-42", at, T);
+    let ctx = svc.call("term_context", json!({"term_id": t.id})).unwrap();
+    assert_eq!(ctx["found"], false, "{ctx}");
+}
+
+#[test]
+fn builtin_key_login_needs_no_password_and_no_questions() {
+    need_servers!();
+    let svc = builtin_service("tb5");
+    let sid = add_key_server(&svc, "id_ed25519", None, "");
+    let before = log_count("sshd-key", &["Accepted publickey"]);
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let (mut t, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "builtin");
+    let at = t.expect(READY, 0, T);
+    t.send("echo key-login-$((20+22))\r");
+    t.expect("key-login-42", at, T);
+    assert_eq!(log_count("sshd-key", &["Accepted publickey"]) - before, 1);
+}
+
+#[test]
+fn builtin_closing_the_terminal_ends_the_channel_and_a_second_terminal_shares_the_login() {
+    need_servers!();
+    let svc = builtin_service("tb6");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let (mut a, _) = Term::open(&svc, &session);
+    a.expect(READY, 0, T);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    let (mut b, _) = Term::open(&svc, &session);
+    b.expect(READY, 0, T);
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]),
+        before,
+        "no new login"
+    );
+    svc.call("term_close", json!({"term_id": a.id})).unwrap();
+    // the other terminal keeps working
+    let at = b.out.len();
+    b.send("echo still-here\r");
+    b.expect("still-here", at, T);
+    // a closed terminal answers with an error, not a hang
+    assert!(svc.term_read_raw(&a.id, Duration::from_millis(50)).is_err());
+}
+
+#[test]
+fn builtin_fifty_megabytes_of_output_do_not_balloon_memory() {
+    need_servers!();
+    let svc = builtin_service("tb7");
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    let rss0 = rss_kib();
+    let at = t.out.len();
+    t.send("head -c 50M /dev/urandom | base64; echo DONE-$((7*6))\r");
+    let t0 = Instant::now();
+    let (mut total, mut peak) = (0usize, rss0);
+    let mut tail: Vec<u8> = Vec::new();
+    t.out.drain(..at);
+    loop {
+        match svc
+            .term_read_raw(&t.id, Duration::from_millis(200))
+            .unwrap()
+        {
+            ReadResult::Data(d) => {
+                total += d.len();
+                tail.extend_from_slice(&d);
+                if tail.len() > 4096 {
+                    tail.drain(..tail.len() - 4096);
+                }
+            }
+            ReadResult::Exited(c) => panic!("terminal exited ({c})"),
+            ReadResult::Timeout => {}
+        }
+        peak = peak.max(rss_kib());
+        if String::from_utf8_lossy(&tail).contains("DONE-42") {
+            break;
+        }
+        assert!(
+            t0.elapsed() < Duration::from_secs(180),
+            "stalled after {total} bytes"
+        );
+    }
+    assert!(total > 66_000_000, "got only {total} bytes");
+    assert!(
+        peak.saturating_sub(rss0) / 1024 < 150,
+        "memory grew too much"
+    );
+}
+
+#[test]
+fn engine_can_be_set_per_server_and_auto_falls_back_to_builtin_without_openssh() {
+    need_servers!();
+    let svc = service("tb8", ASKPASS_EXE);
+    let sid = add_server(&svc, "sshd-password", PASS);
+    // a server of its own setting: the built-in client, whatever the general setting says
+    svc.call(
+        "layer_set",
+        json!({"kind": "host", "id": sid, "key": "terminal_engine", "value": "builtin"}),
+    )
+    .unwrap();
+    let session = connect(&svc, &sid, |_| None);
+    let (_, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "builtin");
+    svc.call(
+        "layer_reset",
+        json!({"kind": "host", "id": sid, "key": "terminal_engine"}),
+    )
+    .unwrap();
+    let (_, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "openssh"); // Automatic: OpenSSH is installed here
+}

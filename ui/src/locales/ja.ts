@@ -949,5 +949,15 @@ const catalog: Record<string, string> = {
   "This setting is not exported.": "この設定はエクスポートされません。",
   "Could not write the file: {0}": "ファイルを書き込めませんでした: {0}",
   "Could not read the file: {0}": "ファイルを読み込めませんでした: {0}",
+  "Automatic": "自動",
+  "System OpenSSH": "システムの OpenSSH",
+  "Built-in": "内蔵",
+  "OpenSSH": "OpenSSH",
+  "Terminal engine": "ターミナルエンジン",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵クライアントには ssh プロセスがないため、ターミナルの複製ではフォルダーや実行中のプログラムを再現できません。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
+  "The connection is closed.": "接続が閉じられています。",
+  "Could not open a shell: {0}": "シェルを開けませんでした: {0}",
+  "The built-in terminal does not report the folder and the running program.": "内蔵ターミナルはフォルダーと実行中のプログラムを報告しません。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。",
 };
 export default catalog;

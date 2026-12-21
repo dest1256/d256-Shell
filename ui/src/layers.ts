@@ -48,7 +48,10 @@ export function watchOverrides(serverId: string | undefined, cb: (o: Partial<Set
 
 // ------------------------------------------------------------------------------------------------ one setting
 
-const ENUM_TEXT: Record<string, string> = { bar: 'Bar', block: 'Block', underline: 'Underline' };
+const ENUM_TEXT: Record<string, string> = { bar: 'Bar', block: 'Block', underline: 'Underline', auto: 'Automatic', openssh: 'System OpenSSH', builtin: 'Built-in' };
+
+/** Name of a terminal engine for the badge of a tab. */
+export const engineName = (e: 'openssh' | 'builtin'): string => (e === 'builtin' ? t('Built-in') : t('OpenSSH'));
 
 /** Words for the values of enumerations (the others are shown as they are). */
 const enumText = (v: string): string => (ENUM_TEXT[v] ? t(ENUM_TEXT[v]) : v);

@@ -8,7 +8,7 @@ import { createFolders, decorateRows, registerSpring } from './folders';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { connectFlow } from './connect';
 import { changeMasterDialog, serverForm, settingsDialog } from './dialogs';
-import { overridesFor, watchOverrides } from './layers';
+import { engineName, overridesFor, watchOverrides } from './layers';
 import { clear, confirmDialog, h, modal, popupMenu, promptDialog, toast } from './dom';
 import { Explorer } from './explorer';
 import { SftpManager } from './sftpmgr';
@@ -43,6 +43,8 @@ interface Tab {
   /** Backend sessions owned by this tab (more than one after an SFTP reconnect); all closed with the tab. */
   sessions?: string[];
   state?: 'busy' | 'ok' | 'off';
+  /** Client of the terminal: shown as a badge on the tab. */
+  engine?: 'openssh' | 'builtin';
   onShow?: () => void;
   dispose?: () => void;
   /** Unsaved editor changes inside the tab. */
@@ -141,7 +143,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   function renderTabs(): void {
     for (const t of tabs) t.view.style.display = t.id === activeId ? '' : 'none';
     titlebar.setTabs(
-      tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon, iconKey: t.iconKey, closable: t.closable, state: t.state })),
+      tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon, iconKey: t.iconKey, closable: t.closable, state: t.state, badge: t.engine ? engineName(t.engine) : undefined })),
       activeId,
       { onSelect: activate, onAdd: () => void add(), onClose: (id) => void closeTab(id), onRename: (id) => void renameTab(id), onContext: (id, x, y) => tabMenu(id, x, y) },
     );
@@ -526,6 +528,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
           tb.state ? h('span', { class: `dot ${tb.state}` }) : null,
           tb.iconKey ? iconFor(tb.iconKey, tb.icon, 14) : icon(tb.icon, 14),
           h('span', { class: 'grow vtab-title' }, tb.title),
+          tb.engine ? h('span', { class: 'tab-badge', 'data-testid': `vtab-badge-${tb.id}` }, engineName(tb.engine)) : null,
           tb.closable ? h('button', { class: 'icon-btn', title: t('Close tab'), 'aria-label': t('Close tab'), 'data-testid': `vtab-close-${tb.id}`, onclick: (e) => (e.stopPropagation(), void closeTab(tb.id)) }, icon('close', 12)) : null,
         ),
       );
@@ -543,6 +546,11 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
     const over = await overridesFor(s.serverId);
     const terminal = new TerminalView(info.session_id, s.serverId, {
+      onEngine: (e) => {
+        if (tab.engine === e) return;
+        tab.engine = e;
+        renderTabs();
+      },
       onClose: () => void closeTab(id),
       onState: (st) => {
         if (tab.state === st) return;

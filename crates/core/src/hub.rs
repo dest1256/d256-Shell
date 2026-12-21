@@ -116,8 +116,17 @@ impl Drop for SessionInfo {
     }
 }
 
+/// A new connection: SFTP (if the server has it), why not, and the shell-capable link.
+type Connected = (
+    Option<Arc<SftpConnection>>,
+    Option<String>,
+    Option<crate::sftp::Link>,
+);
+
 struct Session {
     sftp: Option<Arc<SftpConnection>>,
+    /// The connection as a source of shells (the built-in terminal); present even when the server has no SFTP.
+    link: Option<crate::sftp::Link>,
     sftp_error: Option<String>,
     info: Arc<SessionInfo>,
 }
@@ -176,7 +185,26 @@ impl PasswordMode {
     }
 }
 
+/// Which client runs a terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    /// The system `ssh` in a PTY.
+    OpenSsh,
+    /// The built-in client (russh): a shell channel on the connection that is already open.
+    Builtin,
+}
+
+impl Engine {
+    pub fn name(self) -> &'static str {
+        match self {
+            Engine::OpenSsh => "openssh",
+            Engine::Builtin => "builtin",
+        }
+    }
+}
+
 pub struct TermContext {
+    pub engine: Engine,
     pub ssh_program: PathBuf,
     pub mode: PasswordMode,
     pub known_hosts: PathBuf,
@@ -197,8 +225,47 @@ impl Drop for KeyDirGuard {
     }
 }
 
+/// What runs a terminal: the system `ssh` in a PTY, a shell channel of the built-in client, or a local program.
+enum Backend {
+    Pty(Arc<TermSession>),
+    Builtin(Arc<crate::terminal::builtin::BuiltinTerm>),
+}
+
+impl Backend {
+    fn read(&self, t: Duration) -> ReadResult {
+        match self {
+            Backend::Pty(s) => s.read(t),
+            Backend::Builtin(s) => s.read(t),
+        }
+    }
+    fn write(&self, d: &[u8]) -> std::io::Result<()> {
+        match self {
+            Backend::Pty(s) => s.write(d),
+            Backend::Builtin(s) => s.write(d),
+        }
+    }
+    fn resize(&self, c: u16, r: u16) -> Result<(), String> {
+        match self {
+            Backend::Pty(s) => s.resize(c, r),
+            Backend::Builtin(s) => s.resize(c, r),
+        }
+    }
+    fn close(&self) {
+        match self {
+            Backend::Pty(s) => s.close(),
+            Backend::Builtin(s) => s.close(),
+        }
+    }
+    fn pid(&self) -> Option<u32> {
+        match self {
+            Backend::Pty(s) => s.pid(),
+            Backend::Builtin(_) => None,
+        }
+    }
+}
+
 struct TermEntry {
-    session: Arc<TermSession>,
+    session: Backend,
     ssh_session: String,
     _askpass: Option<AskpassServer>,
     /// A folder with a decrypted copy of a script: removed when the terminal closes.
@@ -306,17 +373,17 @@ impl Hub {
     }
 
     pub fn connect(&self, a: ConnectArgs) -> Result<ConnectOk, ApiError> {
-        let (sftp, sftp_error) = match self.shared_connection(&a) {
-            Some(conn) => (Some(conn), None),
+        let (sftp, sftp_error, link) = match self.shared_connection(&a) {
+            Some(conn) => {
+                let l = conn.link();
+                (Some(conn), None, Some(l))
+            }
             None => self.connect_new(&a)?,
         };
-        self.register_session(a, sftp, sftp_error)
+        self.register_session(a, sftp, sftp_error, link)
     }
 
-    fn connect_new(
-        &self,
-        a: &ConnectArgs,
-    ) -> Result<(Option<Arc<SftpConnection>>, Option<String>), ApiError> {
+    fn connect_new(&self, a: &ConnectArgs) -> Result<Connected, ApiError> {
         let notify = Arc::new(Notify::new());
         self.attempts
             .lock()
@@ -402,7 +469,7 @@ impl Hub {
         let interaction = self.interaction(&a.attempt);
         let res = self.rt.block_on(async {
             tokio::select! {
-                r = SftpConnection::connect(params, interaction) => Some(r),
+                r = SftpConnection::connect_link(params, interaction) => Some(r),
                 _ = notify.notified() => None,
             }
         });
@@ -411,9 +478,10 @@ impl Hub {
 
         Ok(match res {
             None => return Err(api_err("cancelled", "Connection cancelled.")),
-            Some(Ok(conn)) => (Some(Arc::new(conn)), None),
+            Some(Ok((link, Ok(conn)))) => (Some(Arc::new(conn)), None, Some(link)),
             // Logged in, but no SFTP: the terminal can still work.
-            Some(Err(ConnectError::SftpUnavailable(m))) => (None, Some(m)),
+            Some(Ok((link, Err(ConnectError::SftpUnavailable(m))))) => (None, Some(m), Some(link)),
+            Some(Ok((_, Err(e)))) => return Err(self.map_connect_error(&a.attempt, e)),
             Some(Err(e)) => return Err(self.map_connect_error(&a.attempt, e)),
         })
     }
@@ -423,6 +491,7 @@ impl Hub {
         a: ConnectArgs,
         sftp: Option<Arc<SftpConnection>>,
         sftp_error: Option<String>,
+        link: Option<crate::sftp::Link>,
     ) -> Result<ConnectOk, ApiError> {
         let home = sftp.as_ref().map(|c| c.home.clone());
         let id = new_id();
@@ -457,6 +526,7 @@ impl Hub {
             id.clone(),
             Session {
                 sftp,
+                link,
                 sftp_error: sftp_error.clone(),
                 info,
             },
@@ -877,6 +947,9 @@ impl Hub {
         rows: u16,
         ctx: &TermContext,
     ) -> Result<String, ApiError> {
+        if ctx.engine == Engine::Builtin {
+            return self.term_open_builtin(session_id, cols, rows);
+        }
         let info = self
             .sessions
             .lock()
@@ -961,10 +1034,50 @@ impl Hub {
         self.terms.lock().expect("lock").insert(
             term_id.clone(),
             Arc::new(TermEntry {
-                session,
+                session: Backend::Pty(session),
                 ssh_session: session_id.to_string(),
                 _askpass: server,
                 cleanup: key_dir.0.take(),
+            }),
+        );
+        Ok(term_id)
+    }
+
+    /// A shell on the connection of this session (no `ssh` process; the login, host key and 2FA dialogs were already
+    /// answered when the session was opened).
+    fn term_open_builtin(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<String, ApiError> {
+        let link = self
+            .sessions
+            .lock()
+            .expect("lock")
+            .get(session_id)
+            .ok_or_else(|| api_err("no_session", "The session is closed."))?
+            .link
+            .clone()
+            .filter(|l| !l.is_closed())
+            .ok_or_else(|| api_err("no_session", "The connection is closed."))?;
+        let term = self
+            .rt
+            .block_on(crate::terminal::builtin::BuiltinTerm::open(
+                self.rt.handle(),
+                &link,
+                cols,
+                rows,
+            ))
+            .map_err(|m| api_err("terminal", format!("Could not open a shell: {m}")))?;
+        let term_id = new_id();
+        self.terms.lock().expect("lock").insert(
+            term_id.clone(),
+            Arc::new(TermEntry {
+                session: Backend::Builtin(term),
+                ssh_session: session_id.to_string(),
+                _askpass: None,
+                cleanup: None,
             }),
         );
         Ok(term_id)
@@ -994,7 +1107,7 @@ impl Hub {
         self.terms.lock().expect("lock").insert(
             term_id.clone(),
             Arc::new(TermEntry {
-                session,
+                session: Backend::Pty(session),
                 ssh_session: String::new(),
                 _askpass: None,
                 cleanup,
@@ -1077,6 +1190,12 @@ impl Hub {
     /// What the terminal's shell is doing (folder, foreground program, virtualenv), read from `/proc` over SFTP.
     pub fn term_context(&self, term_id: &str) -> Result<Value, ApiError> {
         let t = self.term(term_id)?;
+        if matches!(t.session, Backend::Builtin(_)) {
+            // the shell runs on the server: there is no local process whose connection could be traced
+            return Ok(
+                json!({ "found": false, "reason": "The built-in terminal does not report the folder and the running program." }),
+            );
+        }
         let conn = self.sftp(&t.ssh_session)?;
         let (port, pid) = {
             let g = self.sessions.lock().expect("lock");

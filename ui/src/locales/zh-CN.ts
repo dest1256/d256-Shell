@@ -949,5 +949,15 @@ const catalog: Record<string, string> = {
   "This setting is not exported.": "此设置不会导出。",
   "Could not write the file: {0}": "无法写入文件：{0}",
   "Could not read the file: {0}": "无法读取文件：{0}",
+  "Automatic": "自动",
+  "System OpenSSH": "系统 OpenSSH",
+  "Built-in": "内置",
+  "OpenSSH": "OpenSSH",
+  "Terminal engine": "终端引擎",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置客户端没有 ssh 进程，因此复制终端时无法重现文件夹和正在运行的程序。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
+  "The connection is closed.": "连接已关闭。",
+  "Could not open a shell: {0}": "无法打开 Shell：{0}",
+  "The built-in terminal does not report the folder and the running program.": "内置终端不会报告文件夹和正在运行的程序。",
+  "Automatic: the system OpenSSH when it is found, otherwise the built-in client.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。",
 };
 export default catalog;

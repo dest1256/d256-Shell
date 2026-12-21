@@ -22,6 +22,8 @@ export interface TerminalHooks {
   /** Esc after the session ended: close the tab. */
   onClose: () => void;
   onState: (s: TermState) => void;
+  /** Which client runs this SSH terminal (for the badge of the tab). */
+  onEngine?: (engine: 'openssh' | 'builtin') => void;
 }
 
 const enc = new TextEncoder();
@@ -264,6 +266,7 @@ export class TerminalView {
           ? await api.localOpen(this.local.profile ?? '', this.term.cols, this.term.rows)
           : await api.termOpen(this.sessionId, this.term.cols, this.term.rows);
       const gen = ++this.gen;
+      if ('engine' in r && (r.engine === 'openssh' || r.engine === 'builtin')) this.hooks.onEngine?.(r.engine);
       this.termId = r.term_id;
       this.exited = false;
       this.startedAt = Date.now();

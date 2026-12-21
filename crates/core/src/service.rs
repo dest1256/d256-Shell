@@ -1,6 +1,6 @@
 //! Transport-independent application API. Tauri and devbridge both just forward
 //! `call(method, params)` here, so the UI can be tested against the real core.
-use crate::hub::{ConnectArgs, Hub, PasswordMode, TermContext};
+use crate::hub::{ConnectArgs, Engine, Hub, PasswordMode, TermContext};
 use crate::paths::DataDirs;
 use crate::settings::{AutoPasswordMode, Settings};
 use crate::terminal::session::ReadResult;
@@ -277,9 +277,30 @@ impl Service {
                 .unwrap_or(d)
                 .clamp(1, 1000) as u16
         };
-        let (program, version) = self.resolve_ssh()?;
-        let mode = self.effective_mode(&version);
+        let want = self.terminal_engine_for(self.hub.session_server_id(sid).as_deref());
+        let ssh = self.resolve_ssh();
+        let (engine, program, mode, version_raw) = match (want.as_str(), ssh) {
+            ("builtin", _) => (
+                Engine::Builtin,
+                std::path::PathBuf::new(),
+                PasswordMode::Off,
+                String::new(),
+            ),
+            ("openssh", Err(e)) => return Err(e),
+            (_, Ok((program, version))) => {
+                let mode = self.effective_mode(&version);
+                (Engine::OpenSsh, program, mode, version.raw.clone())
+            }
+            // Automatic and no OpenSSH on this computer: the built-in client
+            (_, Err(_)) => (
+                Engine::Builtin,
+                std::path::PathBuf::new(),
+                PasswordMode::Off,
+                String::new(),
+            ),
+        };
         let ctx = TermContext {
+            engine,
             ssh_program: program,
             mode,
             known_hosts: self.dirs.known_hosts(),
@@ -289,7 +310,9 @@ impl Service {
         let term_id = self
             .hub
             .term_open(sid, dim("cols", 80), dim("rows", 24), &ctx)?;
-        Ok(json!({ "term_id": term_id, "mode": mode.name(), "ssh_version": version.raw }))
+        Ok(
+            json!({ "term_id": term_id, "engine": engine.name(), "mode": mode.name(), "ssh_version": version_raw }),
+        )
     }
 
     fn ssh_info(&self) -> Value {
@@ -573,10 +596,8 @@ impl Service {
                 })
             }
             "connect" => self.connect(&params),
-            "get_settings" => {
-                Ok(serde_json::to_value(self.settings_snapshot()).expect("serialize"))
-            }
-            "set_settings" => self.set_settings(&params),
+            "get_settings" => Ok(self.get_settings_all()),
+            "set_settings" => self.set_settings_all(&params),
             "sync_external" => self.sync_external(),
             "registry" => Ok(self.registry_list()),
             "layer_get" => self.layer_get(&params),
@@ -1548,6 +1569,100 @@ mod tests {
         assert!(s
             .call("settings_import_preview", json!({"doc": {"x": 1}}))
             .is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_holds_only_settings_by_id_and_nothing_of_the_machine() {
+        let (s, root) = svc("exportclean");
+        s.call("create_vault", json!({"master": "long-enough-pw"}))
+            .unwrap();
+        let mut input = srv("secret-name");
+        input["host"] = json!("db.internal.corp");
+        input["username"] = json!("alice-admin");
+        input["key_path"] = json!("C:\\Users\\alice\\.ssh\\id_ed25519");
+        input["initial_dir"] = json!("/srv/private-dir");
+        let id = s.call("save_server", input).unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let f = s
+            .call("folder_save", json!({"name": "Folder-Name-X"}))
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        s.call(
+            "folder_place",
+            json!({"keys": [format!("server:{id}")], "folder": f}),
+        )
+        .unwrap();
+        s.call(
+            "set_settings",
+            json!({"ssh_path": "C:\\Tools\\ssh.exe", "startup_profile": "my-ps", "font_size": 17,
+                   "shell_profiles": [{"id": "my-ps", "name": "My PS", "program": "C:\\x\\pwsh.exe", "args": []}],
+                   "script_names": {"abc": "backup"}, "monitor_col_target": "server:1", "monitor_cols": {"server:1": ["cpu"]}}),
+        )
+        .unwrap();
+        s.call(
+            "layer_set",
+            json!({"kind":"folder","id":f,"key":"scheme","value":"nord"}),
+        )
+        .unwrap();
+        s.call(
+            "layer_set",
+            json!({"kind":"host","id":id,"key":"font_size","value":19}),
+        )
+        .unwrap();
+        let doc = s.call("settings_export", json!({})).unwrap()["doc"].clone();
+        let text = doc.to_string();
+        for needle in [
+            "db.internal.corp",
+            "alice",
+            "id_ed25519",
+            "private-dir",
+            "secret-name",
+            "Folder-Name-X",
+            "ssh.exe",
+            "pwsh",
+            "my-ps",
+            "backup",
+            "server:1",
+            "pw1",
+        ] {
+            assert!(!text.contains(needle), "export leaks {needle}: {text}");
+        }
+        // the layout: format, version and the three layers; folders and servers are only ids
+        let top: Vec<&str> = doc
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(
+            top,
+            ["folders", "format", "global", "hosts", "schema_version"]
+        );
+        assert_eq!(doc["folders"][&f]["scheme"], "nord");
+        assert_eq!(doc["hosts"][&id]["font_size"], 19);
+        assert_eq!(doc["global"]["font_size"], 17);
+        // every exported key is a plain setting from the table (no machine keys)
+        let machine = [
+            "ssh_path",
+            "startup_profile",
+            "shell_profiles",
+            "script_links",
+            "script_names",
+            "icons",
+            "saved_tabs",
+            "monitor_col_target",
+            "monitor_cols",
+        ];
+        for layer in [&doc["global"], &doc["folders"][&f], &doc["hosts"][&id]] {
+            for k in layer.as_object().unwrap().keys() {
+                assert!(!machine.contains(&k.as_str()), "{k} is machine data");
+            }
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 }

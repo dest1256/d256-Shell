@@ -37,7 +37,7 @@ pub enum ReadResult {
 }
 
 #[derive(Default)]
-struct Queue {
+pub(crate) struct Queue {
     chunks: VecDeque<Vec<u8>>,
     bytes: usize,
     reader_done: bool,
@@ -45,10 +45,98 @@ struct Queue {
     closed: bool,
 }
 
-struct Shared {
+pub(crate) struct Shared {
     q: Mutex<Queue>,
     data_cv: Condvar,
     space_cv: Condvar,
+}
+
+/// What [`Shared::try_push`] did.
+pub(crate) enum Push {
+    Done,
+    /// The queue is full: try again a little later.
+    Full,
+    /// The terminal was closed.
+    Closed,
+}
+
+impl Shared {
+    pub(crate) fn new() -> Arc<Shared> {
+        Arc::new(Shared {
+            q: Mutex::new(Queue::default()),
+            data_cv: Condvar::new(),
+            space_cv: Condvar::new(),
+        })
+    }
+
+    /// Queue output without blocking (for the built-in terminal, which runs on the async runtime).
+    pub(crate) fn try_push(&self, data: &[u8]) -> Push {
+        let mut q = self.q.lock().expect("lock");
+        if q.closed {
+            return Push::Closed;
+        }
+        if q.bytes > MAX_QUEUED {
+            return Push::Full;
+        }
+        q.bytes += data.len();
+        q.chunks.push_back(data.to_vec());
+        self.data_cv.notify_all();
+        Push::Done
+    }
+
+    /// The remote side ended: all output is queued and the exit code is known.
+    pub(crate) fn finish(&self, code: i32) {
+        let mut q = self.q.lock().expect("lock");
+        q.reader_done = true;
+        q.exit = Some((code, Instant::now()));
+        self.data_cv.notify_all();
+    }
+
+    pub(crate) fn close(&self) {
+        let mut q = self.q.lock().expect("lock");
+        q.closed = true;
+        self.space_cv.notify_all();
+        self.data_cv.notify_all();
+    }
+
+    /// Wait up to `timeout` for output or process exit.
+    pub(crate) fn read(&self, timeout: Duration) -> ReadResult {
+        let deadline = Instant::now() + timeout;
+        let mut q = self.q.lock().expect("lock");
+        loop {
+            if !q.chunks.is_empty() {
+                let mut out = Vec::new();
+                while let Some(c) = q.chunks.front() {
+                    if !out.is_empty() && out.len() + c.len() > MAX_CHUNK {
+                        break;
+                    }
+                    let c = q.chunks.pop_front().expect("front");
+                    q.bytes -= c.len();
+                    out.extend_from_slice(&c);
+                }
+                self.space_cv.notify_all();
+                return ReadResult::Data(out);
+            }
+            if let Some((code, at)) = q.exit {
+                if q.reader_done || at.elapsed() >= EXIT_GRACE {
+                    return ReadResult::Exited(code);
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return ReadResult::Timeout;
+            }
+            let mut wait = deadline - now;
+            if let Some((_, at)) = q.exit {
+                wait = wait.min(
+                    EXIT_GRACE
+                        .saturating_sub(at.elapsed())
+                        .max(Duration::from_millis(5)),
+                );
+            }
+            q = self.data_cv.wait_timeout(q, wait).expect("wait").0;
+        }
+    }
 }
 
 pub struct TermSession {
@@ -95,11 +183,7 @@ impl TermSession {
             .map_err(|e| format!("PTY: {e}"))?;
         let writer = pair.master.take_writer().map_err(|e| format!("PTY: {e}"))?;
 
-        let shared = Arc::new(Shared {
-            q: Mutex::new(Queue::default()),
-            data_cv: Condvar::new(),
-            space_cv: Condvar::new(),
-        });
+        let shared = Shared::new();
         let expect = Arc::new(Mutex::new(
             o.expect_password
                 .as_ref()
@@ -214,41 +298,7 @@ impl TermSession {
 
     /// Wait up to `timeout` for output or process exit.
     pub fn read(&self, timeout: Duration) -> ReadResult {
-        let deadline = Instant::now() + timeout;
-        let mut q = self.shared.q.lock().expect("lock");
-        loop {
-            if !q.chunks.is_empty() {
-                let mut out = Vec::new();
-                while let Some(c) = q.chunks.front() {
-                    if !out.is_empty() && out.len() + c.len() > MAX_CHUNK {
-                        break;
-                    }
-                    let c = q.chunks.pop_front().expect("front");
-                    q.bytes -= c.len();
-                    out.extend_from_slice(&c);
-                }
-                self.shared.space_cv.notify_all();
-                return ReadResult::Data(out);
-            }
-            if let Some((code, at)) = q.exit {
-                if q.reader_done || at.elapsed() >= EXIT_GRACE {
-                    return ReadResult::Exited(code);
-                }
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return ReadResult::Timeout;
-            }
-            let mut wait = deadline - now;
-            if let Some((_, at)) = q.exit {
-                wait = wait.min(
-                    EXIT_GRACE
-                        .saturating_sub(at.elapsed())
-                        .max(Duration::from_millis(5)),
-                );
-            }
-            q = self.shared.data_cv.wait_timeout(q, wait).expect("wait").0;
-        }
+        self.shared.read(timeout)
     }
 
     /// Kill the process and close the PTY (ConPTY closing also ends the console process tree).

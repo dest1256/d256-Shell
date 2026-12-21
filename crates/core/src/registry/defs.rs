@@ -73,6 +73,7 @@ pub static DEFS: &[Def] = &[
         )
     },
     Def {
+        export: false,
         widget: Widget::ProfilePicker,
         ..row(
             "startup_profile",
@@ -286,7 +287,22 @@ pub static DEFS: &[Def] = &[
             Section::Connection,
         )
     },
-    // 6(b): which engine starts a terminal; the typed `Settings` of the old file has no such key, so it lives in settings.v2.json
+    // Which client runs the terminal. The typed `Settings` of 1.9.x has no such key (it would drop it), so it lives in
+    // settings.v2.json.
+    Def {
+        scopes: Scopes::ALL,
+        store: Store::V2,
+        apply: Apply::NewSessions,
+        keywords: &["ssh", "openssh", "russh", "built-in", "engine", "client"],
+        hint: "Automatic: the system OpenSSH when it is found, otherwise the built-in client.",
+        ..row(
+            "terminal_engine",
+            Kind::Enum(&["auto", "openssh", "builtin"]),
+            Dv::Str("auto"),
+            "Terminal engine",
+            Section::Connection,
+        )
+    },
     // ---- Files and SFTP
     Def {
         ..row(
@@ -393,6 +409,7 @@ pub static DEFS: &[Def] = &[
         )
     },
     Def {
+        export: false,
         visible: false,
         ..row(
             "monitor_col_target",
@@ -403,6 +420,7 @@ pub static DEFS: &[Def] = &[
         )
     },
     Def {
+        export: false,
         visible: false,
         ..row(
             "monitor_cols",
@@ -428,6 +446,7 @@ pub static DEFS: &[Def] = &[
     },
     // ---- data kept in settings.json (not shown on the screen)
     Def {
+        export: false,
         visible: false,
         ..row(
             "shell_profiles",
@@ -452,6 +471,7 @@ pub static DEFS: &[Def] = &[
         )
     },
     Def {
+        export: false,
         visible: false,
         ..row(
             "script_names",
