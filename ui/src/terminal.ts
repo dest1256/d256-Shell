@@ -332,6 +332,7 @@ export class TerminalView {
     if (!on) {
       this.gl?.dispose();
       this.gl = null;
+      this.host.dataset.gl = '0';
       return;
     }
     if (this.gl) return;
@@ -340,9 +341,11 @@ export class TerminalView {
       gl.onContextLoss(() => {
         gl.dispose();
         if (this.gl === gl) this.gl = null;
+        this.host.dataset.gl = '0';
       });
       this.term.loadAddon(gl);
       this.gl = gl;
+      this.host.dataset.gl = '1'; // (read by the tests)
     } catch {
       /* DOM renderer stays */
     }
