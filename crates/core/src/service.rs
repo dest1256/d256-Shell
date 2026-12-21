@@ -231,6 +231,38 @@ impl Service {
         Ok((path, v))
     }
 
+    /// Which components run through a system `ssh` process: the file panel (`Some`: yes) and the monitor.
+    /// Automatic is the built-in client in this version.
+    fn component_engines(
+        &self,
+        server_id: Option<&str>,
+    ) -> Result<crate::hub::ComponentEngines, ApiError> {
+        let sftp = self.engine_for("sftp_engine", server_id);
+        let mon = self.engine_for("monitor_engine", server_id);
+        if sftp != "openssh" && mon != "openssh" {
+            return Ok((None, None));
+        }
+        let resolved = self.resolve_ssh();
+        let ctx = |r: &Result<(std::path::PathBuf, ssh::SshVersion), ApiError>| {
+            r.as_ref()
+                .map(|(program, v)| crate::hub::OpenSshCtx {
+                    program: program.clone(),
+                    known_hosts: self.dirs.known_hosts(),
+                    askpass_exe: self.askpass_exe.clone(),
+                    staging: self.dirs.staging(),
+                    askpass_ok: v.supports_askpass_force(),
+                })
+                .map_err(|e| e.message.clone())
+        };
+        let c = ctx(&resolved);
+        let sftp_ctx = if sftp == "openssh" {
+            Some(c.clone().map_err(|m| ApiError::new("ssh_not_found", m))?)
+        } else {
+            None
+        };
+        Ok((sftp_ctx, (mon == "openssh").then_some(c)))
+    }
+
     /// Effective automatic password mode for this ssh version.
     fn effective_mode(&self, v: &ssh::SshVersion) -> PasswordMode {
         match self.settings_snapshot().auto_password {
@@ -1024,7 +1056,10 @@ impl Service {
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
+        let (sftp_ssh, monitor_via) = self.component_engines(server_id.as_deref())?;
         let ok = self.hub.connect(ConnectArgs {
+            sftp_ssh,
+            monitor_via,
             attempt,
             server_id: server_id.clone(),
             name: name.clone(),
@@ -1056,6 +1091,7 @@ impl Service {
         }
         Ok(json!({
             "session_id": session_id, "home": home, "sftp_error": ok.sftp_error,
+            "sftp_engine": ok.sftp_engine, "monitor_engine": ok.monitor_engine,
             "name": name, "host": host, "port": port, "username": user,
         }))
     }

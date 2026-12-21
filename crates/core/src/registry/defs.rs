@@ -303,6 +303,36 @@ pub static DEFS: &[Def] = &[
             Section::Connection,
         )
     },
+    // Which client carries SFTP of the file panel and the monitor (also in settings.v2.json). In this version Automatic
+    // means the built-in client for both.
+    Def {
+        scopes: Scopes::ALL,
+        store: Store::V2,
+        apply: Apply::NewSessions,
+        keywords: &["sftp", "files", "openssh", "russh", "built-in", "engine", "client"],
+        hint: "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.",
+        ..row(
+            "sftp_engine",
+            Kind::Enum(&["auto", "openssh", "builtin"]),
+            Dv::Str("auto"),
+            "Files engine",
+            Section::Connection,
+        )
+    },
+    Def {
+        scopes: Scopes::ALL,
+        store: Store::V2,
+        apply: Apply::NewSessions,
+        keywords: &["monitor", "openssh", "russh", "built-in", "engine", "client"],
+        hint: "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.",
+        ..row(
+            "monitor_engine",
+            Kind::Enum(&["auto", "openssh", "builtin"]),
+            Dv::Str("auto"),
+            "Monitor engine",
+            Section::Connection,
+        )
+    },
     // ---- Files and SFTP
     Def {
         ..row(

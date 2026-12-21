@@ -961,5 +961,12 @@ const catalog: Record<string, string> = {
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵ターミナルはサーバーが受け入れる必要がある変数 (LC_D256_TERM) でサーバー上の自分のシェルを見つけます。受け入れられない場合、ターミナルの複製は出力のみを表示します。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自動: システムの OpenSSH が見つかればそれを使い、なければ内蔵クライアントを使います。内蔵クライアントには ssh プロセスがないため、ターミナルの複製ではフォルダーや実行中のプログラムを再現できません。フォルダーやサーバーは「設定」タブで独自のエンジンを選べます。",
   "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "このターミナルのシェルがサーバー上で見つかりません（プロセス環境に SSH_CONNECTION/SSH_CLIENT も LC_D256_TERM もありません）。",
+  "Files engine": "ファイルのエンジン",
+  "Monitor engine": "モニターのエンジン",
+  "Files and monitor: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for the monitor, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.": "ファイルとモニター: 「自動」は内蔵クライアントです。システムの OpenSSH は、ファイル用に専用の ssh プロセスを、モニター用に質問をしない長時間稼働のプロセスを 1 つ起動します（コードを要求するサーバーでは内蔵クライアントを選んでください）。OpenSSH 8.4 以降が必要です。",
+  "This OpenSSH is older than 8.4: it cannot take the password from the program. Use the built-in client for files and monitoring (Settings → Security).": "この OpenSSH は 8.4 より古く、プログラムからパスワードを受け取れません。ファイルとモニターには内蔵クライアントを使ってください（設定 → セキュリティ）。",
+  "The monitor could not start ssh: {0}. Choose the built-in client for the monitor if the server asks for a code.": "モニターは ssh を起動できませんでした: {0}。サーバーがコードを要求する場合は、モニターに内蔵クライアントを選んでください。",
+  "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.": "自動: 内蔵クライアント。システムの OpenSSH はファイル用に専用の ssh プロセスを起動します。",
+  "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自動: 内蔵クライアント。システムの OpenSSH はモニター用に長時間稼働の ssh プロセスを 1 つ保持し、質問は一切しません。",
 };
 export default catalog;

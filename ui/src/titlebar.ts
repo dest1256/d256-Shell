@@ -23,6 +23,8 @@ export interface Tab {
   state?: 'busy' | 'ok' | 'off';
   /** Short text on the active tab, e.g. the engine of the terminal. */
   badge?: string;
+  /** Tooltip of the badge. */
+  badgeTitle?: string;
 }
 
 export interface TabHandlers {
@@ -124,7 +126,7 @@ export class Titlebar {
         t.iconKey ? iconFor(t.iconKey, t.icon, 14) : icon(t.icon, 14),
         t.state ? h('span', { class: `dot ${t.state}`, title: { busy: tr('Connecting…'), ok: tr('Connected'), off: tr('Disconnected') }[t.state], 'data-testid': `tab-state-${t.id}`, 'data-state': t.state }) : null,
         h('span', { class: 'tab-title' }, t.title),
-        t.badge && active ? h('span', { class: 'tab-badge', 'data-testid': `tab-badge-${t.id}` }, t.badge) : null,
+        t.badge && active ? h('span', { class: 'tab-badge', title: t.badgeTitle, 'data-testid': `tab-badge-${t.id}` }, t.badge) : null,
       );
       if (t.closable) {
         el.append(

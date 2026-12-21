@@ -360,6 +360,11 @@ impl Service {
 
     /// `auto`, `openssh` or `builtin` for a connection to a saved server (folders and the server may set their own).
     pub(super) fn terminal_engine_for(&self, server_id: Option<&str>) -> String {
+        self.engine_for("terminal_engine", server_id)
+    }
+
+    /// The engine of one component (`terminal_engine`, `sftp_engine`, `monitor_engine`).
+    pub(super) fn engine_for(&self, key: &str, server_id: Option<&str>) -> String {
         let ctx = match (server_id, self.names()) {
             (Some(id), Ok(n)) => Ctx {
                 folders: self.host_chain(&n, id),
@@ -369,7 +374,7 @@ impl Service {
         };
         let mut st = self.layers();
         st.reload();
-        st.get("terminal_engine", &ctx)
+        st.get(key, &ctx)
             .and_then(|r| r.value.as_str().map(str::to_owned))
             .unwrap_or_else(|| "auto".into())
     }

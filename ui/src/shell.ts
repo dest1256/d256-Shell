@@ -45,6 +45,8 @@ interface Tab {
   state?: 'busy' | 'ok' | 'off';
   /** Client of the terminal: shown as a badge on the tab. */
   engine?: 'openssh' | 'builtin';
+  /** Clients of the files and the monitor, for the badge tooltip. */
+  engineTitle?: string;
   onShow?: () => void;
   dispose?: () => void;
   /** Unsaved editor changes inside the tab. */
@@ -143,7 +145,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   function renderTabs(): void {
     for (const t of tabs) t.view.style.display = t.id === activeId ? '' : 'none';
     titlebar.setTabs(
-      tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon, iconKey: t.iconKey, closable: t.closable, state: t.state, badge: t.engine ? engineName(t.engine) : undefined })),
+      tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon, iconKey: t.iconKey, closable: t.closable, state: t.state, badge: t.engine ? engineName(t.engine) : undefined, badgeTitle: t.engineTitle })),
       activeId,
       { onSelect: activate, onAdd: () => void add(), onClose: (id) => void closeTab(id), onRename: (id) => void renameTab(id), onContext: (id, x, y) => tabMenu(id, x, y) },
     );
@@ -528,7 +530,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
           tb.state ? h('span', { class: `dot ${tb.state}` }) : null,
           tb.iconKey ? iconFor(tb.iconKey, tb.icon, 14) : icon(tb.icon, 14),
           h('span', { class: 'grow vtab-title' }, tb.title),
-          tb.engine ? h('span', { class: 'tab-badge', 'data-testid': `vtab-badge-${tb.id}` }, engineName(tb.engine)) : null,
+          tb.engine ? h('span', { class: 'tab-badge', title: tb.engineTitle, 'data-testid': `vtab-badge-${tb.id}` }, engineName(tb.engine)) : null,
           tb.closable ? h('button', { class: 'icon-btn', title: t('Close tab'), 'aria-label': t('Close tab'), 'data-testid': `vtab-close-${tb.id}`, onclick: (e) => (e.stopPropagation(), void closeTab(tb.id)) }, icon('close', 12)) : null,
         ),
       );
@@ -544,6 +546,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       onReconnect: () => reconnect(),
     });
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
+    if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Monitor')}: ${engineName(info.monitor_engine ?? 'builtin')}`;
     const over = await overridesFor(s.serverId);
     const terminal = new TerminalView(info.session_id, s.serverId, {
       onEngine: (e) => {

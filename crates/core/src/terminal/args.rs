@@ -319,6 +319,16 @@ pub fn build_args(t: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, Args
     Ok(a)
 }
 
+/// The same options for `ssh -s … host sftp`: the SFTP subsystem on stdin/stdout, no terminal.
+pub fn build_sftp_args(t: &SshTarget, known_hosts: &Path) -> Result<Vec<String>, ArgsError> {
+    let mut a = build_args(t, known_hosts)?;
+    let n = a.len();
+    // tail is `-t -- host`
+    a[n - 3] = "-s".into();
+    a.push("sftp".into());
+    Ok(a)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,5 +541,16 @@ mod tests {
         assert!(jump_hops("-J a:x").is_err());
         assert!(jump_hops("-J -oProxyCommand=x").is_err());
         assert!(jump_hops("-J ").is_err());
+    }
+
+    #[test]
+    fn sftp_args_are_the_terminal_ones_with_the_subsystem_and_no_pty() {
+        let t = target("-o Compression=yes");
+        let a = build_sftp_args(&t, &PathBuf::from("/tmp/kh")).unwrap();
+        let tail: Vec<&str> = a[a.len() - 4..].iter().map(String::as_str).collect();
+        assert_eq!(tail, ["-s", "--", "example.org", "sftp"]);
+        assert!(!a.contains(&"-t".to_string()));
+        assert!(a.contains(&"StrictHostKeyChecking=yes".to_string()));
+        assert!(a.contains(&"Compression=yes".to_string()));
     }
 }

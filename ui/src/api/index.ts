@@ -49,6 +49,9 @@ export interface Connected {
   /** null when the server has no SFTP (the terminal still works). */
   home: string | null;
   sftp_error: string | null;
+  /** The client that carries the files and the monitor of this session. */
+  sftp_engine?: 'openssh' | 'builtin';
+  monitor_engine?: 'openssh' | 'builtin';
   name: string;
   host: string;
   port: number;
@@ -113,6 +116,9 @@ export interface ServerInput {
 export interface Settings {
   /** Which client runs the terminal (kept in settings.v2.json, unknown to 1.9.x). */
   terminal_engine: 'auto' | 'openssh' | 'builtin';
+  /** Which client carries SFTP of the file panel / the monitor. */
+  sftp_engine: 'auto' | 'openssh' | 'builtin';
+  monitor_engine: 'auto' | 'openssh' | 'builtin';
   ssh_path: string;
   auto_password: 'auto' | 'askpass' | 'expect' | 'off';
   font_family: string;

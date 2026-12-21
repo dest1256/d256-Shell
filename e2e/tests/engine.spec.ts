@@ -122,3 +122,46 @@ test('Duplicate terminal works with the built-in engine: folder, venv and the ru
     { timeout: 30_000 })
     .toMatch(/new shell[\s\S]*tail -f dupfile[\s\S]*UNIQUE-LINE-XYZ/);
 });
+
+test('files and monitor engines: chosen in Settings, the file panel works through ssh, the tab tooltip names the clients, 1.9.x does not see the keys', async ({ page }) => {
+  await start(page);
+  await page.getByTestId('settings').click();
+  await page.getByTestId('settings-tab-security').click();
+  await expect(page.getByTestId('set-sftp-engine')).toHaveValue('auto');
+  await expect(page.getByTestId('set-monitor-engine')).toHaveValue('auto');
+  await page.getByTestId('set-sftp-engine').selectOption('openssh');
+  await page.getByTestId('set-monitor-engine').selectOption('openssh');
+  await page.getByTestId('settings-save').click();
+  const s = (await rpc(bridge.url, 'get_settings')) as { sftp_engine: string; monitor_engine: string };
+  expect([s.sftp_engine, s.monitor_engine]).toEqual(['openssh', 'openssh']);
+
+  await connectFirst(page);
+  await acceptHostKey(page);
+  await waitFor(page, /\$ $/m);
+  // the file panel got its list through `ssh -s sftp`
+  await expect(page.getByTestId('explorer-row').first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /OpenSSH.*OpenSSH/);
+
+  const fs = await import('node:fs');
+  const legacy = `${bridge.dataDir}/settings.json`;
+  if (fs.existsSync(legacy)) {
+    const text = fs.readFileSync(legacy, 'utf8');
+    expect(text).not.toContain('sftp_engine');
+    expect(text).not.toContain('monitor_engine');
+  }
+});
+
+test('a server can choose its own files engine in its Settings tab', async ({ page }) => {
+  await start(page);
+  const srv = page.getByTestId('server-item').first();
+  await srv.hover();
+  await srv.getByTestId('edit').click();
+  await page.getByTestId('srv-tab-settings').click();
+  await page.getByTestId('ov-in-sftp_engine').selectOption('openssh');
+  await expect(page.getByTestId('ov-sftp_engine')).toHaveAttribute('data-own', 'true');
+  await page.getByTestId('form-cancel').click();
+  await connectFirst(page);
+  await acceptHostKey(page);
+  await waitFor(page, /\$ $/m);
+  await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /OpenSSH.*Built-in|Files: OpenSSH/);
+});

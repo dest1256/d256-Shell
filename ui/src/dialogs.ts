@@ -239,6 +239,8 @@ export async function settingsDialog(): Promise<void> {
   sshPath.placeholder = t('empty: detect automatically');
   const mode = sel('set-auto', AUTO_MODES, cur.auto_password);
   const engine = sel('set-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.terminal_engine);
+  const sftpEngine = sel('set-sftp-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.sftp_engine);
+  const monEngine = sel('set-monitor-engine', [['auto', t('Automatic')], ['openssh', t('System OpenSSH')], ['builtin', t('Built-in')]], cur.monitor_engine);
   // appearance: the cards set these (the program theme is previewed at once, a cancel puts the saved one back)
   let pickedScheme = cur.scheme;
   let pickedTheme = cur.app_theme;
@@ -398,6 +400,8 @@ export async function settingsDialog(): Promise<void> {
               ssh_path: sshPath.value.trim(),
               auto_password: mode.value as Settings['auto_password'],
               terminal_engine: engine.value as Settings['terminal_engine'],
+              sftp_engine: sftpEngine.value as Settings['sftp_engine'],
+              monitor_engine: monEngine.value as Settings['monitor_engine'],
               scheme: pickedScheme,
               app_theme: pickedTheme,
               app_theme_auto: themeAuto.checked,
@@ -508,6 +512,9 @@ export async function settingsDialog(): Promise<void> {
         h('h4', {}, t('Terminal engine')),
         field(t('Terminal engine'), engine),
         h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
+        field(t('Files engine'), sftpEngine),
+        field(t('Monitor engine'), monEngine),
+        h('p', { class: 'muted small' }, t('Files and monitor: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for the monitor, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')),
         h('h4', {}, t('System ssh')),
         h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),
         field(t('Path to ssh (ssh.exe on Windows)'), sshPath),

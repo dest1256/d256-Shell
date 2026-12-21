@@ -12,7 +12,7 @@ use crate::sftp::conn::BoxFut;
 use crate::sftp::{
     AuthPrompt, ConnectError, ConnectParams, HostKeyInfo, Interaction, SftpConnection,
 };
-use crate::terminal::args::{build_args, SshTarget};
+use crate::terminal::args::{build_args, build_sftp_args, SshTarget};
 use crate::terminal::askpass::{self, AskInfo, AskpassServer, SavedPasswordPolicy};
 use crate::terminal::session::{ReadResult, TermOptions, TermSession};
 use serde_json::{json, Value};
@@ -123,7 +123,27 @@ type Connected = (
     Option<crate::sftp::Link>,
 );
 
+/// What a system `ssh` process needs to carry SFTP (file panel or monitor).
+#[derive(Clone)]
+pub struct OpenSshCtx {
+    pub program: PathBuf,
+    pub known_hosts: PathBuf,
+    pub askpass_exe: PathBuf,
+    pub staging: PathBuf,
+    /// ssh understands SSH_ASKPASS_REQUIRE (8.4+); older clients are refused for SFTP in this version.
+    pub askpass_ok: bool,
+}
+
+/// How the monitor of a session gets its data: over the file connection (built-in) or a process of its own.
+type MonitorVia = Option<Result<OpenSshCtx, String>>;
+
+/// The processes that carry the files and the monitor of a new session (`None`: the built-in client).
+pub type ComponentEngines = (Option<OpenSshCtx>, MonitorVia);
+
 struct Session {
+    monitor_via: MonitorVia,
+    mon_slot: Arc<Mutex<Option<Arc<SftpConnection>>>>,
+    sftp_engine: &'static str,
     sftp: Option<Arc<SftpConnection>>,
     /// The connection as a source of shells (the built-in terminal); present even when the server has no SFTP.
     link: Option<crate::sftp::Link>,
@@ -148,6 +168,30 @@ pub struct ConnectArgs {
     /// What the vault saved for the jump hosts of `extra_args` that are servers of its own (the hop is then logged in
     /// with ITS credentials).
     pub jump_creds: Vec<JumpCred>,
+    /// `Some`: SFTP of the file panel runs through the system `ssh` (engine OpenSSH).
+    pub sftp_ssh: Option<OpenSshCtx>,
+    /// `Some(Ok)`: the monitor runs through a process of its own; `Some(Err)`: it was asked for but ssh is unusable.
+    pub monitor_via: MonitorVia,
+}
+
+/// The login data of a session as `ssh` needs it.
+struct ProcTarget<'a> {
+    host: &'a str,
+    port: u16,
+    username: &'a str,
+    extra: &'a str,
+    key_path: Option<&'a str>,
+    key_data: Option<&'a str>,
+    password: Option<String>,
+    passphrase: Option<String>,
+}
+
+fn engine_name(openssh: bool) -> &'static str {
+    if openssh {
+        "openssh"
+    } else {
+        "builtin"
+    }
 }
 
 /// Saved credentials of a server that is also used as a jump host.
@@ -163,6 +207,8 @@ pub struct JumpCred {
 }
 
 pub struct ConnectOk {
+    pub sftp_engine: &'static str,
+    pub monitor_engine: &'static str,
     pub session_id: String,
     pub home: Option<String>,
     pub sftp_error: Option<String>,
@@ -351,7 +397,10 @@ impl Hub {
 
     /// A live connection of the same saved server with the same login: a second tab shares it instead of logging in
     /// again (no second password, key or 2FA code, no second SFTP session to the server).
-    fn shared_connection(&self, a: &ConnectArgs) -> Option<Arc<SftpConnection>> {
+    fn shared_connection(
+        &self,
+        a: &ConnectArgs,
+    ) -> Option<(Arc<SftpConnection>, Option<crate::sftp::Link>)> {
         let id = a.server_id.as_deref()?;
         let password = a.password.clone().filter(|p| !p.is_empty());
         self.sessions
@@ -367,17 +416,15 @@ impl Hub {
                     && s.info.key_path == a.key_path
                     && s.info.key_data == a.key_data
                     && s.info.password() == password
+                    && s.sftp_engine == engine_name(a.sftp_ssh.is_some())
                     && s.sftp.as_ref().is_some_and(|c| !c.is_closed())
             })
-            .and_then(|s| s.sftp.clone())
+            .and_then(|s| s.sftp.clone().map(|c| (c, s.link.clone())))
     }
 
     pub fn connect(&self, a: ConnectArgs) -> Result<ConnectOk, ApiError> {
         let (sftp, sftp_error, link) = match self.shared_connection(&a) {
-            Some(conn) => {
-                let l = conn.link();
-                (Some(conn), None, Some(l))
-            }
+            Some((conn, link)) => (Some(conn), None, link),
             None => self.connect_new(&a)?,
         };
         self.register_session(a, sftp, sftp_error, link)
@@ -469,7 +516,7 @@ impl Hub {
         let interaction = self.interaction(&a.attempt);
         let res = self.rt.block_on(async {
             tokio::select! {
-                r = SftpConnection::connect_link(params, interaction) => Some(r),
+                r = self.login_and_sftp(params, interaction, a) => Some(r),
                 _ = notify.notified() => None,
             }
         });
@@ -486,6 +533,100 @@ impl Hub {
         })
     }
 
+    /// The login (always the built-in client: host key, dialogs, the link of the built-in terminal) and, when the
+    /// engine is OpenSSH, the `ssh -s sftp` process for the file panel.
+    async fn login_and_sftp(
+        &self,
+        params: ConnectParams,
+        interaction: Arc<Interaction>,
+        a: &ConnectArgs,
+    ) -> Result<(crate::sftp::Link, Result<SftpConnection, ConnectError>), ConnectError> {
+        let Some(ctx) = &a.sftp_ssh else {
+            return SftpConnection::connect_link(params, interaction).await;
+        };
+        let (link, _) = SftpConnection::connect_link_with(params, interaction, false).await?;
+        let t = ProcTarget {
+            host: &a.host,
+            port: a.port,
+            username: &a.username,
+            extra: &a.extra_args,
+            key_path: a.key_path.as_deref(),
+            key_data: a.key_data.as_deref(),
+            password: a.password.clone().filter(|p| !p.is_empty()),
+            passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
+        };
+        let sftp = self.open_ssh_sftp(t, ctx, &a.attempt, true).await;
+        Ok((link, sftp))
+    }
+
+    /// `ssh -s … host sftp` as a connection. `ask`: questions (2FA, a wrong password) may be put to the user under
+    /// the `prompt_key`; without it only the saved secrets are used and anything else ends the process.
+    async fn open_ssh_sftp(
+        &self,
+        t: ProcTarget<'_>,
+        ctx: &OpenSshCtx,
+        prompt_key: &str,
+        ask: bool,
+    ) -> Result<SftpConnection, ConnectError> {
+        let un = |m: String| ConnectError::SftpUnavailable(m);
+        if !ctx.askpass_ok {
+            return Err(un("This OpenSSH is older than 8.4: it cannot take the password from the program. Use the built-in client for files and monitoring (Settings → Security).".into()));
+        }
+        let id = new_id();
+        let mut key_dir = KeyDirGuard(None);
+        let identity = match (t.key_data, t.key_path) {
+            (Some(d), _) if !d.is_empty() => {
+                let f = crate::keyfile::stage(&ctx.staging, d, &id)
+                    .map_err(|e| un(format!("Could not prepare the key: {e}")))?;
+                key_dir.0 = f.parent().map(PathBuf::from);
+                Some(f)
+            }
+            (_, Some(p)) => Some(crate::keyfile::check(p).map_err(un)?),
+            _ => None,
+        };
+        let args = build_sftp_args(
+            &SshTarget {
+                host: t.host,
+                port: t.port,
+                username: t.username,
+                extra: t.extra,
+                identity: identity.as_deref(),
+            },
+            &ctx.known_hosts,
+        )
+        .map_err(|e| un(e.0))?;
+        let killer = crate::sftp::proc::Killer::new();
+        let k = killer.clone();
+        let on_refuse: askpass::OnRefuse = Arc::new(move || k.kill());
+        let server = AskpassServer::start(
+            self.askpass_handler(prompt_key, t.password, t.passphrase, ask),
+            Some(on_refuse),
+        )
+        .map_err(|e| un(format!("Could not start askpass: {e}")))?;
+        let env = vec![
+            (
+                "SSH_ASKPASS".to_string(),
+                askpass::askpass_program_path(&ctx.askpass_exe),
+            ),
+            ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+            (askpass::ENV_FLAG.into(), "1".into()),
+            (askpass::ENV_ADDR.into(), server.addr.to_string()),
+            (askpass::ENV_TOKEN.into(), server.token.clone()),
+        ];
+        let (stream, mut guard) = crate::sftp::proc::spawn(
+            self.rt.handle(),
+            crate::sftp::proc::ProcSpec {
+                program: ctx.program.clone(),
+                args,
+                env,
+            },
+            &killer,
+        )
+        .map_err(un)?;
+        guard.attach(Some(server), key_dir.0.take());
+        SftpConnection::from_process(stream, guard, t.username).await
+    }
+
     fn register_session(
         &self,
         a: ConnectArgs,
@@ -494,6 +635,8 @@ impl Hub {
         link: Option<crate::sftp::Link>,
     ) -> Result<ConnectOk, ApiError> {
         let home = sftp.as_ref().map(|c| c.home.clone());
+        let sftp_engine = engine_name(a.sftp_ssh.is_some());
+        let monitor_ssh = a.monitor_via.is_some();
         let id = new_id();
         let info = Arc::new(SessionInfo {
             server_id: a.server_id,
@@ -525,6 +668,9 @@ impl Hub {
         self.sessions.lock().expect("lock").insert(
             id.clone(),
             Session {
+                monitor_via: a.monitor_via.clone(),
+                mon_slot: Arc::new(Mutex::new(None)),
+                sftp_engine,
                 sftp,
                 link,
                 sftp_error: sftp_error.clone(),
@@ -532,6 +678,8 @@ impl Hub {
             },
         );
         Ok(ConnectOk {
+            sftp_engine,
+            monitor_engine: if monitor_ssh { "openssh" } else { "builtin" },
             session_id: id,
             home,
             sftp_error,
@@ -882,6 +1030,49 @@ impl Hub {
             })
     }
 
+    /// The connection the monitor reads `/proc` through: the file connection, or (engine OpenSSH) a long-lived
+    /// `ssh -s sftp` process of its own that is started on first use and again after it died.
+    fn monitor_conn(&self, session_id: &str) -> Result<Arc<SftpConnection>, ApiError> {
+        let (via, slot, info) = {
+            let g = self.sessions.lock().expect("lock");
+            let s = g
+                .get(session_id)
+                .ok_or_else(|| api_err("no_session", "The session is closed."))?;
+            (s.monitor_via.clone(), s.mon_slot.clone(), s.info.clone())
+        };
+        let Some(via) = via else {
+            return self.sftp(session_id);
+        };
+        let ctx = via.map_err(|m| api_err("monitor_unavailable", m))?;
+        let mut g = slot.lock().expect("lock");
+        if let Some(c) = g.as_ref().filter(|c| !c.is_closed()) {
+            return Ok(c.clone());
+        }
+        *g = None;
+        let t = ProcTarget {
+            host: &info.host,
+            port: info.port,
+            username: &info.username,
+            extra: &info.extra_args,
+            key_path: info.key_path.as_deref(),
+            key_data: info.key_data.as_deref(),
+            password: info.password(),
+            passphrase: info.key_passphrase.clone(),
+        };
+        let c = self
+            .rt
+            .block_on(self.open_ssh_sftp(t, &ctx, session_id, false))
+            .map_err(|e| {
+                api_err(
+                    "monitor_unavailable",
+                    format!("The monitor could not start ssh: {e}. Choose the built-in client for the monitor if the server asks for a code."),
+                )
+            })?;
+        let c = Arc::new(c);
+        *g = Some(c.clone());
+        Ok(c)
+    }
+
     /// Server load sample, read from `/proc` over SFTP (no command is run on the server).
     pub fn monitor_sample(
         &self,
@@ -889,7 +1080,7 @@ impl Hub {
         with_info: bool,
         want: crate::monitor::Want,
     ) -> Result<Value, ApiError> {
-        let conn = self.sftp(session_id)?;
+        let conn = self.monitor_conn(session_id)?;
         let started = std::time::Instant::now();
         match self.rt.block_on(conn.monitor_sample_for(with_info, want)) {
             Some(mut v) => {
@@ -1003,7 +1194,12 @@ impl Hub {
                     }
                 });
                 let s = AskpassServer::start(
-                    self.askpass_handler(&term_id, info.password(), info.key_passphrase.clone()),
+                    self.askpass_handler(
+                        &term_id,
+                        info.password(),
+                        info.key_passphrase.clone(),
+                        true,
+                    ),
                     Some(on_refuse),
                 )
                 .map_err(|e| api_err("io", format!("Could not start askpass: {e}")))?;
@@ -1125,6 +1321,7 @@ impl Hub {
         term_id: &str,
         saved: Option<String>,
         passphrase: Option<String>,
+        interactive: bool,
     ) -> askpass::Handler {
         let prompts = self.prompts.clone();
         let handle = self.rt.handle().clone();
@@ -1132,6 +1329,9 @@ impl Hub {
         let policy = SavedPasswordPolicy::new(saved).with_passphrase(passphrase);
         Arc::new(move |prompt: &str| -> Option<String> {
             policy.decide(prompt, &|i: AskInfo<'_>| {
+                if !interactive {
+                    return None;
+                }
                 let view = json!({
                     "kind": "input", "text": i.prompt, "echo": false,
                     "is_password": i.is_password,

@@ -961,5 +961,12 @@ const catalog: Record<string, string> = {
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置终端通过服务器必须接受的变量 (LC_D256_TERM) 在服务器上找到自己的 Shell；否则复制终端时只显示输出。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
   "Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in client has no ssh process, so the duplicate of a terminal cannot repeat the folder and the running program. A folder or a server can choose its own engine in its Settings tab.": "自动：找到系统 OpenSSH 时使用它，否则使用内置客户端。内置客户端没有 ssh 进程，因此复制终端时无法重现文件夹和正在运行的程序。文件夹或服务器可在其“设置”选项卡中选择自己的引擎。",
   "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment).": "在服务器上未找到此终端的 Shell（进程环境中没有 SSH_CONNECTION/SSH_CLIENT 或 LC_D256_TERM）。",
+  "Files engine": "文件引擎",
+  "Monitor engine": "监控引擎",
+  "Files and monitor: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for the monitor, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.": "文件与监控：“自动”即内置客户端。系统 OpenSSH 会为文件启动独立的 ssh 进程，并为监控启动一个长期运行且从不提问的进程（对要求验证码的服务器，请选择内置客户端）。需要 OpenSSH 8.4 或更高版本。",
+  "This OpenSSH is older than 8.4: it cannot take the password from the program. Use the built-in client for files and monitoring (Settings → Security).": "此 OpenSSH 低于 8.4，无法从程序获取密码。请对文件和监控使用内置客户端（设置 → 安全）。",
+  "The monitor could not start ssh: {0}. Choose the built-in client for the monitor if the server asks for a code.": "监控无法启动 ssh：{0}。如果服务器要求验证码，请为监控选择内置客户端。",
+  "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.": "自动：内置客户端。系统 OpenSSH 会为文件启动独立的 ssh 进程。",
+  "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自动：内置客户端。系统 OpenSSH 为监控保持一个长期运行的 ssh 进程；它从不提问。",
 };
 export default catalog;

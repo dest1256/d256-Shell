@@ -61,6 +61,17 @@ fn connect(
     server_id: &str,
     answer: impl Fn(&Value) -> Option<String>,
 ) -> String {
+    connect_full(svc, server_id, answer)["session_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn connect_full(
+    svc: &Arc<Service>,
+    server_id: &str,
+    answer: impl Fn(&Value) -> Option<String>,
+) -> Value {
     let attempt = format!("att-{}", server_id);
     let s2 = svc.clone();
     let (id, at) = (server_id.to_string(), attempt.clone());
@@ -93,7 +104,7 @@ fn connect(
         .join()
         .unwrap()
         .unwrap_or_else(|e| panic!("connect failed: {e:?}"));
-    r["session_id"].as_str().unwrap().to_string()
+    r
 }
 
 struct Term {
@@ -1111,4 +1122,197 @@ fn builtin_duplicate_without_accepted_variable_gives_the_output_only_and_no_erro
     let c = svc.call("term_context", json!({"term_id": t.id})).unwrap();
     assert_eq!(c["found"], false, "{c}");
     assert!(c["reason"].as_str().is_some_and(|r| !r.is_empty()));
+}
+
+// ------------------------------------------------------------------------------------------------ SFTP and monitor through OpenSSH (D2)
+
+fn osh_service(name: &str, patch: Value) -> Arc<Service> {
+    let svc = service(name, ASKPASS_EXE);
+    svc.call("set_settings", patch).unwrap();
+    svc
+}
+
+fn connect_info(svc: &Arc<Service>, sid: &str) -> (String, Value) {
+    let r = connect_full(svc, sid, |_| None);
+    let session = r["session_id"].as_str().unwrap().to_string();
+    let info = svc
+        .call(
+            "list_dir",
+            json!({"session_id": session, "path": r["home"]}),
+        )
+        .unwrap();
+    (session, info)
+}
+
+fn ssh_sftp_pids() -> usize {
+    std::process::Command::new("pgrep")
+        .args(["-f", "-c", "ssh .*-s .*sftp"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0)
+}
+
+#[test]
+fn openssh_sftp_lists_files_with_a_saved_password_and_no_question() {
+    need_servers!();
+    let svc = osh_service("to1", json!({"sftp_engine": "openssh"}));
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let r = connect_full(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let session = r["session_id"].as_str().unwrap().to_string();
+    let home = r["home"].as_str().unwrap().to_string();
+    let name = format!("d2-dir-{}", std::process::id());
+    let made = svc
+        .call(
+            "fs",
+            json!({"session_id": session, "op": "mkdir", "parent": home, "name": name}),
+        )
+        .unwrap();
+    let path = made["path"].as_str().unwrap().to_string();
+    let listed = svc
+        .call("list_dir", json!({"session_id": session, "path": home}))
+        .unwrap()
+        .to_string();
+    assert!(listed.contains(&name), "{listed}");
+    svc.call(
+        "fs",
+        json!({"session_id": session, "op": "delete", "paths": [path]}),
+    )
+    .unwrap();
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn openssh_sftp_connect_reports_the_engine_and_the_process_dies_with_the_session() {
+    need_servers!();
+    let svc = osh_service("to2", json!({"sftp_engine": "openssh"}));
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let before = ssh_sftp_pids();
+    let r = connect_full(&svc, &sid, |_| None);
+    assert_eq!(r["sftp_engine"], "openssh", "{r}");
+    assert_eq!(r["monitor_engine"], "builtin", "{r}");
+    let session = r["session_id"].as_str().unwrap().to_string();
+    assert_eq!(ssh_sftp_pids(), before + 1, "one ssh -s sftp process");
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+    let t = Instant::now();
+    while ssh_sftp_pids() > before && t.elapsed() < Duration::from_secs(10) {
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        ssh_sftp_pids(),
+        before,
+        "the process ended with the session"
+    );
+}
+
+#[test]
+fn openssh_sftp_key_login_uses_the_key_and_asks_nothing() {
+    need_servers!();
+    let svc = osh_service("to3", json!({"sftp_engine": "openssh"}));
+    let sid = add_key_server(&svc, "id_ed25519", None, "");
+    let before = log_count("sshd-key", &["Accepted publickey"]);
+    let (session, r) = connect_info(&svc, &sid);
+    assert!(!r.to_string().is_empty());
+    // the built-in login of the connect and the ssh process of the files: two key logins, no password
+    assert_eq!(log_count("sshd-key", &["Accepted publickey"]) - before, 2);
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn openssh_sftp_on_a_server_without_sftp_is_an_error_and_the_terminal_still_works() {
+    need_servers!();
+    let svc = osh_service(
+        "to4",
+        json!({"sftp_engine": "openssh", "terminal_engine": "builtin"}),
+    );
+    let sid = add_server(&svc, "sshd-nosftp", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    assert!(svc
+        .call("list_dir", json!({"session_id": session, "path": "/"}))
+        .is_err());
+    let (mut t, _) = Term::open(&svc, &session);
+    t.expect(READY, 0, T);
+}
+
+#[test]
+fn openssh_monitor_uses_one_long_lived_process_and_never_asks() {
+    need_servers!();
+    let svc = osh_service(
+        "to5",
+        json!({"monitor_engine": "openssh", "terminal_engine": "builtin"}),
+    );
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    let first = svc
+        .call(
+            "monitor_sample",
+            json!({"session_id": session, "info": true}),
+        )
+        .unwrap();
+    assert!(
+        first.get("mem").is_some() || first.get("load").is_some(),
+        "{first}"
+    );
+    let after_first = log_count("sshd-password", &["Accepted password"]);
+    assert_eq!(after_first - before, 1, "the monitor logs in once");
+    for _ in 0..4 {
+        svc.call("monitor_sample", json!({"session_id": session}))
+            .unwrap();
+    }
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]),
+        after_first,
+        "later samples reuse the process"
+    );
+    let _ = ssh_sftp_pids();
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn openssh_monitor_on_a_two_factor_host_fails_without_asking() {
+    need_servers!();
+    let svc = osh_service(
+        "to6",
+        json!({"monitor_engine": "openssh", "terminal_engine": "builtin"}),
+    );
+    let sid = add_server(&svc, "sshd-2fa", PASS);
+    let session = connect(&svc, &sid, |_| Some(totp_now()));
+    let e = svc
+        .call("monitor_sample", json!({"session_id": session}))
+        .unwrap_err();
+    assert_eq!(e.code, "monitor_unavailable", "{e:?}");
+    assert_eq!(
+        svc.call("poll_prompts", json!({"attempt": session}))
+            .unwrap(),
+        json!([])
+    );
+}
+
+#[test]
+fn a_server_can_choose_its_own_engine_for_each_component() {
+    need_servers!();
+    let svc = osh_service("to7", json!({}));
+    let sid = add_server(&svc, "sshd-password", PASS);
+    svc.call(
+        "layer_set",
+        json!({"kind": "host", "id": sid, "key": "sftp_engine", "value": "openssh"}),
+    )
+    .unwrap();
+    svc.call(
+        "layer_set",
+        json!({"kind": "host", "id": sid, "key": "monitor_engine", "value": "openssh"}),
+    )
+    .unwrap();
+    let r = connect_full(&svc, &sid, |_| None);
+    assert_eq!(r["sftp_engine"], "openssh", "{r}");
+    assert_eq!(r["monitor_engine"], "openssh", "{r}");
+    // another server keeps the global default
+    let other = add_server(&svc, "sshd-nosftp", PASS);
+    let r2 = connect_full(&svc, &other, |_| None);
+    assert_eq!(r2["sftp_engine"], "builtin", "{r2}");
 }

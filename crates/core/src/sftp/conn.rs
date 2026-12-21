@@ -415,7 +415,9 @@ impl Link {
 }
 
 pub struct SftpConnection {
-    handle: Arc<Handle<Client>>,
+    /// The russh connection; `None` when SFTP runs through a system `ssh` process (`proc`).
+    handle: Option<Arc<Handle<Client>>>,
+    proc: Option<super::proc::ProcGuard>,
     pub sftp: SftpSession,
     /// Server-side canonical home directory (`realpath(".")`).
     pub home: String,
@@ -449,6 +451,16 @@ impl SftpConnection {
     pub async fn connect_link(
         p: ConnectParams,
         interaction: Arc<Interaction>,
+    ) -> Result<(Link, Result<SftpConnection, ConnectError>), ConnectError> {
+        Self::connect_link_with(p, interaction, true).await
+    }
+
+    /// `want_sftp: false`: only log in (SFTP is run by a system `ssh` process); the SFTP part is then an
+    /// `SftpUnavailable` that the caller ignores.
+    pub async fn connect_link_with(
+        p: ConnectParams,
+        interaction: Arc<Interaction>,
+        want_sftp: bool,
     ) -> Result<(Link, Result<SftpConnection, ConnectError>), ConnectError> {
         let first = p
             .jumps
@@ -505,6 +517,9 @@ impl SftpConnection {
         let link = Link {
             handle: handle.clone(),
         };
+        if !want_sftp {
+            return Ok((link, Err(ConnectError::SftpUnavailable(String::new()))));
+        }
         let sftp = Self::open_sftp(handle, &p.username).await;
         Ok((link, sftp))
     }
@@ -538,6 +553,37 @@ impl SftpConnection {
         let sftp = SftpSession::new(ch.into_stream())
             .await
             .map_err(|e| sftp_unavailable(&e))?;
+        Self::finish(sftp, Some(handle), None, user).await
+    }
+
+    /// SFTP over the stdin/stdout of a system `ssh -s … sftp` process.
+    pub async fn from_process(
+        stream: tokio::io::DuplexStream,
+        proc: super::proc::ProcGuard,
+        user: &str,
+    ) -> Result<SftpConnection, ConnectError> {
+        let sftp =
+            match tokio::time::timeout(Duration::from_secs(120), SftpSession::new(stream)).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => return Err(Self::proc_error(&proc, &e.to_string())),
+                Err(_) => return Err(Self::proc_error(&proc, "no answer from ssh")),
+            };
+        Self::finish(sftp, None, Some(proc), user).await
+    }
+
+    fn proc_error(proc: &super::proc::ProcGuard, fallback: &str) -> ConnectError {
+        // give ssh a moment to write its reason
+        std::thread::sleep(Duration::from_millis(150));
+        let t = proc.stderr_tail();
+        sftp_unavailable(&if t.is_empty() { fallback.to_owned() } else { t })
+    }
+
+    async fn finish(
+        sftp: SftpSession,
+        handle: Option<Arc<Handle<Client>>>,
+        proc: Option<super::proc::ProcGuard>,
+        user: &str,
+    ) -> Result<SftpConnection, ConnectError> {
         let home = sftp
             .canonicalize(".")
             .await
@@ -545,6 +591,7 @@ impl SftpConnection {
         let home_uid = sftp.metadata(home.clone()).await.ok().and_then(|m| m.uid);
         Ok(SftpConnection {
             handle,
+            proc,
             sftp,
             home,
             home_uid,
@@ -556,11 +603,9 @@ impl SftpConnection {
         })
     }
 
-    /// The shell-capable view of this connection.
-    pub fn link(&self) -> Link {
-        Link {
-            handle: self.handle.clone(),
-        }
+    /// The shell-capable view of this connection (none when SFTP runs through a system `ssh` process).
+    pub fn link(&self) -> Option<Link> {
+        self.handle.clone().map(|handle| Link { handle })
     }
 
     /// The SFTP channel for small reads (`/proc`, `/sys`, the files read by the terminal duplication): a second channel
@@ -572,7 +617,8 @@ impl SftpConnection {
         let l = self
             .light
             .get_or_init(|| async {
-                let mut ch = self.handle.channel_open_session().await.ok()?;
+                let handle = self.handle.as_ref()?;
+                let mut ch = handle.channel_open_session().await.ok()?;
                 ch.request_subsystem(true, "sftp").await.ok()?;
                 loop {
                     match tokio::time::timeout(Duration::from_secs(5), ch.wait()).await {
@@ -595,14 +641,22 @@ impl SftpConnection {
 
     /// Drop the link without consuming the connection (used when the user cancels everything, and in tests).
     pub async fn disconnect(&self) {
-        let _ = self
-            .handle
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
+        if let Some(h) = &self.handle {
+            let _ = h
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await;
+        }
+        if let Some(p) = &self.proc {
+            p.kill();
+        }
     }
 
     pub fn is_closed(&self) -> bool {
-        self.handle.is_closed()
+        match (&self.handle, &self.proc) {
+            (Some(h), _) => h.is_closed(),
+            (None, Some(p)) => p.is_dead(),
+            (None, None) => true,
+        }
     }
 
     /// Server-side `realpath` (resolves symlinks and `..`).
@@ -772,10 +826,14 @@ impl SftpConnection {
 
     pub async fn close(self) {
         let _ = self.sftp.close().await;
-        let _ = self
-            .handle
-            .disconnect(russh::Disconnect::ByApplication, "", "en")
-            .await;
+        if let Some(h) = &self.handle {
+            let _ = h
+                .disconnect(russh::Disconnect::ByApplication, "", "en")
+                .await;
+        }
+        if let Some(p) = &self.proc {
+            p.kill();
+        }
     }
 }
 

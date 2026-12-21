@@ -4,6 +4,7 @@ pub mod conn;
 pub mod edit;
 pub mod model;
 pub mod ops;
+pub mod proc;
 pub mod xfer;
 
 pub use conn::{
