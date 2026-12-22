@@ -218,8 +218,11 @@ pub fn merge_gpus(
     let mut used = vec![false; adapters.len()];
     let mut out: Vec<Gpu> = Vec::new();
     for g in smi {
-        let mut best: Option<usize> = None;
-        for (i, a) in adapters.iter().enumerate() {
+        // the adapter of the same name; else the closest in used video memory
+        let mut best: Option<usize> = (0..adapters.len())
+            .find(|&i| !used[i] && name_of(&adapters[i].0).as_deref() == Some(g.name.as_str()));
+        let named = best.is_some();
+        for (i, a) in adapters.iter().enumerate().filter(|_| !named) {
             if used[i] {
                 continue;
             }
@@ -750,6 +753,23 @@ mod tests {
         });
         assert_eq!(named[0].name, "Intel(R) UHD Graphics 770");
         assert_eq!(named[1].name, "GPU 1");
+        // without figures of the counters the name decides which adapter is the card of nvidia-smi
+        let bare: Vec<_> = adapters
+            .iter()
+            .map(|a| (a.0.clone(), Default::default(), None))
+            .collect();
+        let card = Gpu {
+            id: "0".into(),
+            name: "RTX".into(),
+            ..Default::default()
+        };
+        let m = merge_gpus(&bare, vec![card], |a| {
+            Some(if a == bare[1].0 { "RTX" } else { "Intel" }.to_string())
+        });
+        assert_eq!(
+            m.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["RTX", "Intel"]
+        );
     }
 
     #[test]

@@ -9,9 +9,10 @@ use crate::windisk;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use windows_sys::Wdk::Graphics::Direct3D::{
-    D3DKMTCloseAdapter, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
-    D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_CLOSEADAPTER, D3DKMT_OPENADAPTERFROMLUID,
-    D3DKMT_QUERYADAPTERINFO, KMTQAITYPE_ADAPTERREGISTRYINFO,
+    D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTOpenAdapterFromLuid, D3DKMTQueryAdapterInfo,
+    D3DKMT_ADAPTERINFO, D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_ADAPTERTYPE, D3DKMT_CLOSEADAPTER,
+    D3DKMT_ENUMADAPTERS2, D3DKMT_OPENADAPTERFROMLUID, D3DKMT_QUERYADAPTERINFO,
+    KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
 };
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
 use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
@@ -188,6 +189,49 @@ fn process_list() -> Vec<RawProc> {
     out
 }
 
+/// The hardware video adapters, named as the counters name them.
+fn video_adapters() -> Vec<String> {
+    // SAFETY: zeroed plain structures.
+    let mut list: [D3DKMT_ADAPTERINFO; 16] = unsafe { std::mem::zeroed() };
+    let mut all = D3DKMT_ENUMADAPTERS2 {
+        NumAdapters: list.len() as u32,
+        pAdapters: list.as_mut_ptr(),
+    };
+    // SAFETY: room for NumAdapters entries.
+    if unsafe { D3DKMTEnumAdapters2(&mut all) } != 0 {
+        return Vec::new();
+    }
+    list.iter()
+        .take(all.NumAdapters as usize)
+        .filter_map(|a| {
+            // SAFETY: a zeroed plain structure.
+            let mut kind: D3DKMT_ADAPTERTYPE = unsafe { std::mem::zeroed() };
+            let mut q = D3DKMT_QUERYADAPTERINFO {
+                hAdapter: a.hAdapter,
+                Type: KMTQAITYPE_ADAPTERTYPE,
+                pPrivateDriverData: std::ptr::addr_of_mut!(kind).cast(),
+                PrivateDriverDataSize: std::mem::size_of::<D3DKMT_ADAPTERTYPE>() as u32,
+            };
+            // SAFETY: the data pointer and size describe `kind`; the handle came from the list.
+            let known = unsafe { D3DKMTQueryAdapterInfo(&mut q) } == 0;
+            let close = D3DKMT_CLOSEADAPTER {
+                hAdapter: a.hAdapter,
+            };
+            // SAFETY: each handle of the list is closed once.
+            unsafe { D3DKMTCloseAdapter(&close) };
+            // bit 2: a software renderer ("Microsoft Basic Render Driver")
+            // SAFETY: the union is one 32-bit set of flags.
+            let software = known && unsafe { kind.Anonymous.Value } & 0b100 != 0;
+            (!software).then(|| {
+                format!(
+                    "luid_0x{:08x}_0x{:08x}",
+                    a.AdapterLuid.HighPart, a.AdapterLuid.LowPart
+                )
+            })
+        })
+        .collect()
+}
+
 /// The name of a video adapter as its driver gives it.
 fn video_adapter_name(high: i32, low: u32) -> Option<String> {
     // SAFETY: zeroed plain structures, filled in below.
@@ -301,6 +345,11 @@ pub struct WinCounters {
 
 impl WinCounters {
     pub fn new() -> Self {
+        Self::with_counters(true)
+    }
+
+    /// `counters: false`: as on a computer where none of the performance counters can be used.
+    pub(crate) fn with_counters(counters: bool) -> Self {
         let mut qp: *mut core::ffi::c_void = std::ptr::null_mut();
         // SAFETY: plain PDH call with a valid out pointer.
         unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut qp) };
@@ -312,7 +361,7 @@ impl WinCounters {
             let r = unsafe {
                 PdhAddEnglishCounterW(query as *mut core::ffi::c_void, p.as_ptr(), 0, &mut h)
             };
-            (r == 0 && !h.is_null()).then_some(h as usize)
+            (counters && r == 0 && !h.is_null()).then_some(h as usize)
         };
         let h = Handles {
             gpu_eng: add("\\GPU Engine(*)\\Utilization Percentage"),
@@ -493,6 +542,13 @@ impl WinCounters {
             adapters.entry(adapter_key(n)).or_default().1 = Some(*v as u64);
         }
         self.adapters = adapters.into_iter().map(|(a, (e, m))| (a, e, m)).collect();
+        // no counters for the video cards: they are still listed, without any figure
+        if self.h.gpu_eng.is_none() && self.h.gpu_mem.is_none() {
+            self.adapters = video_adapters()
+                .into_iter()
+                .map(|id| (id, BTreeMap::new(), None))
+                .collect();
+        }
         // per process: the busiest engine, and the dedicated memory
         let mut per_pid: HashMap<u32, HashMap<String, f64>> = HashMap::new();
         for (n, v) in &eng {
@@ -636,4 +692,53 @@ fn reg_query(key: &str, value: &str) -> String {
         .ok()
         .map(|o| crate::localmon::parse_reg_value(&String::from_utf8_lossy(&o.stdout), value))
         .unwrap_or_default()
+}
+
+// runs on Windows only (it reads this computer and changes nothing)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::localmon::merge_gpus;
+
+    #[test]
+    fn everything_but_the_video_load_works_without_the_performance_counters() {
+        let mut w = WinCounters::with_counters(false);
+        let first = w.sample(false);
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let v = w.sample(true);
+        // processor and frequency
+        let total = |v: &Value| v["cpu"][1].as_u64().unwrap();
+        assert!(total(&v) > total(&first), "{}", v["cpu"]);
+        assert!(!v["cores"].as_array().unwrap().is_empty());
+        assert!(v["cpu_mhz"].as_f64().unwrap() > 100.0);
+        // disks
+        let disks = v["disks"].as_array().unwrap();
+        assert!(!disks.is_empty());
+        for d in disks {
+            assert_eq!(d["c"].as_array().map(Vec::len), Some(8), "{d}");
+        }
+        // network
+        assert!(!v["ifaces"].as_array().unwrap().is_empty());
+        assert!(v["net"]["rx"].as_u64().is_some());
+        // processes
+        assert!(!w.processes().is_empty());
+        // the video cards are there, without figures
+        let (adapters, procs) = w.gpu_state();
+        assert!(procs.is_empty());
+        let gpus = merge_gpus(&adapters, Vec::new(), |a| w.adapter_name(a));
+        assert!(!gpus.is_empty());
+        for g in &gpus {
+            assert!(
+                g.engines.is_empty() && g.util.is_none() && g.vram_used.is_none(),
+                "{g:?}"
+            );
+        }
+        println!(
+            "disks {}, adapters {}, processes {}, video cards {:?}",
+            disks.len(),
+            v["ifaces"].as_array().unwrap().len(),
+            w.processes().len(),
+            gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
+        );
+    }
 }

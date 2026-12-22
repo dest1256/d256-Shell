@@ -184,7 +184,7 @@ test('this computer as Windows sends it: disk names, "No data" instead of 0%, a 
     const c = [n * 10, n * 100, n * 5, n * 10, n * 100, n * 5, n * 100, 0];
     const gpu = { id: '1', name: 'Intel(R) UHD Graphics 770', util: null, engines: { '3D': 1 }, vram_used: 0, vram_total: null, temp: null, power: null };
     const devices = { disks: { '0 C:': { size: 1000 * G, kind: 'NVMe', model: 'Fast 1TB' }, '1': { size: 500 * G, kind: 'HDD', model: 'Slow 500' } }, ifaces: {} };
-    await route.fulfill({ json: { ok: true, result: { cpu: null, cores: [], mem: null, load: null, uptime: 100, net: null, disks: [{ name: '0 C:', c }, { name: '1' }], ifaces: [{ name: 'Intel(R) Wi-Fi 6E', rx: n, tx: n }], cpu_mhz: null, gpus: [gpu], cpu_temp: null, procs: [], info: { hostname: 'pc', os: 'Windows', cpu_model: 'x', devices } } } });
+    await route.fulfill({ json: { ok: true, result: { cpu: null, cores: [], mem: null, load: null, uptime: 100, net: null, disks: [{ name: '0 C:', c }, { name: '1' }], ifaces: [{ name: 'Intel(R) Wi-Fi 6E', rx: n, tx: n }], cpu_mhz: null, gpus: [gpu, { ...gpu, id: '2', name: 'Card without counters', engines: {}, vram_used: null }], cpu_temp: null, procs: [], info: { hostname: 'pc', os: 'Windows', cpu_model: 'x', devices } } } });
   });
   bridge = await startBridge();
   await page.goto(bridge.url);
@@ -199,8 +199,9 @@ test('this computer as Windows sends it: disk names, "No data" instead of 0%, a 
   await expect(tab.getByTestId('md-item-cpu')).toContainText('No data');
   // processor, memory, disk space, disks, network, video cards, processes
   const order = await tab.locator('[data-testid^="md-item-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid));
-  expect(order).toEqual(['md-item-cpu', 'md-item-mem', 'md-item-space', 'md-item-disk-0 C:', 'md-item-disk-1', 'md-item-net-Intel(R) Wi-Fi 6E', 'md-item-gpu-1', 'md-item-procs']);
+  expect(order).toEqual(['md-item-cpu', 'md-item-mem', 'md-item-space', 'md-item-disk-0 C:', 'md-item-disk-1', 'md-item-net-Intel(R) Wi-Fi 6E', 'md-item-gpu-1', 'md-item-gpu-2', 'md-item-procs']);
   await expect(tab.getByTestId('md-item-gpu-1')).toContainText('Intel(R) UHD Graphics 770');
+  await expect(tab.getByTestId('md-item-gpu-2')).toContainText('3D No data');
   await item('1').click();
   await expect(tab).toContainText('Slow 500');
   await expect(tab).not.toContainText('/dev/');
