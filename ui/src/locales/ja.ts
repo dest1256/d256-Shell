@@ -1012,6 +1012,7 @@ const catalog: Record<string, string> = {
   "Configure the bar": "バーを設定",
   "More: {0} (does not fit)": "ほか {0} 件（収まりません）",
   "No data": "データなし",
-  "Network drive": "ネットワークドライブ"
+  "Network drive": "ネットワークドライブ",
+  "No data about used space": "使用容量のデータがありません"
 };
 export default catalog;

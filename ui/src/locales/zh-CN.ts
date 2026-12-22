@@ -1012,6 +1012,7 @@ const catalog: Record<string, string> = {
   "Configure the bar": "配置底部栏",
   "More: {0} (does not fit)": "另有 {0} 项（放不下）",
   "No data": "无数据",
-  "Network drive": "网络驱动器"
+  "Network drive": "网络驱动器",
+  "No data about used space": "无已用空间数据"
 };
 export default catalog;

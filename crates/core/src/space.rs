@@ -36,6 +36,8 @@ pub struct Card {
     pub members: Vec<String>,
     /// A disk that only holds a piece of a volume: the name of that volume.
     pub part_of: String,
+    /// A disk with nothing mounted that may belong to a ZFS pool: without udev nothing tells.
+    pub unknown: bool,
     /// Degrees Celsius, when the kernel gives it to an ordinary user.
     pub temp: Option<i32>,
     /// The mounted file systems added up (`None` for a ZFS pool: its total cannot be known).
@@ -551,6 +553,10 @@ pub fn cards(mounts: &[(Mount, Option<Size>)], d: &Devices) -> Vec<Card> {
             .cloned()
             .or_else(|| pool.map(str::to_owned))
             .unwrap_or_default();
+        // "Not mounted" would be a guess: the disks of a pool are only known from udev
+        let recorded =
+            d.udev.contains_key(name) || d.udev.keys().any(|b| d.parent(b).as_ref() == Some(name));
+        c.unknown = c.part_of.is_empty() && !recorded && out.iter().any(|x| x.ty == "zfs");
         out.push(c);
     }
     out.sort_by(|a, b| (a.ty == "network", &a.id).cmp(&(b.ty == "network", &b.id)));
@@ -996,6 +1002,20 @@ mod tests {
         let z = by(&c, "tank");
         assert_eq!((z.ty, z.size, z.parts.len()), ("zfs", None, 2));
         assert_eq!(by(&c, "sda").part_of, "tank");
+    }
+
+    #[test]
+    fn without_udev_the_disks_of_a_zfs_pool_are_not_called_unused() {
+        let tank = [("/tank", "zfs", "tank", "0:50", 500, 100)];
+        let c = cards(&mounts(&tank), &devices(PARTS));
+        let sdb = by(&c, "sdb");
+        assert!(sdb.unknown && sdb.part_of.is_empty() && sdb.size.is_none());
+        // a udev record that names no file system: the disk really is unused
+        let mut d = devices(PARTS);
+        d.udev.insert("sdb".into(), "E:ID_TYPE=disk\n".into());
+        assert!(!by(&cards(&mounts(&tank), &d), "sdb").unknown);
+        // and without any pool there is nothing to wonder about
+        assert!(!by(&cards(&[], &devices(PARTS)), "sdb").unknown);
     }
 
     #[test]

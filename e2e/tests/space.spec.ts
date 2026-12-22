@@ -16,6 +16,7 @@ const DISKS = [
   card('sdd', { ...size(100, 97), parts: [part('/var', 100, 97)] }),
   card('sde', {}),
   card('sdf', { part_of: 'md0' }),
+  card('sdg', { unknown: true }),
   card('nas', { type: 'network', kind: 'NFS', model: 'nas.lan:/media', capacity: null, parts: [{ mount: '/mnt/nas', fs: 'nfs4' }] }),
 ];
 
@@ -78,11 +79,12 @@ test('disk space: cards, their states and colours, the totals and the page of a 
   await expect(c('sdd')).toHaveClass(/crit-l/);
   await expect(c('sde')).toContainText('Not mounted');
   await expect(c('sdf')).toContainText('Part of md0');
+  await expect(c('sdg')).toContainText('No data about used space');
   await expect(c('nas')).toContainText('No answer');
   await expect(c('sda')).toContainText('/, /boot/efi');
   // the share is not counted; the four mounted disks are 500 GB
   await expect(tab.getByTestId('space-sum')).toContainText('500 GB');
-  await expect(tab.getByTestId('space-sum')).toContainText('7');
+  await expect(tab.getByTestId('space-sum')).toContainText('8');
 });
 
 test('bottom bar: the default set, ticking, forms, order, reset, and they are remembered', async ({ page }) => {

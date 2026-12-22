@@ -1012,6 +1012,7 @@ const catalog: Record<string, string> = {
   "Configure the bar": "Configurar la barra",
   "More: {0} (does not fit)": "{0} más (no caben)",
   "No data": "Sin datos",
-  "Network drive": "Unidad de red"
+  "Network drive": "Unidad de red",
+  "No data about used space": "Sin datos sobre el espacio usado"
 };
 export default catalog;

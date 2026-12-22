@@ -189,6 +189,8 @@ export interface Card {
   capacity: number | null;
   members: string[];
   part_of: string;
+  /** May belong to a ZFS pool: without udev nothing tells. */
+  unknown?: boolean;
   temp: number | null;
   total?: number;
   used?: number;

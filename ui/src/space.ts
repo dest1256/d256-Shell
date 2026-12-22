@@ -64,6 +64,7 @@ export const mountsOf = (c: Card): string => c.parts.map((p) => p.mount).join(',
 export function stateText(c: Card): string | null {
   if (c.total !== undefined || (c.type === 'zfs' && c.parts.some((p) => p.total !== undefined))) return null;
   if (c.parts.length) return t('No answer');
+  if (c.unknown) return t('No data about used space');
   return c.part_of ? t('Part of {0}', c.part_of) : t('Not mounted');
 }
 
