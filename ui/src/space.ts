@@ -96,8 +96,11 @@ function partRows(c: Card): HTMLElement[] {
 /** The line under the name of a card: where its files are, or what the device is. */
 function whereText(c: Card): string {
   if (!c.parts.length) return c.members.length ? c.members.join(', ') : c.model;
-  if (c.type === 'network') return `${mountsOf(c)} · ${c.model}`;
+  // no model on Windows: a network drive says what it is instead
+  if (c.type === 'network') return `${mountsOf(c)} · ${c.model || t('Network drive')}`;
   if (c.members.length) return `${c.members.join(', ')} · ${mountsOf(c)}`;
+  // a drive letter card of Windows: the letter and the model of its disk
+  if (/^[A-Z]:$/.test(c.id) && c.model) return `${mountsOf(c)} · ${c.model}`;
   return mountsOf(c);
 }
 

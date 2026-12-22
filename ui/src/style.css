@@ -12,7 +12,7 @@
   --scroll: #4a4a4a; --scroll-hover: #666; --chart-bg: rgba(0, 0, 0, .35); --folder: #f5c542; --danger-soft: rgba(255, 153, 164, .12);
   --accent-soft: rgba(96, 205, 255, .14); --accent-mid: rgba(96, 205, 255, .24);
   --accent: #60cdff; --accent-fg: #00121f; --danger: #ff99a4; --danger-bg: #c42b1c; --ok: #6ccb5f; --warn: #fce100;
-  --r-s: 4px; --r-m: 8px; --space: #2e8b45;
+  --r-s: 4px; --r-m: 8px; --space: #2e8b45; --gpu: #6272ee; --gpu-fill: rgba(35, 52, 140, .6);
   font-family: 'Segoe UI Variable Text', 'Segoe UI Variable', 'Segoe UI', system-ui, sans-serif;
   font-size: 14px; color-scheme: dark;
 }

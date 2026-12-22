@@ -1010,6 +1010,8 @@ const catalog: Record<string, string> = {
   "Used of total": "Занято из всего",
   "Bar and percent": "Полоса и процент",
   "Configure the bar": "Настроить панель",
-  "More: {0} (does not fit)": "Ещё {0} (не поместились)"
+  "More: {0} (does not fit)": "Ещё {0} (не поместились)",
+  "No data": "Нет данных",
+  "Network drive": "Сетевой"
 };
 export default catalog;

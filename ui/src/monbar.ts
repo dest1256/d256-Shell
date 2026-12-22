@@ -62,11 +62,11 @@ function available(s: Sample, cards: Card[]): Item[] {
     ...(s.mem && s.mem.swap_total > 0 ? [item('swap', t('Swap'), true, 'num')] : []),
     ...(s.load ? [item('load', t('Load'), true, 'num')] : []),
     ...(s.cpu_temp != null ? [item('cputemp', t('CPU temp.'), true, 'num')] : []),
+    ...diskItems(cards),
+    item('net', t('Network'), true, 'graph'),
     ...(g ? [item('gpu3d', t('GPU 3D'), true, 'graph'), item('cuda', 'CUDA', true, 'num')] : []),
     ...(g && g.vram_used !== null ? [item('vram', t('VRAM'), true, 'graph')] : []),
     ...(g && (g.temp !== null || g.power !== null) ? [item('gputemp', t('GPU'), true, 'num')] : []),
-    ...diskItems(cards),
-    item('net', t('Network'), true, 'graph'),
     item('uptime', t('Uptime'), true, 'num', ['num']),
   ];
 }
@@ -245,7 +245,7 @@ export class MonitorBar {
       charts.push(() => drawChart(canvas, series, opts));
       return canvas;
     };
-    const pct = (v: number | null | undefined) => (v == null ? '…' : `${Math.round(v)}%`);
+    const pct = (v: number | null | undefined) => (v === undefined ? '…' : v === null ? t('No data') : `${Math.round(v)}%`);
     const line = (color: string, f: (x: Point) => number | null): Series[] => [{ data: hist.map(f), color, fill: true }];
     const g = s.gpus?.[0];
     const gp = p?.gpus[0];

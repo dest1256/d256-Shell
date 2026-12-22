@@ -1010,6 +1010,8 @@ const catalog: Record<string, string> = {
   "Used of total": "Belegt von gesamt",
   "Bar and percent": "Balken und Prozent",
   "Configure the bar": "Leiste einrichten",
-  "More: {0} (does not fit)": "{0} weitere (passen nicht)"
+  "More: {0} (does not fit)": "{0} weitere (passen nicht)",
+  "No data": "Keine Daten",
+  "Network drive": "Netzlaufwerk"
 };
 export default catalog;

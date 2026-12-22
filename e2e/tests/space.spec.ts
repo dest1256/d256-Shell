@@ -26,6 +26,12 @@ async function mockDisks(page: Page, disks: () => unknown) {
   });
 }
 
+async function openLocal(page: Page) {
+  await page.getByTestId('rail-terminals').click();
+  await page.getByTestId('profile-item').first().dblclick();
+  await expect(page.getByTestId('tab-local1')).toBeVisible();
+}
+
 async function openServer(page: Page) {
   bridge = await startBridge();
   await page.goto(bridge.url);
@@ -164,4 +170,41 @@ test('disk space: a server that cannot say has no such block and no error', asyn
   await expect.poll(() => asked).toBeGreaterThan(0);
   await expect(tab.getByTestId('md-item-space')).toBeHidden();
   await expect(barDisks(page)).toHaveCount(0);
+});
+
+// what "This computer" sends on Windows: disks by number and letters, a disk that says nothing, no processor load
+test('this computer as Windows sends it: disk names, "No data" instead of 0%, a network drive', async ({ page }) => {
+  let n = 0;
+  await page.route('**/rpc', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"local_disk_space"'))
+      return route.fulfill({ json: { ok: true, result: { disks: [card('C:', { kind: 'NVMe', model: 'Fast 1TB', ...size(1000, 10), parts: [part('C:\\', 1000, 10)] }), card('J:', { type: 'network', kind: '', model: '', capacity: null, ...size(100, 20), parts: [part('J:\\', 100, 20)] })] } } });
+    if (!body.includes('"local_monitor_sample"')) return route.fallback();
+    n++;
+    const c = [n * 10, n * 100, n * 5, n * 10, n * 100, n * 5, n * 100, 0];
+    const gpu = { id: '1', name: 'Intel(R) UHD Graphics 770', util: null, engines: { '3D': 1 }, vram_used: 0, vram_total: null, temp: null, power: null };
+    const devices = { disks: { '0 C:': { size: 1000 * G, kind: 'NVMe', model: 'Fast 1TB' }, '1': { size: 500 * G, kind: 'HDD', model: 'Slow 500' } }, ifaces: {} };
+    await route.fulfill({ json: { ok: true, result: { cpu: null, cores: [], mem: null, load: null, uptime: 100, net: null, disks: [{ name: '0 C:', c }, { name: '1' }], ifaces: [{ name: 'Intel(R) Wi-Fi 6E', rx: n, tx: n }], cpu_mhz: null, gpus: [gpu], cpu_temp: null, procs: [], info: { hostname: 'pc', os: 'Windows', cpu_model: 'x', devices } } } });
+  });
+  bridge = await startBridge();
+  await page.goto(bridge.url);
+  await createVault(page);
+  await openLocal(page);
+  const tab = await openTab(page);
+  const item = (name: string) => tab.getByTestId(`md-item-disk-${name}`);
+  await expect(item('0 C:')).toContainText('Disk 0 (C:)');
+  await expect(item('0 C:')).toContainText(/NVMe \d+%/, { timeout: 15_000 });
+  await expect(item('1')).toContainText('Disk 1');
+  await expect(item('1')).toContainText('No data');
+  await expect(tab.getByTestId('md-item-cpu')).toContainText('No data');
+  // processor, memory, disk space, disks, network, video cards, processes
+  const order = await tab.locator('[data-testid^="md-item-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid));
+  expect(order).toEqual(['md-item-cpu', 'md-item-mem', 'md-item-space', 'md-item-disk-0 C:', 'md-item-disk-1', 'md-item-net-Intel(R) Wi-Fi 6E', 'md-item-gpu-1', 'md-item-procs']);
+  await expect(tab.getByTestId('md-item-gpu-1')).toContainText('Intel(R) UHD Graphics 770');
+  await item('1').click();
+  await expect(tab).toContainText('Slow 500');
+  await expect(tab).not.toContainText('/dev/');
+  await tab.getByTestId('md-item-space').click();
+  await expect(tab.locator('[data-testid="space-card"][data-id="J:"]')).toContainText('J:\\ · Network drive');
+  await expect(tab.locator('[data-testid="space-card"][data-id="C:"]')).toContainText('C:\\ · Fast 1TB');
 });

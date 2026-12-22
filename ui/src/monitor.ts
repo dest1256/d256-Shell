@@ -16,7 +16,8 @@ export interface Sample {
   uptime: number | null;
   net: { rx: number; tx: number } | null;
   /** Cumulative counters per physical disk: [reads, sectors read, ms reading, writes, sectors written, ms writing, ms doing I/O, in flight]. */
-  disks?: { name: string; c: number[] }[] | null;
+  /** No `c`: the computer does not say what this disk does. */
+  disks?: { name: string; c?: number[] }[] | null;
   ifaces?: { name: string; rx: number; tx: number }[] | null;
   /** Average current core frequency, MHz (null when the kernel does not report it). */
   cpu_mhz?: number | null;
@@ -82,8 +83,8 @@ export interface DiskPoint {
   /** Operations per second. */
   ri: number;
   wi: number;
-  /** Share of time the disk was busy, 0..100. */
-  util: number;
+  /** Share of time the disk was busy, 0..100. `null`: no data (then the other figures mean nothing either). */
+  util: number | null;
   queue: number;
   /** Average response time of one operation, ms. */
   resp: number;
@@ -116,7 +117,7 @@ export interface Point {
 /** History cap: a minute of graph at the fastest rate (100 ms) is 600 points. */
 const MAX_POINTS = 700;
 
-const pct = (busy: number, total: number): number => (total > 0 ? Math.max(0, Math.min(100, (busy / total) * 100)) : 0);
+const pct = (busy: number, total: number): number | null => (total > 0 ? Math.max(0, Math.min(100, (busy / total) * 100)) : null);
 
 export function fmtBytes(n: number): string {
   const u = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -309,7 +310,7 @@ export class MonitorSource {
     const disks: DiskPoint[] = (b.s.disks ?? []).map((d) => {
       const o = a.s.disks?.find((x) => x.name === d.name)?.c;
       const c = d.c;
-      if (!o || c.some((v, i) => i < 7 && v < o[i])) return { name: d.name, r: 0, w: 0, ri: 0, wi: 0, util: 0, queue: c[7], resp: 0 };
+      if (!o || !c || c.some((v, i) => i < 7 && v < o[i])) return { name: d.name, r: 0, w: 0, ri: 0, wi: 0, util: null, queue: 0, resp: 0 };
       return { name: d.name, r: ((c[1] - o[1]) * 512) / dt, w: ((c[4] - o[4]) * 512) / dt, ri: (c[0] - o[0]) / dt, wi: (c[3] - o[3]) / dt, util: Math.min(100, ((c[6] - o[6]) / (dt * 1000)) * 100), queue: c[7], resp: ops(c, o) > 0 ? (c[2] - o[2] + (c[5] - o[5])) / ops(c, o) : 0 };
     });
     const gpus: GpuPoint[] = (b.s.gpus ?? []).map((g) => ({
@@ -437,7 +438,7 @@ export const monitors = {
 
 // ------------------------------------------------------------------ drawing
 
-export const COLORS = { cpu: '#60cdff', mem: '#b4a0ff', swap: '#ff9ac1', rx: '#6ccb5f', tx: '#ffb454', grid: 'rgba(255,255,255,.08)', gpu3d: '#4ade80', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171' };
+export const COLORS = { cpu: '#60cdff', mem: '#b4a0ff', swap: '#ff9ac1', rx: '#6ccb5f', tx: '#ffb454', grid: 'rgba(255,255,255,.08)', gpu3d: 'var(--gpu)', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171' };
 
 export interface Series {
   data: (number | null)[];
@@ -460,6 +461,8 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[], opts: { m
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // a canvas does not understand theme variables: "var(--x)" is looked up here, its fill is "--x-fill"
+  const css = (color: string) => (color.startsWith('var(') ? getComputedStyle(canvas).getPropertyValue(color.slice(4, -1)).trim() : color);
   ctx.clearRect(0, 0, w, hgt);
   const maxData = Math.max(0, ...series.flatMap((s) => s.data.map((v) => v ?? 0)));
   const max = opts.max ?? Math.max(opts.min ?? 1, maxData * 1.15);
@@ -501,7 +504,7 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[], opts: { m
         started = true;
       } else ctx.lineTo(px, y(v));
     });
-    ctx.strokeStyle = s.color;
+    ctx.strokeStyle = css(s.color);
     ctx.lineWidth = 1.5;
     ctx.lineJoin = 'round';
     ctx.setLineDash(s.dash ? [4, 3] : []);
@@ -511,12 +514,12 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[], opts: { m
       ctx.lineTo(w, hgt);
       ctx.lineTo(x0, hgt);
       ctx.closePath();
-      ctx.fillStyle = s.color + '33';
+      ctx.fillStyle = s.color.startsWith('var(') ? css(s.color.replace(')', '-fill)')) : s.color + '33';
       ctx.fill();
     }
   }
   if (opts.frame) {
-    ctx.strokeStyle = opts.frame;
+    ctx.strokeStyle = css(opts.frame);
     ctx.lineWidth = 1;
     ctx.strokeRect(0.5, 0.5, w - 1, hgt - 1);
   }

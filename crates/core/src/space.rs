@@ -604,27 +604,56 @@ impl LocalSpace {
         cards(&sized, &local_devices())
     }
 
-    /// A card for every drive letter.
+    /// A card for every drive letter, with the type and model of the disks under it.
     #[cfg(windows)]
     pub fn sample(&mut self) -> Vec<Card> {
         let drives = local_drives();
         let paths = drives.iter().map(|d| d.0.clone()).collect();
         let answers = self.ask_all(paths, LOCAL_WAIT, |p| local_size(&p));
+        let mut known: HashMap<u32, Option<crate::windisk::Props>> = HashMap::new();
         drives
             .into_iter()
             .zip(answers)
             .filter_map(|((root, remote), a)| a.map(|size| (root, remote, size)))
-            .map(|(root, remote, size)| Card {
-                id: root.trim_end_matches('\\').to_owned(),
-                ty: if remote { "network" } else { "disk" },
-                size,
-                parts: vec![Part {
-                    mount: root,
-                    fs: String::new(),
-                    role: "",
+            .map(|(root, remote, size)| {
+                let id = root.trim_end_matches('\\').to_owned();
+                let numbers = if remote {
+                    Vec::new()
+                } else {
+                    crate::windisk::volume_disks(&id)
+                };
+                let disks: Vec<crate::windisk::Props> = numbers
+                    .into_iter()
+                    .filter_map(|n| {
+                        known
+                            .entry(n)
+                            .or_insert_with(|| crate::windisk::props(n))
+                            .clone()
+                    })
+                    .collect();
+                let mut kinds: Vec<&str> = disks.iter().map(|d| d.kind).collect();
+                kinds.retain(|k| !k.is_empty());
+                kinds.dedup();
+                let models: Vec<&str> = disks
+                    .iter()
+                    .map(|d| d.model.as_str())
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                Card {
+                    id,
+                    ty: if remote { "network" } else { "disk" },
+                    kind: kinds.join(", "),
+                    model: models.join(" + "),
+                    temp: disks.iter().filter_map(|d| d.temp).max(),
                     size,
-                }],
-                ..Card::default()
+                    parts: vec![Part {
+                        mount: root,
+                        fs: String::new(),
+                        role: "",
+                        size,
+                    }],
+                    ..Card::default()
+                }
             })
             .collect()
     }
@@ -757,7 +786,7 @@ fn local_size(path: &str) -> Option<Size> {
 
 /// The drive letters without optical drives, and whether each is a network drive.
 #[cfg(windows)]
-fn local_drives() -> Vec<(String, bool)> {
+pub(crate) fn local_drives() -> Vec<(String, bool)> {
     use windows_sys::Win32::Storage::FileSystem::{GetDriveTypeW, GetLogicalDrives};
     const NO_ROOT: u32 = 1;
     const REMOTE: u32 = 4;

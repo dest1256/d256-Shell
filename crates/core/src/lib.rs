@@ -24,3 +24,5 @@ pub mod transfers;
 pub mod vault;
 #[cfg(test)]
 mod webview_args;
+#[cfg(windows)]
+mod windisk;

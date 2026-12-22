@@ -1010,6 +1010,8 @@ const catalog: Record<string, string> = {
   "Used of total": "已用/总量",
   "Bar and percent": "进度条和百分比",
   "Configure the bar": "配置底部栏",
-  "More: {0} (does not fit)": "另有 {0} 项（放不下）"
+  "More: {0} (does not fit)": "另有 {0} 项（放不下）",
+  "No data": "无数据",
+  "Network drive": "网络驱动器"
 };
 export default catalog;

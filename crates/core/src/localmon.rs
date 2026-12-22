@@ -3,8 +3,8 @@
 //! offer: the video card (3D / Compute-CUDA / Copy / Video engines, memory, temperature, power), the processor
 //! temperature and the busiest processes.
 //!
-//! Linux reads `/proc` and `/sys` (the same parser as the server monitor). Windows reads the performance counters
-//! (PDH, the data of the Task Manager) in `localmon_win.rs`. The video card of NVIDIA is also asked through
+//! Linux reads `/proc` and `/sys` (the same parser as the server monitor). Windows asks the system itself (and the
+//! performance counters for the video card) in `localmon_win.rs`. The video card of NVIDIA is also asked through
 //! `nvidia-smi` when it is installed (a local, read-only query; `D256SHELL_NVIDIA_SMI` can point to it).
 //! Nothing here touches the network.
 use serde::Serialize;
@@ -144,6 +144,29 @@ pub fn windows_info(cpu_model: &str, os_name: &str, host: Option<&str>) -> Value
     json!({ "hostname": host, "os": some(os_name), "cpu_model": some(cpu_model) })
 }
 
+/// The name of a Windows disk in the samples: its number and the letters on it ("0 C: D:", "2").
+pub fn disk_name(num: u32, letters: &[String]) -> String {
+    std::iter::once(num.to_string())
+        .chain(letters.iter().cloned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The LUID of a video adapter from its name in the counters ("luid_0x00000000_0x0000d1f3"): (high, low).
+pub fn parse_luid(key: &str) -> Option<(i32, u32)> {
+    let mut parts = key.strip_prefix("luid_")?.split('_');
+    let mut hex = || u32::from_str_radix(parts.next()?.strip_prefix("0x")?, 16).ok();
+    let high = hex()? as i32;
+    Some((high, hex()?))
+}
+
+/// Which adapters of `GetIfTable2` are shown: real hardware that is connected. Virtual adapters (VPN, Hyper-V,
+/// loopback), the filter layers on top of an adapter and disconnected ones are left out. `flags` are
+/// `InterfaceAndOperStatusFlags` (bit 0 hardware, bit 1 filter), `status` 1 is "up", `kind` 24 is the loopback.
+pub fn shown_adapter(flags: u8, status: i32, kind: u32) -> bool {
+    flags & 0b11 == 0b01 && status == 1 && kind != 24
+}
+
 // ------------------------------------------------------------------ merging and ranking (platform independent)
 
 /// Engine counters of Windows ("GPU Engine(pid_12_luid_0x0_0x1_phys_0_eng_3_engtype_3D)", value %) -> per adapter
@@ -185,10 +208,12 @@ pub fn gpu_engines(instances: &[(String, f64)]) -> BTreeMap<String, BTreeMap<Str
 }
 
 /// Pair the adapters of the Windows counters with the cards reported by nvidia-smi: by the closeness of the used video
-/// memory (the only thing both report). Unpaired adapters stay as "GPU n".
+/// memory (the only thing both report). Unpaired adapters get the name `name_of`
+/// knows for them, else "GPU n".
 pub fn merge_gpus(
     adapters: &[(String, BTreeMap<String, f64>, Option<u64>)],
     smi: Vec<Gpu>,
+    name_of: impl Fn(&str) -> Option<String>,
 ) -> Vec<Gpu> {
     let mut used = vec![false; adapters.len()];
     let mut out: Vec<Gpu> = Vec::new();
@@ -217,7 +242,7 @@ pub fn merge_gpus(
         if !used[i] {
             out.push(Gpu {
                 id: format!("{}", out.len()),
-                name: format!("GPU {}", out.len()),
+                name: name_of(&a.0).unwrap_or_else(|| format!("GPU {}", out.len())),
                 engines: a.1.clone(),
                 vram_used: a.2,
                 ..Default::default()
@@ -323,7 +348,7 @@ impl LocalMonitor {
                 .get_or_insert_with(crate::localmon_win::WinCounters::new);
             let mut v = w.sample(with_info);
             let (adapters, procs_gpu) = w.gpu_state();
-            let gpus = merge_gpus(&adapters, smi);
+            let gpus = merge_gpus(&adapters, smi, |a| w.adapter_name(a));
             let mut procs = w.processes();
             for p in &mut procs {
                 if let Some((g, vr)) = procs_gpu.get(&p.pid) {
@@ -601,6 +626,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_disks_are_named_by_number_and_letters() {
+        assert_eq!(disk_name(0, &["C:".into(), "D:".into()]), "0 C: D:");
+        assert_eq!(disk_name(2, &[]), "2");
+    }
+
+    #[test]
+    fn the_luid_of_a_video_adapter_is_read_from_its_counter_name() {
+        assert_eq!(parse_luid("luid_0x00000000_0x0000D1F3"), Some((0, 0xD1F3)));
+        assert_eq!(parse_luid("luid_0xFFFFFFFF_0x1"), Some((-1, 1)));
+        assert_eq!(parse_luid("GPU 1"), None);
+    }
+
+    #[test]
+    fn only_connected_hardware_adapters_are_shown() {
+        assert!(shown_adapter(0b01, 1, 6));
+        assert!(shown_adapter(0b01, 1, 71)); // wireless
+        assert!(!shown_adapter(0b00, 1, 6)); // virtual: VPN, Hyper-V
+        assert!(!shown_adapter(0b11, 1, 6)); // a filter layer
+        assert!(!shown_adapter(0b01, 2, 6)); // disconnected
+        assert!(!shown_adapter(0b01, 1, 24)); // loopback
+    }
+
+    #[test]
     fn nvidia_csv_is_parsed_and_unsupported_fields_become_none() {
         let out = "0, NVIDIA GeForce RTX 4090, 92, 21914, 24564, 71, 312.45, 450.00, 64, 2535\n1, Tesla T4, 3, 120, 15360, 40, [N/A], 70.00, [Not Supported], 585\n\ngarbage\n";
         let v = parse_nvidia_csv(out);
@@ -686,7 +734,7 @@ mod tests {
             vram_used: Some(20 * gib + 1000),
             ..Default::default()
         }];
-        let m = merge_gpus(&adapters, smi);
+        let m = merge_gpus(&adapters, smi, |_| None);
         assert_eq!(m.len(), 2);
         assert_eq!(
             (m[0].name.as_str(), m[0].engines["3D"]),
@@ -695,8 +743,13 @@ mod tests {
         );
         assert_eq!((m[1].name.as_str(), m[1].engines["3D"]), ("GPU 1", 1.0));
         // without nvidia-smi the adapters stand alone
-        let alone = merge_gpus(&adapters, Vec::new());
+        let alone = merge_gpus(&adapters, Vec::new(), |_| None);
         assert_eq!(alone.len(), 2);
+        let named = merge_gpus(&adapters, Vec::new(), |a| {
+            (a == adapters[0].0).then(|| "Intel(R) UHD Graphics 770".to_string())
+        });
+        assert_eq!(named[0].name, "Intel(R) UHD Graphics 770");
+        assert_eq!(named[1].name, "GPU 1");
     }
 
     #[test]

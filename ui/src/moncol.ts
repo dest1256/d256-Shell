@@ -6,10 +6,10 @@ import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { renderSpace, SpaceHistory } from './space';
-import { fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
+import { diskTitle, fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
 
 /** Every indicator, in the order they are shown. */
-const ORDER = ['cpu', 'mem', 'gpu3d', 'cuda', 'vram', 'gputemp', 'cputemp', 'disk', 'space', 'net', 'procs'] as const;
+const ORDER = ['cpu', 'mem', 'space', 'disk', 'net', 'gpu3d', 'cuda', 'vram', 'gputemp', 'cputemp', 'procs'] as const;
 type Ind = (typeof ORDER)[number];
 
 const DEFAULTS: Record<'local' | 'server', Ind[]> = {
@@ -61,14 +61,14 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
   const multi = (s.gpus?.length ?? 0) > 1;
   for (const k of ORDER) {
     if (!isGpu(k) && !chosen.has(k)) continue;
-    if (k === 'cpu') out.push({ id: 'cpu', title: 'CPU', value: `${fmtPct(last?.cpu ?? null)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: COLORS.cpu, series: [{ data: pts.map((p) => p.cpu), color: COLORS.cpu, fill: true }], max: 100 });
+    if (k === 'cpu') out.push({ id: 'cpu', title: 'CPU', value: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: COLORS.cpu, series: [{ data: pts.map((p) => p.cpu), color: COLORS.cpu, fill: true }], max: 100 });
     else if (k === 'mem') {
       const m = s.mem;
       out.push({ id: 'mem', title: t('Memory'), value: m ? `${fmt1((m.total - m.available) / 1073741824)}/${fmt1(m.total / 1073741824)} GB (${fmtPct(last?.mem ?? null)})` : '—', color: COLORS.mem, series: [{ data: pts.map((p) => p.mem), color: COLORS.mem, fill: true }], max: 100 });
     } else if (k === 'disk') {
       (s.disks ?? []).forEach((d, i) => {
         const dp = last?.disks.find((x) => x.name === d.name);
-        out.push({ id: `disk:${d.name}`, title: t('Disk {0} ({1})', i, d.name), value: fmtPct(dp?.util ?? null), color: '#5cc258', series: [{ data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), color: '#5cc258', fill: true }], max: 100 });
+        out.push({ id: `disk:${d.name}`, title: diskTitle(d.name, i), value: fmtPct(dp?.util), color: '#5cc258', series: [{ data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), color: '#5cc258', fill: true }], max: 100 });
       });
     } else if (k === 'space') {
       if (space.cards?.length) out.push({ id: 'space', title: t('Disk space'), value: '', color: '#5cc258', series: [], space });
@@ -94,7 +94,7 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
         const gp = last?.gpus.find((x) => x.id === g.id);
         const of = (f: (x: NonNullable<typeof gp>) => number | null) => pts.map((p) => { const q = p.gpus.find((x) => x.id === g.id); return q ? f(q) : null; });
         const name = (base: string) => (multi ? `${base} · ${g.name}` : base);
-        if (k === 'gpu3d') out.push({ id: `gpu3d:${g.id}`, title: name(t('GPU 3D')), value: fmtPct(gp?.d3 ?? null), color: COLORS.gpu3d, series: [{ data: of((x) => x.d3), color: COLORS.gpu3d, fill: true }], max: 100 });
+        if (k === 'gpu3d') out.push({ id: `gpu3d:${g.id}`, title: name(t('GPU 3D')), value: fmtPct(gp?.d3), color: COLORS.gpu3d, series: [{ data: of((x) => x.d3), color: COLORS.gpu3d, fill: true }], max: 100 });
         else if (k === 'cuda') {
           if (gp?.compute != null || pts.some((p) => p.gpus.find((x) => x.id === g.id)?.compute != null)) out.push({ id: `cuda:${g.id}`, title: name('CUDA (Compute)'), value: fmtPct(gp?.compute ?? null), color: COLORS.cuda, series: [{ data: of((x) => x.compute), color: COLORS.cuda, fill: true }], max: 100 });
         } else if (k === 'vram') {

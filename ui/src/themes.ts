@@ -76,6 +76,9 @@ export function themeVars(c: AppTheme['c'], dark: boolean): Record<string, strin
     '--scroll': dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(0, 0, 0, 0.28)',
     '--scroll-hover': dark ? 'rgba(255, 255, 255, 0.36)' : 'rgba(0, 0, 0, 0.45)',
     '--chart-bg': dark ? 'rgba(0, 0, 0, 0.35)' : 'rgba(0, 0, 0, 0.05)',
+    // video cards: a dark blue, apart from the light blue of the processor; on dark themes the line is lighter than the fill
+    '--gpu': dark ? '#6272ee' : '#2b3f9e',
+    '--gpu-fill': dark ? 'rgba(35, 52, 140, 0.6)' : 'rgba(43, 63, 158, 0.22)',
     '--folder': dark ? '#f5c542' : '#a06a00',
     '--danger-soft': dark ? 'rgba(255, 153, 164, 0.12)' : 'rgba(196, 43, 28, 0.1)',
     '--danger': dark ? '#ff99a4' : '#c42b1c',

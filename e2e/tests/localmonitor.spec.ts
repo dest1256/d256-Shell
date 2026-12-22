@@ -123,7 +123,7 @@ test('local monitor: the indicators are chosen with ticks and remembered', async
   await expect(tile('mem')).toBeVisible();
   await expect(tile('gpu3d:0')).toBeVisible();
   await expect(col.getByTestId('mon-pick-cuda')).toHaveCount(0);
-  await expect.poll(async () => ((await rpc(bridge.url, 'get_settings')) as { monitor_cols: Record<string, string[]> }).monitor_cols['local']).toEqual(['mem', 'gpu3d', 'cuda', 'net']) // cuda stays ticked, it only is not offered here;
+  await expect.poll(async () => ((await rpc(bridge.url, 'get_settings')) as { monitor_cols: Record<string, string[]> }).monitor_cols['local']).toEqual(['mem', 'net', 'gpu3d', 'cuda']) // cuda stays ticked, it only is not offered here;
   // a new page load (a new connection to the same data) brings the same choice back
   await page.reload();
   await openLocal(page);

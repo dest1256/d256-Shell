@@ -3,16 +3,23 @@
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h } from './dom';
 import { getSettings, updateSettings } from './settings';
-import { drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
+import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
 import { t, locale } from './i18n';
 
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
-const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: '#4ade80', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
+const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: COLORS.gpu3d, cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
 
 type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}`;
 
 export const fmt1 = (v: number) => v.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-export const fmtPct = (v: number | null) => (v === null ? '…' : `${Math.round(v)}%`);
+/** `undefined`: not measured yet; `null`: the computer does not say. */
+export const fmtPct = (v: number | null | undefined) => (v === undefined ? '…' : v === null ? t('No data') : `${Math.round(v)}%`);
+/** Windows names a disk by its number and letters ("0 C: D:"); elsewhere it is the device name. */
+export const diskTitle = (name: string, idx: number) => {
+  const win = /^(\d+)(?: (.*))?$/.exec(name);
+  if (!win) return t('Disk {0} ({1})', idx, name);
+  return win[2] ? t('Disk {0} ({1})', win[1], win[2]) : t('Disk {0}', win[1]);
+};
 export const fmtGhz = (mhz: number | null | undefined) => (mhz ? `${(mhz / 1000).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GHz` : '—');
 
 /** The part of the history shown on the graphs (about a minute, like the task manager). */
@@ -89,7 +96,7 @@ function cpuView(onToggle: () => void, total: boolean): View {
       if (s.cpu_temp != null) ctemp.set(`${Math.round(s.cpu_temp)} °C`);
       cap.textContent = t('% used over {0} s', Math.round((n - 1) * iv));
       one.peak.textContent = '100%';
-      util.set(fmtPct(last?.cpu ?? null));
+      util.set(fmtPct(last?.cpu));
       speed.set(fmtGhz(s.cpu_mhz));
       threads.set(s.load ? String(s.load.procs) : '—');
       up.set(fmtDuration(s.uptime));
@@ -190,7 +197,8 @@ const cardsOf = (history: SpaceHistory, name: string) => {
 // ------------------------------------------------------------------ disk
 
 function diskView(name: string, history: SpaceHistory): View {
-  const hd = head(t('Disk {0}', name), '');
+  const windows = /^\d/.test(name);
+  const hd = head(windows ? diskTitle(name, 0) : t('Disk {0}', name), '');
   const act = chartBox(`disk-${name}-active`, t('Active time'), C.disk, 200);
   const io = chartBox(`disk-${name}-io`, t('Disk transfer rate (solid: read, dashed: write)'), C.disk, 110);
   const active = stat('disk-active', t('Active time'), C.disk);
@@ -204,14 +212,14 @@ function diskView(name: string, history: SpaceHistory): View {
     [t('Model'), '—'],
     [t('Operations per second (r / w)'), '—'],
     [t('Request queue'), '—'],
-    [t('Device'), name.includes(' ') ? '—' : `/dev/${name}`],
+    [t('Device'), windows ? '—' : `/dev/${name}`],
     [t('Temperature'), '—'],
   ]);
   // the rows a disk may not have: "Device" on Windows, the temperature where the kernel does not give it
   const optional = (i: number, show: boolean) => {
     for (const x of [tb.el.children[2 * i], tb.el.children[2 * i + 1]]) (x as HTMLElement).style.display = show ? '' : 'none';
   };
-  optional(5, !name.includes(' '));
+  optional(5, !windows);
   optional(6, false);
   const space = h('div', { class: 'tm-pane', 'data-testid': 'md-disk-space' });
   let drawn = '';
@@ -225,20 +233,22 @@ function diskView(name: string, history: SpaceHistory): View {
       const last = d(pts[pts.length - 1]);
       hd.setRight(dev?.model ?? '');
       act.peak.textContent = '100%';
-      const series = (f: (x: NonNullable<ReturnType<typeof d>>) => number) => pts.map((p) => (d(p) ? f(d(p)!) : null));
+      const series = (f: (x: NonNullable<ReturnType<typeof d>>) => number) => pts.map((p) => (d(p)?.util != null ? f(d(p)!) : null));
       const peak = Math.max(0, ...series((x) => x.r).map((v) => v ?? 0), ...series((x) => x.w).map((v) => v ?? 0));
       io.peak.textContent = fmtRate(Math.max(peak * 1.15, 100 * 1024)); // the same scale as the chart
-      drawChart(act.canvas, [{ data: series((x) => x.util), color: C.disk, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.disk, points: n });
+      drawChart(act.canvas, [{ data: series((x) => x.util!), color: C.disk, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.disk, points: n });
       drawChart(io.canvas, [{ data: series((x) => x.r), color: C.disk, fill: true }, { data: series((x) => x.w), color: C.disk, dash: true }], { min: 100 * 1024, grid: true, vgrid: true, frame: C.disk, points: n });
-      active.set(fmtPct(last?.util ?? null));
-      resp.set(last ? `${fmt1(last.resp)} ms` : '…');
-      rd.set(last ? fmtRate(last.r) : '…');
-      wr.set(last ? fmtRate(last.w) : '…');
+      // one "no data" for all figures of a disk that gives none
+      const shown = (text: (x: NonNullable<typeof last>) => string) => (!last ? '…' : last.util === null ? t('No data') : text(last));
+      active.set(fmtPct(last?.util));
+      resp.set(shown((x) => `${fmt1(x.resp)} ms`));
+      rd.set(shown((x) => fmtRate(x.r)));
+      wr.set(shown((x) => fmtRate(x.w)));
       tb.set(0, dev?.size ? fmtBytes(dev.size) : '—');
       tb.set(1, dev?.kind || '—');
       tb.set(2, dev?.model || '—');
-      tb.set(3, last ? `${Math.round(last.ri)} / ${Math.round(last.wi)}` : '…');
-      tb.set(4, last ? String(last.queue) : '…');
+      tb.set(3, shown((x) => `${Math.round(x.ri)} / ${Math.round(x.wi)}`));
+      tb.set(4, shown((x) => String(x.queue)));
       const cards = cardsOf(history, name);
       const temp = cards.find((c) => c.temp !== null)?.temp ?? null;
       optional(6, temp !== null);
@@ -331,7 +341,7 @@ function gpuView(id: string): View {
       drawChart(eng.canvas, [{ data: ser((x) => x.d3), color: C.gpu, fill: true }, { data: ser((x) => x.compute), color: C.cuda, fill: true }, { data: ser((x) => x.copy), color: C.vram, dash: true }], { max: 100, grid: true, vgrid: true, frame: C.gpu, points: n });
       drawChart(mem.canvas, [{ data: ser((x) => x.vram), color: C.vram, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.vram, points: n });
       drawChart(tmp.canvas, [{ data: ser((x) => x.temp), color: C.temp, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.temp, points: n });
-      d3.set(fmtPct(last?.d3 ?? null));
+      d3.set(fmtPct(last?.d3));
       cu.set(last?.compute == null ? '—' : fmtPct(last.compute));
       cp.set(last?.copy == null ? '—' : fmtPct(last.copy));
       vd.set(last?.video == null ? '—' : fmtPct(last.video));
@@ -467,7 +477,7 @@ export class MonitorDetail {
     const last = pts[pts.length - 1];
     const m = s.mem;
     const out: ReturnType<MonitorDetail['items']> = [
-      { key: 'cpu', title: 'CPU', sub: `${fmtPct(last?.cpu ?? null)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: C.cpu, data: pts.map((p) => p.cpu), max: 100 },
+      { key: 'cpu', title: 'CPU', sub: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: C.cpu, data: pts.map((p) => p.cpu), max: 100 },
       { key: 'mem', title: t('Memory'), sub: m ? `${fmt1((m.total - m.available) / 1073741824)}/${fmt1(m.total / 1073741824)} GB (${fmtPct(last?.mem ?? null)})` : '', color: C.mem, data: pts.map((p) => p.mem), max: 100 },
     ];
     const full = fullest(this.src.space.cards ?? []);
@@ -475,15 +485,15 @@ export class MonitorDetail {
     (s.disks ?? []).forEach((d, idx) => {
       const dev = info?.devices?.disks?.[d.name];
       const dp = last?.disks.find((x) => x.name === d.name);
-      out.push({ key: `disk:${d.name}`, title: t('Disk {0} ({1})', idx, d.name), sub: `${dev?.kind ? dev.kind + ' ' : ''}${fmtPct(dp?.util ?? null)}`, color: C.disk, data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), max: 100 });
-    });
-    (s.gpus ?? []).forEach((g) => {
-      const gp = last?.gpus.find((x) => x.id === g.id);
-      out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', sub: `3D ${fmtPct(gp?.d3 ?? null)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
+      out.push({ key: `disk:${d.name}`, title: diskTitle(d.name, idx), sub: `${dev?.kind ? dev.kind + ' ' : ''}${fmtPct(dp?.util)}`, color: C.disk, data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), max: 100 });
     });
     (s.ifaces ?? []).forEach((i) => {
       const ip = last?.ifaces.find((x) => x.name === i.name);
       out.push({ key: `net:${i.name}`, title: i.name, sub: ip ? `Tx: ${fmtBits(ip.tx)} Rx: ${fmtBits(ip.rx)}` : '…', color: C.net, data: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.rx ?? null), data2: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.tx ?? null) });
+    });
+    (s.gpus ?? []).forEach((g) => {
+      const gp = last?.gpus.find((x) => x.id === g.id);
+      out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', sub: `3D ${fmtPct(gp?.d3)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
     });
     if (s.procs) out.push({ key: 'procs', title: t('Processes'), sub: s.procs[0] ? `${s.procs[0].name} ${fmtPct(s.procs[0].cpu)}` : '', color: C.proc, data: [], max: 100 });
     return out;
