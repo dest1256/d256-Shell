@@ -933,3 +933,46 @@ fn many_copies_saving_at_once_lose_nothing() {
         .collect();
     assert!(!names.iter().any(|n| n.ends_with(".tmp")), "{names:?}");
 }
+
+/// A damaged `settings.v2.json` is kept aside before it is written again; one that cannot be read is not written.
+#[test]
+fn a_damaged_or_unreadable_v2_file_is_not_silently_lost() {
+    use super::{Layer, Registry, SettingsStore};
+    let d = std::env::temp_dir().join(format!("d256reg-damaged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (legacy, v2) = (d.join("settings.json"), d.join("settings.v2.json"));
+    let host = Layer::Host("h1".into());
+
+    std::fs::write(&v2, "{ \"hosts\": { cut off").unwrap();
+    let mut st = SettingsStore::open(Registry::standard(), &legacy, &v2);
+    st.set(&host, "font_size", serde_json::json!(19)).unwrap();
+    st.save().unwrap();
+    assert_eq!(
+        std::fs::read_to_string(d.join("settings.v2.json.bad")).unwrap(),
+        "{ \"hosts\": { cut off"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let before = std::fs::read_to_string(&v2).unwrap();
+        std::fs::set_permissions(&v2, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let mut st = SettingsStore::open(Registry::standard(), &legacy, &v2);
+        st.set(
+            &Layer::Host("h2".into()),
+            "font_size",
+            serde_json::json!(12),
+        )
+        .unwrap();
+        let saved = st.save();
+        std::fs::set_permissions(&v2, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(saved.is_err());
+        assert_eq!(std::fs::read_to_string(&v2).unwrap(), before);
+        // once it can be read again, the change that waited is written on top of what is there
+        st.save().unwrap();
+        let now = std::fs::read_to_string(&v2).unwrap();
+        assert!(now.contains("h1") && now.contains("h2"), "{now}");
+    }
+    std::fs::remove_dir_all(d).unwrap();
+}

@@ -2018,3 +2018,29 @@ fn builtin_wrong_saved_password_is_one_failed_attempt_and_no_session() {
         "the server must see exactly one failed password"
     );
 }
+
+/// A large paste while the server echoes it: writing must not stop the reading (they share one channel).
+#[test]
+fn builtin_large_paste_with_echo_arrives_and_the_terminal_stays_alive() {
+    need_servers!();
+    let svc = builtin_service("tb-paste");
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    t.send("cat | wc -c\r");
+    t.expect("wc -c", 0, T);
+    std::thread::sleep(Duration::from_millis(500));
+    let line = format!("{}\r", "x".repeat(99));
+    t.send(&line.repeat(40_000)); // 4 MB
+    t.send("\x04");
+    t.expect("4000000", 0, Duration::from_secs(90));
+}
+
+/// The connection is cut under the shell: that is not a normal end (code 0).
+#[test]
+fn builtin_a_lost_connection_is_not_a_normal_exit() {
+    need_servers!();
+    let svc = builtin_service("tb-lost");
+    let mut t = builtin_login(&svc, "sshd-password", PASS);
+    // ends the sshd process of this session: no exit status is sent
+    t.send("kill -9 $PPID\r");
+    assert_eq!(t.wait_exit(T), 255, "{}", t.text());
+}

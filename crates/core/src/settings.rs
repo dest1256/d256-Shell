@@ -210,9 +210,24 @@ impl Settings {
 
     /// Like [`Settings::load`], and says what was wrong (key names only: never the values, a settings file may hold paths).
     pub fn load_report(path: &Path) -> (Settings, Vec<String>) {
+        Self::read_report(path).unwrap_or_else(|e| {
+            (
+                Settings::default(),
+                vec![format!(
+                    "settings.json could not be read ({e}): defaults are used"
+                )],
+            )
+        })
+    }
+
+    /// Like [`Settings::load_report`], but a file that is there and cannot be read is an error, not an empty file.
+    pub fn read_report(path: &Path) -> std::io::Result<(Settings, Vec<String>)> {
         match fs::read(path) {
-            Ok(b) => Self::parse_lenient(&b),
-            Err(_) => (Settings::default(), Vec::new()),
+            Ok(b) => Ok(Self::parse_lenient(&b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Ok((Settings::default(), Vec::new()))
+            }
+            Err(e) => Err(e),
         }
     }
 
@@ -288,7 +303,11 @@ impl Settings {
                 };
                 (s, raw)
             }
-            Err(_) => (Settings::default(), serde_json::Map::new()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (Settings::default(), serde_json::Map::new())
+            }
+            // there, but not readable now: writing would replace everything with defaults
+            Err(e) => return Err(e),
         };
         let mut out = disk_raw;
         for (k, v) in to_map(&disk_typed) {
@@ -671,6 +690,29 @@ mod lenient_tests {
             mine.save_merged(&p, &mine.clone()).unwrap();
             assert!(!d.join("settings.json.bad").exists());
         }
+    }
+
+    /// A file that is there but cannot be read (another program holds it, the rights) is not an empty file: a save
+    /// gives an error and changes nothing.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_never_replaced_by_defaults() {
+        use std::os::unix::fs::PermissionsExt;
+        let p = tmp_dir("unreadable").join("settings.json");
+        let text = r#"{"scheme": "nord", "font_size": 20}"#;
+        fs::write(&p, text).unwrap();
+        let (base, _) = Settings::load_report(&p);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o000)).unwrap();
+        let mine = Settings {
+            scrollback: 4000,
+            ..base.clone()
+        };
+        let saved = mine.save_merged(&p, &base);
+        let (_, problems) = Settings::load_report(&p);
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(saved.is_err(), "{saved:?}");
+        assert_eq!(fs::read_to_string(&p).unwrap(), text);
+        assert_eq!(problems.len(), 1, "and it is said in the log");
     }
 
     /// A save waits for the lock another copy holds and gives up after the timeout, writing nothing.

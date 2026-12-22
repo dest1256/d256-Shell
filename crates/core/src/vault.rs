@@ -607,6 +607,37 @@ fn merge_placement(
     out
 }
 
+/// Two merges of good trees can give a bad one (each copy moved a folder into the other's, or one deleted the parent
+/// the other put a folder into). Such folders, and what is in them, would not be shown: they go to the top.
+fn mend_tree(mut folders: Vec<Folder>) -> Vec<Folder> {
+    for i in 0..folders.len() {
+        let mut cur = folders[i].parent.clone();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(p) = cur {
+            match folders.iter().find(|f| f.id == p) {
+                None => {
+                    // only the folder that names the missing parent is moved; its subfolders stay with it
+                    if folders[i].parent.as_deref() == Some(p.as_str()) {
+                        folders[i].parent = None;
+                    }
+                    break;
+                }
+                Some(_) if p == folders[i].id => {
+                    folders[i].parent = None; // a loop through this folder: cut here
+                    break;
+                }
+                Some(f) => {
+                    if !seen.insert(p) {
+                        break; // a loop further up: cut when its own member is looked at
+                    }
+                    cur = f.parent.clone();
+                }
+            }
+        }
+    }
+    folders
+}
+
 /// Merge the vault data of two copies of the program that both started from `base` (servers, notes, scripts and folders by
 /// id, the placement of items in folders by key). Conflicts are returned as notices; the data keeps `mine` for them.
 pub fn merge_data(
@@ -657,6 +688,7 @@ pub fn merge_data(
             note("Folder \u{201c}{0}\u{201d} was changed in another copy of the program at the same time: your version was kept.", &x.name)
         },
     );
+    let folders = mend_tree(folders);
     let mut placement = merge_placement(&base.placement, &mine.placement, &theirs.placement);
     // an item cannot sit in a folder that is gone
     let ids: std::collections::HashSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
@@ -1095,6 +1127,53 @@ mod merge_tests {
         // the file is still B's, and it opens with the new password
         assert!(Vault::unlock(&p, "another master").is_ok());
         assert!(matches!(a.refresh(), Err(VaultError::ChangedElsewhere)));
+    }
+
+    /// Two copies move two folders into each other, or one deletes the parent the other adds a subfolder to: the
+    /// merged tree has no loop and no folder whose parent is gone (the screen would not show them, nor what is in them).
+    #[test]
+    fn a_merge_never_leaves_a_folder_loop_or_an_orphan_folder() {
+        let folder = |id: &str, parent: Option<&str>| Folder {
+            id: id.into(),
+            name: id.into(),
+            parent: parent.map(str::to_string),
+        };
+        let reachable = |d: &VaultData| {
+            d.folders.iter().all(|f| {
+                let mut cur = f.parent.clone();
+                for _ in 0..d.folders.len() {
+                    match cur {
+                        None => return true,
+                        Some(p) => match d.folders.iter().find(|x| x.id == p) {
+                            Some(x) => cur = x.parent.clone(),
+                            None => return false,
+                        },
+                    }
+                }
+                cur.is_none()
+            })
+        };
+        let (p, mut a, mut b) = two("loop");
+        a.data.folders = vec![folder("x", None), folder("y", None), folder("p", None)];
+        a.save().unwrap();
+        b.refresh().unwrap();
+        a.data.folders[0].parent = Some("y".into()); // x into y
+        a.save().unwrap();
+        b.data.folders[1].parent = Some("x".into()); // y into x
+        b.save().unwrap();
+        let d = Vault::unlock(&p, "master").unwrap().data;
+        assert_eq!(d.folders.len(), 3);
+        assert!(reachable(&d), "{:?}", d.folders);
+
+        a.refresh().unwrap();
+        b.refresh().unwrap();
+        a.data.folders.retain(|f| f.id != "p");
+        a.save().unwrap();
+        b.data.folders.push(folder("child", Some("p")));
+        b.save().unwrap();
+        let d = Vault::unlock(&p, "master").unwrap().data;
+        assert!(d.folders.iter().any(|f| f.id == "child"));
+        assert!(reachable(&d), "{:?}", d.folders);
     }
 
     #[test]

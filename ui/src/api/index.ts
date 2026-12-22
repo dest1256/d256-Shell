@@ -176,6 +176,8 @@ export interface SshInfo {
   version?: string;
   askpass_supported?: boolean;
   mode?: 'askpass' | 'expect' | 'off';
+  /** False on Windows: the processes of the system ssh cannot share one login there. */
+  login_sharing?: boolean;
 }
 
 export interface TermOpened {

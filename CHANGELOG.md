@@ -9,6 +9,8 @@ Stage A: bug fixes (light themes, damaged settings, several copies of the progra
 - **The stand-in folder for a jump chain** (used when the data folder's path has spaces or non-ASCII letters) had a predictable name in the temporary folder or `%ProgramData%`, and a folder that was already there was taken over. Only in the unreleased 1.10.0: it now has a random name, is created with access for the current user only in the same step (Windows: a protected list of rights; Unix: 0700), and if that fails or the folder exists nothing is written.
 
 **Fixed**
+- **Settings → Security on Windows** said that “Automatic” takes the system OpenSSH for the files and the monitor; on Windows it takes the built-in client. The option “One login for the system ssh of a session” has no effect on Windows and is not shown there.
+- Found in the builds of 1.10.0 before release: the drop-down lists did not open on Windows (a WebView2 argument, removed); a large paste could freeze the built-in terminal; a lost connection of the built-in terminal was reported as a normal exit; a settings file that could not be read at the moment of a save was replaced by the defaults, and a damaged `settings.v2.json` was overwritten without a copy; merging the folder trees of two copies of the program could leave folders that were not shown.
 - **Light themes.** The focused input field had a hard-coded dark background (`#1f1f1f`) with dark text in light themes; hover and pressed states of buttons and fields, scroll bars, charts, the file-manager banner, folders, the progress bar and the multi-line paste window used dark-theme colours too. All of them now come from the theme (new variables `--btn-hover`, `--btn-press`, `--input-hover`, `--input-focus`, `--line-strong`, `--scroll`, `--chart-bg`, `--folder`, `--danger-soft`…). A new e2e test measures the text contrast in every field and button state in six themes.
 - **A damaged `settings.json` no longer resets everything.** The file is read key by key: a key of the wrong type (or a cut-off file, a BOM, duplicate keys…) falls back to its default and is written to the log (the key name only, never the value); all other keys are kept. Unknown keys written by a newer version survive a save.
 - **Several copies of the program no longer overwrite each other's data.** `settings.json` and `vault.bin` are written under an operating-system file lock (`<file>.lock`), after re-reading the file from disk and merging: settings per key, the vault per item (servers, notes and folders by id, scripts by name, the placement in folders by item). When two copies change the same item at the same time the last save wins and a notification names the item. Changes made by another copy are picked up when the window gets focus. If another copy changed the master password, the vault asks to be locked and unlocked again.
@@ -68,20 +70,7 @@ Stage A: bug fixes (light themes, damaged settings, several copies of the progra
 - **Only the language in use is loaded.** The seven translation catalogs (about 70 kB each) were all in the main script; now each is its own file and only the chosen one is read. The editor (CodeMirror with all the syntax highlighters, ~780 kB) and the task-manager window of the monitor are loaded when a file, a script, a note or the detailed monitor is opened for the first time. The main script went from 2041 kB to 698 kB (the “larger than 2000 kB” warning of the build is gone).
 - **WebGL only for the terminal on screen.** A terminal of a hidden tab gives its GPU context and glyph atlas back and takes a new one when it is shown again (with several tabs each used to keep its own).
 - **History of a new installation is 5 000 lines** instead of 10 000 (a full history of 200 columns costs about 12 MB per terminal); the setting “History (lines)” is unchanged and an existing `settings.json` keeps its value.
-- **WebView2 (Windows):** arguments `--in-process-gpu`, `--renderer-process-limit=1`, `--disable-background-networking`, `--disable-component-update`, `--disable-sync`, `--no-pings` and the features Translate, MediaRouter, AutofillServerCommunication and OptimizationHints off (the default arguments of wry are kept; the GPU stays on); while the window is minimised the WebView2 memory target is **Low** (`ICoreWebView2_19`; on an older runtime nothing happens). Two direct dependencies for it, only for Windows and in the versions that were already in `Cargo.lock`: `webview2-com` and `windows-core`.
-Measured on Windows 10 (Task Manager, one SSH tab open, private working set):
-
-| | 1.9.1 | 1.10.0 (stage B) |
-|---|---|---|
-| Total | 122.7 MB | **105.4 MB** (−17 MB, about 14 %) |
-| Processes | 8 | 7 (no separate GPU process: `--in-process-gpu`) |
-| WebView2 GPU | 36.9 | — (inside the browser process) |
-| WebView2 browser (manager) | 23.8 | 55.3 |
-| WebView2 renderer | 44.1 | 33.9 |
-| WebView2 network / storage | 6.2 / 3.1 | 4.8 / 2.9 |
-| d256Shell | 5.9 | 5.7 |
-| ssh / conhost | 1.9 / 0.9 | 1.9 / 1.0 |
-
+- **Windows:** while the window is minimised the WebView2 memory target is **Low** (`ICoreWebView2_19`; on an older runtime nothing happens). Two direct dependencies for it, only for Windows and in the versions that were already in `Cargo.lock`: `webview2-com` and `windows-core`. WebView2 gets no extra command-line arguments.
 - `scripts/measure-memory.ps1` (run by hand on Windows): the private memory of the program and of all its WebView2 processes for an empty window, one tab and five tabs → `memory-<label>.csv`.
 
 **For developers**

@@ -18,6 +18,7 @@ enum Cmd {
 pub struct BuiltinTerm {
     shared: Arc<Shared>,
     tx: mpsc::UnboundedSender<Cmd>,
+    closing: tokio::sync::watch::Sender<bool>,
     marker: String,
 }
 
@@ -30,44 +31,79 @@ impl BuiltinTerm {
         rows: u16,
         marker: String,
     ) -> Result<Arc<BuiltinTerm>, String> {
-        let mut ch = link.open_shell(cols, rows, Some(&marker)).await?;
+        let ch = link.open_shell(cols, rows, Some(&marker)).await?;
         let shared = Shared::new();
         let (tx, mut rx) = mpsc::unbounded_channel::<Cmd>();
+        // Writing and reading are two tasks: a write waits for the server's window, and the server opens it only while
+        // what it sends is taken off the channel (a large paste with echo would otherwise stop both for good).
+        let (mut from_server, to_server) = ch.split();
+        let (closing, closed) = tokio::sync::watch::channel(false);
+        let mut closed_reader = closed.clone();
+        let mut closed_writer = closed;
+        rt.spawn(async move {
+            loop {
+                let cmd = tokio::select! {
+                    c = rx.recv() => c,
+                    _ = closed_writer.wait_for(|c| *c) => None,
+                };
+                match cmd {
+                    Some(Cmd::Write(b)) => {
+                        let sent = tokio::select! {
+                            r = to_server.data_bytes(b) => r.is_ok(),
+                            _ = closed_writer.wait_for(|c| *c) => false,
+                        };
+                        if !sent {
+                            break;
+                        }
+                    }
+                    Some(Cmd::Resize(c, r)) => {
+                        let _ = to_server
+                            .window_change(u32::from(c.max(1)), u32::from(r.max(1)), 0, 0)
+                            .await;
+                    }
+                    Some(Cmd::Close) | None => break,
+                }
+            }
+            // closed by the user (or the terminal is gone); a channel that ended by itself is closed already
+            if *closed_writer.borrow() {
+                let _ = to_server.close().await;
+            }
+        });
         let sh = shared.clone();
         rt.spawn(async move {
             let mut code: Option<i32> = None;
             loop {
-                tokio::select! {
-                    msg = ch.wait() => match msg {
-                        Some(ChannelMsg::Data { data }) => {
-                            if !push(&sh, &data).await { break; }
-                        }
-                        // stderr of a PTY shell is merged into the terminal as well
-                        Some(ChannelMsg::ExtendedData { data, .. }) => {
-                            if !push(&sh, &data).await { break; }
-                        }
-                        Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status as i32),
-                        Some(ChannelMsg::ExitSignal { .. }) => code = code.or(Some(255)),
-                        Some(ChannelMsg::Close) | None => break,
-                        Some(_) => {}
-                    },
-                    cmd = rx.recv() => match cmd {
-                        Some(Cmd::Write(b)) => {
-                            if ch.data_bytes(b).await.is_err() { break; }
-                        }
-                        Some(Cmd::Resize(c, r)) => {
-                            let _ = ch.window_change(u32::from(c.max(1)), u32::from(r.max(1)), 0, 0).await;
-                        }
-                        Some(Cmd::Close) | None => {
-                            let _ = ch.close().await;
+                let msg = tokio::select! {
+                    m = from_server.wait() => m,
+                    _ = closed_reader.wait_for(|c| *c) => break,
+                };
+                match msg {
+                    Some(ChannelMsg::Data { data }) => {
+                        if !push(&sh, &data).await {
                             break;
                         }
-                    },
+                    }
+                    // stderr of a PTY shell is merged into the terminal as well
+                    Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        if !push(&sh, &data).await {
+                            break;
+                        }
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status as i32),
+                    Some(ChannelMsg::ExitSignal { .. }) => code = code.or(Some(255)),
+                    Some(ChannelMsg::Close) | None => break,
+                    Some(_) => {}
                 }
             }
-            sh.finish(code.unwrap_or(0));
+            // no exit status (the connection was lost): 255, as ssh says it, not a normal end
+            sh.finish(code.unwrap_or(255));
         });
-        Ok(Arc::new(BuiltinTerm { shared, tx, marker }))
+        Ok(Arc::new(BuiltinTerm {
+            shared,
+            tx,
+            closing,
+            marker,
+        }))
     }
 
     /// The value of `LC_D256_TERM` that the shell of this terminal was started with.
@@ -93,6 +129,7 @@ impl BuiltinTerm {
 
     pub fn close(&self) {
         let _ = self.tx.send(Cmd::Close);
+        let _ = self.closing.send(true);
         self.shared.close();
     }
 }

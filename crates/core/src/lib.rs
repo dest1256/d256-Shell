@@ -21,3 +21,5 @@ pub mod sftp;
 pub mod terminal;
 pub mod transfers;
 pub mod vault;
+#[cfg(test)]
+mod webview_args;

@@ -183,6 +183,10 @@ pub struct SettingsStore {
     v2: V2Doc,
     newer_schema: bool,
     legacy_broken: bool,
+    v2_broken: bool,
+    /// A file that is there and cannot be read: it is not written (that would replace it with what little is known).
+    legacy_unreadable: Option<std::io::ErrorKind>,
+    v2_unreadable: Option<std::io::ErrorKind>,
     dirty_legacy: bool,
     dirty_v2: bool,
     warnings: Vec<String>,
@@ -213,11 +217,12 @@ fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.chars().count() <= 200
 }
 
-fn read_json(path: &Path) -> Result<Option<Value>, ()> {
+/// `Err(Some(kind))`: the file is there and cannot be read; `Err(None)`: it was read and is not JSON.
+fn read_json(path: &Path) -> Result<Option<Value>, Option<std::io::ErrorKind>> {
     match std::fs::read(path) {
-        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|_| ()),
+        Ok(b) => serde_json::from_slice(&b).map(Some).map_err(|_| None),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(_) => Err(()),
+        Err(e) => Err(Some(e.kind())),
     }
 }
 
@@ -280,6 +285,9 @@ impl SettingsStore {
             v2: V2Doc::default(),
             newer_schema: false,
             legacy_broken: false,
+            v2_broken: false,
+            legacy_unreadable: None,
+            v2_unreadable: None,
             dirty_legacy: false,
             dirty_v2: false,
             warnings: Vec::new(),
@@ -299,14 +307,20 @@ impl SettingsStore {
         self.v2 = V2Doc::default();
         self.newer_schema = false;
         self.legacy_broken = false;
+        self.v2_broken = false;
+        self.legacy_unreadable = None;
+        self.v2_unreadable = None;
         self.dirty_legacy = false;
         self.dirty_v2 = false;
         self.warnings.clear();
         match read_json(&self.legacy_path) {
             Ok(Some(Value::Object(m))) => self.legacy = m,
             Ok(None) => {}
-            _ => {
-                self.legacy_broken = true;
+            other => {
+                match other {
+                    Err(Some(kind)) => self.legacy_unreadable = Some(kind),
+                    _ => self.legacy_broken = true,
+                }
                 self.warnings.push(
                     t("settings.json could not be read: the defaults are used.").into_owned(),
                 );
@@ -345,9 +359,15 @@ impl SettingsStore {
                 self.v2 = Self::parse_v2(doc);
             }
             Ok(None) => {}
-            _ => self
-                .warnings
-                .push(t("settings.v2.json could not be read: the defaults are used.").into_owned()),
+            other => {
+                match other {
+                    Err(Some(kind)) => self.v2_unreadable = Some(kind),
+                    _ => self.v2_broken = true,
+                }
+                self.warnings.push(
+                    t("settings.v2.json could not be read: the defaults are used.").into_owned(),
+                );
+            }
         }
     }
 
@@ -708,6 +728,12 @@ impl SettingsStore {
     }
 
     fn write_files(&mut self) -> std::io::Result<()> {
+        if let (true, Some(kind)) = (self.dirty_legacy, self.legacy_unreadable) {
+            return Err(kind.into());
+        }
+        if let (true, Some(kind)) = (self.dirty_v2, self.v2_unreadable) {
+            return Err(kind.into());
+        }
         if self.dirty_legacy {
             if self.legacy_broken && self.legacy_path.exists() {
                 let mut bad = self.legacy_path.as_os_str().to_owned();
@@ -725,6 +751,12 @@ impl SettingsStore {
                 return Err(std::io::Error::other(
                     "settings.v2.json was written by a newer version",
                 ));
+            }
+            if self.v2_broken && self.v2_path.exists() {
+                let mut bad = self.v2_path.as_os_str().to_owned();
+                bad.push(".bad");
+                std::fs::copy(&self.v2_path, PathBuf::from(bad))?;
+                self.v2_broken = false;
             }
             let mut top = Map::new();
             top.insert("schema_version".into(), Value::from(SCHEMA_VERSION));

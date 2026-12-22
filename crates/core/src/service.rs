@@ -316,6 +316,13 @@ impl Service {
     }
 
     fn ssh_info(&self) -> Value {
+        let mut info = self.found_ssh();
+        // Windows has no ControlMaster: the system ssh cannot share a login, and Automatic does not take it for that
+        info["login_sharing"] = Value::from(cfg!(unix));
+        info
+    }
+
+    fn found_ssh(&self) -> Value {
         match self.resolve_ssh() {
             Ok((path, v)) => json!({
                 "found": true, "path": path.to_string_lossy(), "version": v.raw,
@@ -398,12 +405,12 @@ impl Service {
 
     /// Pick up what another copy of the program wrote to settings.json and vault.bin (the UI calls it when the window gets the focus).
     fn sync_external(&self) -> Result<Value, ApiError> {
-        let (disk, problems) = Settings::load_report(&self.dirs.settings());
-        for p in &problems {
-            log_note(&self.dirs, p);
-        }
         let mut settings_changed = false;
-        {
+        // a file that cannot be read just now changes nothing here: the next focus tries again
+        if let Ok((disk, problems)) = Settings::read_report(&self.dirs.settings()) {
+            for p in &problems {
+                log_note(&self.dirs, p);
+            }
             let mut base = self.settings_base.lock().expect("lock");
             if disk != *base {
                 self.hub

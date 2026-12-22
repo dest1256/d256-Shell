@@ -138,13 +138,11 @@ fn fatal(msg: &str) -> ! {
     std::process::exit(1);
 }
 
-/// Windows: the default arguments of wry (`--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection`, which must be
-/// repeated: a second `--disable-features` replaces the first) plus: the GPU process inside the browser process and one
-/// renderer process for every page (fewer processes, less memory; the GPU stays on), no Translate / media router /
-/// autofill server / optimisation hints, no background network, component updates, sync or pings.
-#[cfg(windows)]
-const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,MediaRouter,AutofillServerCommunication,OptimizationHints \
---in-process-gpu --renderer-process-limit=1 --disable-background-networking --disable-component-update --disable-sync --no-pings";
+// WebView2 runs with the arguments wry gives it: do not add `additional_browser_args`.
+// NEVER bring back `--in-process-gpu` (a memory measure tried in 1.10.0): with it the native drop-down lists of
+// `<select>` do not appear at all (confirmed on Windows 10: they work in 1.9.1 and vanish when 1.9.1 is started with
+// WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--in-process-gpu). Such breakage is invisible to the tests on Linux.
+// A test of the core (`webview_args`) fails when the argument is in the sources again.
 
 /// `ICoreWebView2_19::SetMemoryUsageTargetLevel`: low while the window is minimised, normal otherwise (older runtimes
 /// do not have the interface: nothing happens).
@@ -202,8 +200,6 @@ fn main() {
                     .decorations(cfg!(target_os = "linux"))
                     .shadow(true)
                     .data_directory(webview_dir.clone());
-            #[cfg(windows)]
-            let builder = builder.additional_browser_args(WEBVIEW_ARGS);
             let window = builder.build()?;
             #[cfg(windows)]
             {

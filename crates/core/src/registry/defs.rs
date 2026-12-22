@@ -309,7 +309,11 @@ pub static DEFS: &[Def] = &[
         store: Store::V2,
         apply: Apply::NewSessions,
         keywords: &["sftp", "files", "openssh", "russh", "built-in", "engine", "client"],
-        hint: "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH starts its own ssh process for the files.",
+        hint: if cfg!(unix) {
+            "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH starts its own ssh process for the files."
+        } else {
+            "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files."
+        },
         ..row(
             "sftp_engine",
             Kind::Enum(&["auto", "openssh", "builtin"]),
@@ -323,7 +327,11 @@ pub static DEFS: &[Def] = &[
         store: Store::V2,
         apply: Apply::NewSessions,
         keywords: &["monitor", "openssh", "russh", "built-in", "engine", "client"],
-        hint: "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.",
+        hint: if cfg!(unix) {
+            "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions."
+        } else {
+            "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions."
+        },
         ..row(
             "monitor_engine",
             Kind::Enum(&["auto", "openssh", "builtin"]),
@@ -337,6 +345,8 @@ pub static DEFS: &[Def] = &[
         scopes: Scopes::GLOBAL,
         store: Store::V2,
         apply: Apply::NewSessions,
+        // OpenSSH for Windows has no ControlMaster: the setting does nothing there
+        visible: cfg!(unix),
         keywords: &["ssh", "openssh", "controlmaster", "multiplex", "login", "share"],
         hint: "Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.",
         ..row(
