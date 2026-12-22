@@ -338,3 +338,88 @@ fn jumps_everything_on_the_system_ssh_asks_the_host_keys_in_the_program_dialog()
         staging_dirs(&svc)
     );
 }
+
+/// The monitor runs its own ssh that asks nothing: with a jump host that wants a password, and without a shared login,
+/// it says so and names the built-in client. Nothing of the target's password reaches the hop.
+#[test]
+fn jumps_the_monitor_without_a_shared_login_explains_a_password_hop() {
+    need_servers!();
+    if old_client() {
+        return; // the system ssh is not used for the monitor before 8.4
+    }
+    let svc = svc_for(
+        "jmp4",
+        json!({"terminal_engine": "builtin", "sftp_engine": "builtin", "monitor_engine": "openssh", "ssh_multiplex": false}),
+    );
+    let sid = inner_server(&svc, "tester@sshd-jump");
+    let session = connect(&svc, &sid, |p| {
+        if p["kind"] == "host_key" {
+            None
+        } else {
+            answer(p)
+        }
+    });
+    let failed_before = log_count("sshd-jump", &["Failed password"]);
+    let e = svc
+        .call(
+            "monitor_sample",
+            json!({"session_id": session, "info": true}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "monitor_unavailable", "{}", e.message);
+    assert!(
+        e.message.starts_with("A jump host asks for a password")
+            && e.message.contains("built-in client"),
+        "{}",
+        e.message
+    );
+    // the process of the hop was ended with the refusal: it did not go on to send empty passwords
+    std::thread::sleep(Duration::from_secs(2));
+    assert_eq!(log_count("sshd-jump", &["Failed password"]), failed_before);
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+/// The user refuses the password question of a hop while the files are opened through the system ssh (a process
+/// without a terminal: nothing but the askpass helper ends the hop's process): nothing at all is sent to the hop.
+#[test]
+fn jumps_a_cancelled_hop_password_sends_nothing_to_the_hop() {
+    need_servers!();
+    if old_client() {
+        return; // files through the system ssh need 8.4 or newer
+    }
+    let svc = svc_for(
+        "jmp5",
+        json!({"terminal_engine": "openssh", "sftp_engine": "openssh", "monitor_engine": "openssh", "ssh_multiplex": false}),
+    );
+    let sid = inner_server(&svc, "tester@sshd-jump");
+    let failed_before = log_count("sshd-jump", &["Failed password"]);
+    let svc2 = svc.clone();
+    let h = std::thread::spawn(move || {
+        svc2.call("connect", json!({"server_id": sid, "attempt": "att-jmp5"}))
+    });
+    let t0 = Instant::now();
+    let mut refused = false;
+    while !h.is_finished() {
+        assert!(t0.elapsed() < Duration::from_secs(60), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": "att-jmp5"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            if p["kind"] == "host_key" {
+                svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                    .unwrap();
+            } else {
+                svc.call("answer_prompt", json!({"id": p["id"]})).unwrap();
+                refused = true;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let _ = h.join().unwrap();
+    assert!(refused, "the hop's password was not asked");
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(log_count("sshd-jump", &["Failed password"]), failed_before);
+}

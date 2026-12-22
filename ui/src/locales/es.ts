@@ -986,5 +986,8 @@ const catalog: Record<string, string> = {
   "A value for the jump host file has a quote or a control character.": "Un valor del archivo de saltos tiene una comilla o un carácter de control.",
   "A value for the jump host file has a backslash.": "Un valor del archivo de saltos tiene una barra invertida.",
   "Could not write the jump host configuration: {0}": "No se pudo escribir la configuración de los saltos: {0}",
+  "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "Un salto pide una contraseña y el monitor no puede pedirla: inicia su propio proceso ssh sin preguntas. Elija el cliente integrado para el monitor (Ajustes → Seguridad o la pestaña «Ajustes» del servidor).",
+  "Could not create a private folder for the key: {0}": "No se pudo crear una carpeta privada para la clave: {0}",
+  "Could not get random numbers: {0}": "No se pudieron obtener números aleatorios: {0}",
 };
 export default catalog;

@@ -175,6 +175,9 @@ fn apply_multiplex(args: &mut Vec<String>, dir: &Option<PathBuf>, token: &str) {
 /// How the monitor of a session gets its data: over the file connection (built-in) or a process of its own.
 type MonitorVia = Option<Result<OpenSshCtx, String>>;
 
+/// The monitor runs its own `ssh` that asks nothing; with a jump host that wants a password it cannot log in.
+const MONITOR_HOP_PASSWORD: &str = "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).";
+
 /// The processes that carry the files and the monitor of a new session (`None`: the built-in client).
 pub type ComponentEngines = (Option<OpenSshCtx>, MonitorVia);
 
@@ -840,27 +843,36 @@ impl Hub {
         let killer = crate::sftp::proc::Killer::new();
         let k = killer.clone();
         let on_refuse: askpass::OnRefuse = Arc::new(move || k.kill());
-        let server = AskpassServer::start(
-            self.askpass_handler(
-                prompt_key,
-                t.password,
-                t.passphrase,
-                ask.is_some(),
-                ask.cloned(),
-                (t.host.to_owned(), t.port),
-                hop_list.clone(),
-                ask.is_some().then(|| {
-                    (
-                        killer.rejected_flag(),
-                        killer.key_refused_flag(),
-                        identity.is_some(),
-                    )
-                }),
-            ),
-            Some(on_refuse),
-        )
-        .map_err(|e| un(format!("Could not start askpass: {e}")))?;
-        let env = vec![
+        let mut handler = self.askpass_handler(
+            prompt_key,
+            t.password,
+            t.passphrase,
+            ask.is_some(),
+            ask.cloned(),
+            (t.host.to_owned(), t.port),
+            hop_list.clone(),
+            ask.is_some().then(|| {
+                (
+                    killer.rejected_flag(),
+                    killer.key_refused_flag(),
+                    identity.is_some(),
+                )
+            }),
+        );
+        // the process that asks nothing (the monitor): remember that it was a jump host that wanted a password
+        let hop_asked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if ask.is_none() && !hop_list.is_empty() {
+            let (inner, asked, target) = (handler, hop_asked.clone(), t.host.to_owned());
+            handler = Arc::new(move |prompt: &str| -> Option<String> {
+                if askpass::asks_for_hop_password(prompt, &target) {
+                    asked.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                inner(prompt)
+            });
+        }
+        let server = AskpassServer::start(handler, Some(on_refuse))
+            .map_err(|e| un(format!("Could not start askpass: {e}")))?;
+        let mut env = vec![
             (
                 "SSH_ASKPASS".to_string(),
                 askpass::askpass_program_path(&ctx.askpass_exe),
@@ -870,6 +882,9 @@ impl Hub {
             (askpass::ENV_ADDR.into(), server.addr.to_string()),
             (askpass::ENV_TOKEN.into(), server.token.clone()),
         ];
+        if !hop_list.is_empty() {
+            env.push((askpass::ENV_END_PARENT.into(), "1".into()));
+        }
         let (stream, mut guard) = crate::sftp::proc::spawn(
             self.rt.handle(),
             crate::sftp::proc::ProcSpec {
@@ -882,6 +897,9 @@ impl Hub {
         .map_err(un)?;
         guard.attach(Some(server), key_dir.0.take());
         match SftpConnection::from_process(stream, guard, t.username).await {
+            Err(_) if hop_asked.load(std::sync::atomic::Ordering::SeqCst) => {
+                Err(un(MONITOR_HOP_PASSWORD.into()))
+            }
             Err(_) if killer.key_refused() => Err(ConnectError::KeyRejected),
             Err(_) if killer.saved_password_rejected() => Err(ConnectError::AuthFailed {
                 saved_password_used: true,
@@ -1333,10 +1351,11 @@ impl Hub {
             .rt
             .block_on(self.open_ssh_sftp(t, &ctx, session_id, None, false))
             .map_err(|e| {
-                api_err(
-                    "monitor_unavailable",
-                    format!("The monitor could not start ssh: {e}. Choose the built-in client for the monitor if the server asks for a code."),
-                )
+                let text = match &e {
+                    ConnectError::SftpUnavailable(m) if m == MONITOR_HOP_PASSWORD => m.clone(),
+                    _ => format!("The monitor could not start ssh: {e}. Choose the built-in client for the monitor if the server asks for a code."),
+                };
+                api_err("monitor_unavailable", text)
             })?;
         let c = Arc::new(c);
         *g = Some(c.clone());
@@ -1528,6 +1547,9 @@ impl Hub {
                 env.push((askpass::ENV_FLAG.into(), "1".into()));
                 env.push((askpass::ENV_ADDR.into(), s.addr.to_string()));
                 env.push((askpass::ENV_TOKEN.into(), s.token.clone()));
+                if !hop_list.is_empty() {
+                    env.push((askpass::ENV_END_PARENT.into(), "1".into()));
+                }
                 server = Some(s);
             }
             PasswordMode::Expect => {

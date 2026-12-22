@@ -986,5 +986,8 @@ const catalog: Record<string, string> = {
   "A value for the jump host file has a quote or a control character.": "踏み台ホストのファイルの値に引用符または制御文字が含まれています。",
   "A value for the jump host file has a backslash.": "踏み台ホストのファイルの値にバックスラッシュが含まれています。",
   "Could not write the jump host configuration: {0}": "踏み台ホストの設定を書き込めませんでした: {0}",
+  "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "踏み台ホストがパスワードを要求していますが、モニターは尋ねられません。モニターは質問をしない専用の ssh プロセスを起動するためです。モニターには内蔵クライアントを選んでください（設定 → セキュリティ、またはサーバーの「設定」タブ）。",
+  "Could not create a private folder for the key: {0}": "鍵用の非公開フォルダーを作成できませんでした: {0}",
+  "Could not get random numbers: {0}": "乱数を取得できませんでした: {0}",
 };
 export default catalog;

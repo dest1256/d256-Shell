@@ -986,5 +986,8 @@ const catalog: Record<string, string> = {
   "A value for the jump host file has a quote or a control character.": "Une valeur du fichier des hôtes de rebond contient un guillemet ou un caractère de contrôle.",
   "A value for the jump host file has a backslash.": "Une valeur du fichier des hôtes de rebond contient une barre oblique inverse.",
   "Could not write the jump host configuration: {0}": "Impossible d’écrire la configuration des hôtes de rebond : {0}",
+  "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "Un hôte de rebond demande un mot de passe et le moniteur ne peut pas le demander : il lance son propre processus ssh sans questions. Choisissez le client intégré pour le moniteur (Paramètres → Sécurité ou l’onglet « Paramètres » du serveur).",
+  "Could not create a private folder for the key: {0}": "Impossible de créer un dossier privé pour la clé : {0}",
+  "Could not get random numbers: {0}": "Impossible d’obtenir des nombres aléatoires : {0}",
 };
 export default catalog;

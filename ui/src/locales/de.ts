@@ -986,5 +986,8 @@ const catalog: Record<string, string> = {
   "A value for the jump host file has a quote or a control character.": "Ein Wert für die Sprungserver-Datei enthält ein Anführungszeichen oder ein Steuerzeichen.",
   "A value for the jump host file has a backslash.": "Ein Wert für die Sprungserver-Datei enthält einen Backslash.",
   "Could not write the jump host configuration: {0}": "Die Konfiguration der Sprungserver konnte nicht geschrieben werden: {0}",
+  "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "Ein Sprungserver verlangt ein Passwort, und der Monitor kann es nicht erfragen: Er startet einen eigenen ssh-Prozess ohne Rückfragen. Wählen Sie für den Monitor den integrierten Client (Einstellungen → Sicherheit oder die Registerkarte „Einstellungen“ des Servers).",
+  "Could not create a private folder for the key: {0}": "Der private Ordner für den Schlüssel konnte nicht erstellt werden: {0}",
+  "Could not get random numbers: {0}": "Es konnten keine Zufallszahlen erzeugt werden: {0}",
 };
 export default catalog;

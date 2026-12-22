@@ -986,5 +986,8 @@ const catalog: Record<string, string> = {
   "A value for the jump host file has a quote or a control character.": "跳板主机文件中的某个值含有引号或控制字符。",
   "A value for the jump host file has a backslash.": "跳板主机文件中的某个值含有反斜杠。",
   "Could not write the jump host configuration: {0}": "无法写入跳板主机配置：{0}",
+  "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "跳板主机要求输入密码，而监控无法询问：它启动自己的 ssh 进程且从不提问。请为监控选择内置客户端（设置 → 安全，或服务器的“设置”选项卡）。",
+  "Could not create a private folder for the key: {0}": "无法为密钥创建私有文件夹：{0}",
+  "Could not get random numbers: {0}": "无法获取随机数：{0}",
 };
 export default catalog;

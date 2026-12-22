@@ -1,5 +1,6 @@
 //! Private key files for key login: path handling and early, readable diagnostics.
 use std::path::PathBuf;
+use std::sync::Mutex;
 
 /// `~/key` -> `<home>/key` (HOME, or USERPROFILE on Windows). Other paths are returned unchanged.
 pub fn expand_home(p: &str) -> PathBuf {
@@ -109,44 +110,63 @@ fn tag_of(p: &std::path::Path) -> String {
 /// Name prefix of the folders that stand in for the staging folder when its path has spaces or non-ASCII letters.
 const SAFE_BASE_PREFIX: &str = "d256cj-";
 
-/// The folder in which a key copy and the generated jump-host file are kept while a connection through jump hosts runs:
-/// the staging folder, when its path is made of plain characters; otherwise a private folder of the temporary folder
-/// (on Windows also `%ProgramData%`) whose path is. Fixed name per staging folder, removed by `sweep_safe_bases` at start.
-pub fn safe_base(staging: &std::path::Path) -> Result<PathBuf, String> {
-    let probe =
-        |b: &std::path::Path| shell_safe(&b.join("keys-0123456789abcdef").join("ssh_config"));
-    if probe(staging) {
-        return Ok(staging.to_path_buf());
-    }
-    let name = format!("{SAFE_BASE_PREFIX}{}", tag_of(staging));
+/// The folders that may stand in for the staging folder, in the order they are tried.
+fn safe_roots() -> Vec<PathBuf> {
     #[allow(unused_mut)]
     let mut roots = vec![std::env::temp_dir()];
     #[cfg(windows)]
     if let Some(pd) = std::env::var_os("ProgramData") {
         roots.push(PathBuf::from(pd));
     }
-    for r in roots {
-        let base = r.join(&name);
+    roots
+}
+
+/// Creates ONE new folder that only the current user can use, in one step: the rights are a part of the creation and
+/// are not set afterwards. A folder that is already there is an error (somebody else may have made it).
+fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(dir)
+    }
+    #[cfg(windows)]
+    {
+        win::create_private_dir(dir)
+    }
+}
+
+/// The folder in which a key copy and the generated jump-host file are kept while a connection through jump hosts runs:
+/// the staging folder, when its path is made of plain characters; otherwise a new private folder with a random name in
+/// the temporary folder (on Windows also `%ProgramData%`) whose path is. One per run and staging folder, removed by
+/// `sweep_safe_bases`. If the folder cannot be created with its rights (or is already there), nothing is written.
+pub fn safe_base(staging: &std::path::Path) -> Result<PathBuf, String> {
+    static MADE: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
+    let probe =
+        |b: &std::path::Path| shell_safe(&b.join("keys-0123456789abcdef").join("ssh_config"));
+    if probe(staging) {
+        return Ok(staging.to_path_buf());
+    }
+    let mut made = MADE.lock().expect("lock");
+    made.retain(|(_, b)| b.is_dir());
+    if let Some((_, b)) = made.iter().find(|(s, _)| s == staging) {
+        return Ok(b.clone());
+    }
+    let mut r = [0u8; 8];
+    getrandom::fill(&mut r).map_err(|e| format!("Could not get random numbers: {e}"))?;
+    let name = format!(
+        "{SAFE_BASE_PREFIX}{}-{:016x}",
+        tag_of(staging),
+        u64::from_le_bytes(r)
+    );
+    for root in safe_roots() {
+        let base = root.join(&name);
         if !probe(&base) {
             continue;
         }
-        let made = {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::DirBuilderExt;
-                std::fs::DirBuilder::new()
-                    .recursive(true)
-                    .mode(0o700)
-                    .create(&base)
-            }
-            #[cfg(not(unix))]
-            {
-                std::fs::create_dir_all(&base)
-            }
-        };
-        if made.is_ok() {
-            return Ok(base);
-        }
+        create_private_dir(&base)
+            .map_err(|e| format!("Could not create a private folder for the key: {e}"))?;
+        made.push((staging.to_path_buf(), base.clone()));
+        return Ok(base);
     }
     Err("Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).".into())
 }
@@ -154,14 +174,107 @@ pub fn safe_base(staging: &std::path::Path) -> Result<PathBuf, String> {
 /// Remove the folders `safe_base` made for this staging folder (at the program start and exit).
 pub fn sweep_safe_bases(staging: &std::path::Path) {
     let name = format!("{SAFE_BASE_PREFIX}{}", tag_of(staging));
-    #[allow(unused_mut)]
-    let mut roots = vec![std::env::temp_dir()];
-    #[cfg(windows)]
-    if let Some(pd) = std::env::var_os("ProgramData") {
-        roots.push(PathBuf::from(pd));
+    for root in safe_roots() {
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            // only real folders: a link with this name is not followed
+            if e.file_name().to_string_lossy().starts_with(&name)
+                && e.file_type().is_ok_and(|t| t.is_dir())
+            {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
     }
-    for r in roots {
-        let _ = std::fs::remove_dir_all(r.join(&name));
+}
+
+#[cfg(windows)]
+mod win {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{
+        GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// The SID of the user of this process as text (`S-1-5-21-…`).
+    pub(super) fn current_user_sid() -> std::io::Result<String> {
+        let last = std::io::Error::last_os_error;
+        let mut token: HANDLE = std::ptr::null_mut();
+        // SAFETY: plain Win32 calls; every pointer is valid for the call, what is allocated is freed here
+        unsafe {
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(last());
+            }
+            let mut buf = [0u64; 64]; // aligned room for TOKEN_USER and its SID
+            let mut len = 0u32;
+            let ok = GetTokenInformation(
+                token,
+                TokenUser,
+                buf.as_mut_ptr().cast(),
+                std::mem::size_of_val(&buf) as u32,
+                &mut len,
+            );
+            let err = last();
+            CloseHandle(token);
+            if ok == 0 {
+                return Err(err);
+            }
+            let user = &*buf.as_ptr().cast::<TOKEN_USER>();
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return Err(last());
+            }
+            let n = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
+            LocalFree(text.cast());
+            Ok(sid)
+        }
+    }
+
+    /// `CreateDirectoryW` with a protected list of rights (no inheritance) that names the current user only.
+    pub(super) fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+        let sid = current_user_sid()?;
+        let sddl = wide(std::ffi::OsStr::new(&format!(
+            "O:{sid}D:P(A;OICI;FA;;;{sid})"
+        )));
+        let path = wide(dir.as_os_str());
+        let mut sd = std::ptr::null_mut();
+        // SAFETY: the strings end with 0, the descriptor is freed after the folder is made
+        unsafe {
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut sd,
+                std::ptr::null_mut(),
+            ) == 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd,
+                bInheritHandle: 0,
+            };
+            let made = CreateDirectoryW(path.as_ptr(), &sa);
+            let err = std::io::Error::last_os_error(); // ERROR_ALREADY_EXISTS included
+            LocalFree(sd);
+            if made == 0 {
+                return Err(err);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -308,6 +421,58 @@ mod tests {
         sweep(&base);
         assert!(!d.exists(), "sweep removes the key folders");
         std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_folder_that_is_already_there_is_refused() {
+        let d = std::env::temp_dir().join(format!("d256shell-own-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        create_private_dir(&d).unwrap();
+        assert!(create_private_dir(&d).is_err(), "never taken over");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_stand_in_folder_has_a_random_name_and_is_swept() {
+        let staging = std::env::temp_dir().join(format!("d256 ut папка {}", std::process::id()));
+        let a = safe_base(&staging).unwrap();
+        assert!(a.is_dir() && shell_safe(&a), "{a:?}");
+        let name = a.file_name().unwrap().to_string_lossy().into_owned();
+        let tagged = format!("{SAFE_BASE_PREFIX}{}-", tag_of(&staging));
+        assert!(name.starts_with(&tagged) && name.len() == tagged.len() + 16);
+        assert_eq!(safe_base(&staging).unwrap(), a, "one folder per run");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&a).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        sweep_safe_bases(&staging);
+        assert!(!a.exists());
+        assert_ne!(safe_base(&staging).unwrap(), a, "a new name");
+        sweep_safe_bases(&staging);
+    }
+
+    /// Windows: the rights are there from the first moment: one entry, the current user, nothing inherited.
+    #[cfg(windows)]
+    #[test]
+    fn a_private_folder_of_windows_names_the_current_user_only() {
+        let d = std::env::temp_dir().join(format!("d256shell-acl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        create_private_dir(&d).unwrap();
+        let out = std::process::Command::new("icacls")
+            .arg(&d)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        let entries: Vec<&str> = text.lines().filter(|l| l.contains(":(")).collect();
+        assert_eq!(entries.len(), 1, "{text}");
+        let user = std::env::var("USERNAME").unwrap().to_lowercase();
+        assert!(entries[0].to_lowercase().contains(&user), "{text}");
+        assert!(!entries[0].contains("(I)"), "inherited: {text}");
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

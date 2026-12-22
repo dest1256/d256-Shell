@@ -17,6 +17,10 @@ pub const ENV_FLAG: &str = "D256SHELL_ASKPASS";
 pub const ENV_ADDR: &str = "D256SHELL_ASKPASS_ADDR";
 pub const ENV_TOKEN: &str = "D256SHELL_ASKPASS_TOKEN";
 
+/// Set for connections through jump hosts: a refused question ends the `ssh` that asked it. A hop is an `ssh` process
+/// of its own, which ending the main process does not end: it would go on and send EMPTY passwords to the hop.
+pub const ENV_END_PARENT: &str = "D256SHELL_ASKPASS_END_PARENT";
+
 /// How long the helper (and a pending prompt) may wait for the user.
 pub const REPLY_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -118,6 +122,13 @@ pub fn prompt_host(prompt: &str) -> Option<&str> {
         None
     };
     host.map(str::trim).filter(|h| !h.is_empty())
+}
+
+/// A password question of a jump host: it names a host that is not the target.
+pub fn asks_for_hop_password(prompt: &str, target: &str) -> bool {
+    !prompt.to_lowercase().contains("passphrase")
+        && crate::prompt::classify(prompt) == crate::prompt::PromptKind::Password
+        && prompt_host(prompt).is_some_and(|h| !h.eq_ignore_ascii_case(target))
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -250,6 +261,8 @@ pub fn run_helper_if_requested() {
     let prompt = std::env::args().nth(1).unwrap_or_default();
     let addr = std::env::var(ENV_ADDR).unwrap_or_default();
     let token = std::env::var(ENV_TOKEN).unwrap_or_default();
+    // taken before the question, while the process that asks is certainly there
+    let asker = (std::env::var(ENV_END_PARENT).as_deref() == Ok("1")).then(parent::Parent::get);
     let code = match request(&addr, &token, &prompt) {
         Some(pw) => {
             let mut out = std::io::stdout();
@@ -264,9 +277,85 @@ pub fn run_helper_if_requested() {
                 1
             }
         }
-        None => 1,
+        None => {
+            if let Some(p) = asker.flatten() {
+                p.end(); // before this helper ends: ssh must not get the chance to answer with an empty password
+            }
+            1
+        }
     };
     std::process::exit(code);
+}
+
+/// The process that started this one (ssh, when this is its askpass helper).
+#[cfg(unix)]
+mod parent {
+    pub struct Parent(u32);
+    impl Parent {
+        pub fn get() -> Option<Parent> {
+            let id = std::os::unix::process::parent_id();
+            (id > 1).then_some(Parent(id))
+        }
+        pub fn end(self) {
+            // still our parent? if it is gone already, this process has another one, which must be left alone
+            if std::os::unix::process::parent_id() == self.0 {
+                let _ = std::process::Command::new("kill")
+                    .args(["-KILL", &self.0.to_string()])
+                    .status();
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+mod parent {
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, OpenProcess, TerminateProcess, PROCESS_TERMINATE,
+    };
+
+    /// A handle to the parent: it names that process even after it ended, so a re-used id is never hit.
+    pub struct Parent(HANDLE);
+    impl Parent {
+        pub fn get() -> Option<Parent> {
+            // SAFETY: plain Win32 calls on a zeroed structure with its size set; the snapshot is closed here
+            unsafe {
+                let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+                if snap == INVALID_HANDLE_VALUE {
+                    return None;
+                }
+                let me = GetCurrentProcessId();
+                let mut e: PROCESSENTRY32W = std::mem::zeroed();
+                e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+                let mut parent = 0;
+                let mut more = Process32FirstW(snap, &mut e);
+                while more != 0 {
+                    if e.th32ProcessID == me {
+                        parent = e.th32ParentProcessID;
+                        break;
+                    }
+                    more = Process32NextW(snap, &mut e);
+                }
+                CloseHandle(snap);
+                if parent == 0 {
+                    return None;
+                }
+                let h = OpenProcess(PROCESS_TERMINATE, 0, parent);
+                (!h.is_null()).then_some(Parent(h))
+            }
+        }
+        pub fn end(self) {
+            // SAFETY: the handle was opened by `get` and is closed once
+            unsafe {
+                TerminateProcess(self.0, 255);
+                CloseHandle(self.0);
+            }
+        }
+    }
 }
 
 /// Windows: OpenSSH starts the askpass program through a command line that may not survive spaces in

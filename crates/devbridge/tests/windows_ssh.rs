@@ -317,6 +317,113 @@ fn a_wrong_saved_password_is_an_error_not_a_hang_on_both_engines() {
     }
 }
 
+// ------------------------------------------------------------------------------------------------ a jump host
+
+/// Through the hop `127.0.0.1` to the target `localhost`: the same sshd, but two names, so two keys in `known_hosts`, two
+/// processes of ssh and a generated `ssh_config`. The data folder has a space and Cyrillic letters, so the file and the
+/// staged key are in the stand-in folder with a plain path.
+fn jump_server(svc: &Service, e: &Env, password: &str, key: &str) -> String {
+    svc.call(
+        "save_server",
+        json!({"name": "behind", "host": "localhost", "port": 22, "username": e.user, "password": password,
+               "key_path": key, "ssh_extra_args": format!("-J {}@127.0.0.1", e.user)}),
+    )
+    .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+/// Drive the terminal to the shell prompt like a user: host keys are accepted, asked passwords are typed into the dialog.
+fn shell_behind_the_hop(svc: &Arc<Service>, t: &mut Term, e: &Env) {
+    let start = std::time::Instant::now();
+    let mut seen = std::collections::HashSet::new();
+    while !t.text().contains(PROMPT) || !t.text().contains(&e.user) {
+        assert!(start.elapsed() < T, "no shell. Output:\n{}", t.text());
+        for p in svc
+            .call("poll_prompts", json!({"attempt": t.id}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            if !seen.insert(p["id"].to_string()) {
+                continue;
+            }
+            if p["kind"] == "host_key" {
+                svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                    .unwrap();
+            } else {
+                svc.call("answer_prompt", json!({"id": p["id"], "value": e.pass}))
+                    .unwrap();
+            }
+        }
+        t.pump(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_jump_host_127_0_0_1_to_localhost_with_a_password_and_with_a_key() {
+    let e = need_env!();
+    for auth in ["password", "key"] {
+        let svc = svc_in(&format!("w-jump-{auth}"), json!({}));
+        let sid = match auth {
+            "password" => jump_server(&svc, &e, &e.pass, ""),
+            _ => jump_server(&svc, &e, "", &e.key),
+        };
+        let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
+        let (mut t, info) = Term::open(&svc, &session);
+        assert_eq!(info["engine"], "openssh", "{auth}: {info}");
+        shell_behind_the_hop(&svc, &mut t, &e);
+        run_marker(&mut t, &format!("j{auth}"));
+        let lines = command_lines("ssh.exe");
+        assert!(
+            lines.iter().any(|l| l.contains("ProxyJump=d256-hop-1")),
+            "{auth}: {lines:?}"
+        );
+        for l in &lines {
+            assert!(
+                !l.contains(&e.pass),
+                "the password is on a command line: {l}"
+            );
+        }
+        let kh = std::fs::read_to_string(svc.dirs().known_hosts()).unwrap();
+        assert!(
+            kh.contains("127.0.0.1") && kh.contains("localhost"),
+            "{auth}: {kh}"
+        );
+        svc.call("disconnect", json!({"session_id": session}))
+            .unwrap();
+    }
+}
+
+/// Files and monitor through the system ssh behind a hop, with a key (nothing is asked by the process of the monitor).
+#[test]
+fn files_and_monitor_of_the_system_ssh_go_through_a_jump_host() {
+    let e = need_env!();
+    let svc = svc_in(
+        "w-jump-files",
+        json!({"sftp_engine": "openssh", "monitor_engine": "openssh"}),
+    );
+    let sid = jump_server(&svc, &e, "", &e.key);
+    let r = connect_full(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    assert_eq!(r["sftp_engine"], "openssh", "{r}");
+    let session = r["session_id"].as_str().unwrap().to_string();
+    svc.call(
+        "list_dir",
+        json!({"session_id": session, "path": r["home"]}),
+    )
+    .unwrap();
+    let m = svc
+        .call(
+            "monitor_sample",
+            json!({"session_id": session, "info": true}),
+        )
+        .unwrap();
+    assert!(m.get("mem").is_some() || m.get("load").is_some(), "{m}");
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
 // ------------------------------------------------------------------------------------------------ files and monitor
 
 fn files_check(svc: &Arc<Service>, e: &Env, sftp_engine: &str) {
