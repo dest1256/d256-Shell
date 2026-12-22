@@ -69,6 +69,8 @@ jobs:
             dist/linux/*.tar.gz
             dist/linux/*.deb
             dist/linux/PKGBUILD
+            dist/linux/d256shell.desktop
+            dist/linux/LICENSE
             dist/linux/SHA256SUMS.txt
 
   release:

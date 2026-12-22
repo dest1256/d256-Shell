@@ -16,7 +16,8 @@ d256 Shell puts everything you need to work with servers into a single window st
 
 ### Terminal
 
-- The real system `ssh` running in a pseudo-console (ConPTY / PTY), rendered with xterm.js and WebGL.
+- The real system `ssh` running in a pseudo-console (ConPTY / PTY), rendered with xterm.js and WebGL; a **built-in client** can be used instead (when there is no system `ssh`, or by choice for a folder or a server). Files and the monitor have the same choice.
+- **Jump hosts** (`-J a,b` / `ProxyJump`) for the terminal, the files and the monitor; the saved password of a server is never given to a jump host.
 - The password is supplied automatically via `SSH_ASKPASS` — no typing, and it never appears on the command line. A wrong password is tried exactly once.
 - 2FA and any other server prompts are shown in a dialog.
 - Paste with a warning for multi-line text, search in output, clickable links, font zoom, tabs, color schemes.
@@ -109,18 +110,18 @@ Prebuilt packages are available on the [Releases](../../releases) page.
 ### Windows 10 / 11 (x64)
 
 1. Extract `d256Shell.zip` into any folder you have write access to.
-2. Run `d256Shell.exe`. Requires WebView2 (included in Windows 11) and the OpenSSH client (Settings → Optional features).
+2. Run `d256Shell.exe`. Requires WebView2 (included in Windows 11). The OpenSSH client of Windows (Settings → Optional features) is used for the terminal when installed; without it the built-in client is used.
 3. Verify the SHA-256 against `SHA256SUMS-windows.txt`.
 
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.9.1_amd64.deb
+sudo apt install ./d256shell_1.10.0_amd64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.9.1-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
+Put `PKGBUILD`, `d256shell-1.10.0-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
 
 ```bash
 makepkg -si
@@ -129,7 +130,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.9.1-linux-x86_64.tar.gz && ./d256shell/d256shell
+tar xzf d256shell-1.10.0-linux-x86_64.tar.gz && ./d256shell/d256shell
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.
