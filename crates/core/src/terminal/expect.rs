@@ -87,6 +87,8 @@ pub fn prompt_at_end(text: &str) -> bool {
 }
 
 pub struct Expect {
+    /// With jump hosts: type only at a prompt that names the target (see `askpass::prompt_host`).
+    target: Option<String>,
     start: Instant,
     injected: bool,
     typed: bool,
@@ -99,6 +101,7 @@ pub struct Expect {
 impl Expect {
     pub fn new(now: Instant) -> Self {
         Self {
+            target: None,
             start: now,
             injected: false,
             typed: false,
@@ -107,6 +110,12 @@ impl Expect {
             window: Duration::from_secs(60),
             settle: Duration::from_millis(150),
         }
+    }
+
+    /// The connection goes through jump hosts: the saved password is the target's, typed only where the prompt names it.
+    pub fn for_target_behind_jumps(mut self, host: &str) -> Self {
+        self.target = Some(host.to_lowercase());
+        self
     }
 
     pub fn on_output(&mut self, data: &[u8], now: Instant) {
@@ -139,7 +148,14 @@ impl Expect {
         let Some(last) = self.last_data else {
             return false;
         };
-        now.duration_since(last) >= self.settle && prompt_at_end(&strip_ansi(&self.tail))
+        let text = strip_ansi(&self.tail);
+        if let Some(t) = &self.target {
+            let line = text.rsplit(['\n', '\r']).next().unwrap_or("");
+            if !super::askpass::prompt_host(line).is_some_and(|h| h.to_lowercase() == *t) {
+                return false;
+            }
+        }
+        now.duration_since(last) >= self.settle && prompt_at_end(&text)
     }
 }
 
@@ -278,5 +294,23 @@ mod tests {
             e.on_output(&[b'x'; 100], t0);
         }
         assert!(e.tail.len() <= TAIL_BYTES);
+    }
+
+    #[test]
+    fn behind_jumps_it_types_only_at_the_prompt_that_names_the_target() {
+        let go = |target_prompt: &str| {
+            let t0 = Instant::now();
+            let mut e = Expect::new(t0).for_target_behind_jumps("inner");
+            e.on_output(target_prompt.as_bytes(), t0);
+            e.should_inject(t0 + ms(400))
+        };
+        assert!(!go("tester@hop's password: "), "a hop's prompt");
+        assert!(!go("Password: "), "a prompt that names nobody");
+        assert!(go("tester@inner's password: "));
+        // without jump hosts any account password prompt does
+        let t0 = Instant::now();
+        let mut e = Expect::new(t0);
+        e.on_output(b"Password: ", t0);
+        assert!(e.should_inject(t0 + ms(400)));
     }
 }

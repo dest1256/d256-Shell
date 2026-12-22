@@ -89,13 +89,89 @@ pub fn check_text(text: &str) -> Result<String, String> {
 /// Name prefix of the folders that hold a key copy inside the staging folder of the program.
 const KEY_DIR_PREFIX: &str = "keys-";
 
-/// Write a key kept in the vault to a file that only the current user can read, because the `ssh` program of a
-/// terminal needs a file. The file lives in the folder of the program (`base` is its staging folder), never in the
-/// system temporary folder. `id` makes the folder name unique. The caller removes the folder (the returned parent
-/// of the file) when the terminal closes.
-pub fn stage(base: &std::path::Path, text: &str, id: &str) -> std::io::Result<PathBuf> {
-    use std::io::Write;
+/// Can the path be put into a command line unquoted? OpenSSH starts the process of a jump hop through a command string
+/// WITHOUT quoting the `-F` file, so the generated configuration has to be at a path of plain characters.
+pub fn shell_safe(p: &std::path::Path) -> bool {
+    p.to_string_lossy()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/\\:._-~+@%,=".contains(c))
+}
+
+fn tag_of(p: &std::path::Path) -> String {
+    // FNV-1a: stable between runs, so that the next start can find what a crash left (see `sweep_safe_bases`)
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in p.to_string_lossy().bytes() {
+        h = (h ^ u64::from(b)).wrapping_mul(0x100000001b3);
+    }
+    format!("{:08x}", h >> 32)
+}
+
+/// Name prefix of the folders that stand in for the staging folder when its path has spaces or non-ASCII letters.
+const SAFE_BASE_PREFIX: &str = "d256cj-";
+
+/// The folder in which a key copy and the generated jump-host file are kept while a connection through jump hosts runs:
+/// the staging folder, when its path is made of plain characters; otherwise a private folder of the temporary folder
+/// (on Windows also `%ProgramData%`) whose path is. Fixed name per staging folder, removed by `sweep_safe_bases` at start.
+pub fn safe_base(staging: &std::path::Path) -> Result<PathBuf, String> {
+    let probe =
+        |b: &std::path::Path| shell_safe(&b.join("keys-0123456789abcdef").join("ssh_config"));
+    if probe(staging) {
+        return Ok(staging.to_path_buf());
+    }
+    let name = format!("{SAFE_BASE_PREFIX}{}", tag_of(staging));
+    #[allow(unused_mut)]
+    let mut roots = vec![std::env::temp_dir()];
+    #[cfg(windows)]
+    if let Some(pd) = std::env::var_os("ProgramData") {
+        roots.push(PathBuf::from(pd));
+    }
+    for r in roots {
+        let base = r.join(&name);
+        if !probe(&base) {
+            continue;
+        }
+        let made = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new()
+                    .recursive(true)
+                    .mode(0o700)
+                    .create(&base)
+            }
+            #[cfg(not(unix))]
+            {
+                std::fs::create_dir_all(&base)
+            }
+        };
+        if made.is_ok() {
+            return Ok(base);
+        }
+    }
+    Err("Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).".into())
+}
+
+/// Remove the folders `safe_base` made for this staging folder (at the program start and exit).
+pub fn sweep_safe_bases(staging: &std::path::Path) {
+    let name = format!("{SAFE_BASE_PREFIX}{}", tag_of(staging));
+    #[allow(unused_mut)]
+    let mut roots = vec![std::env::temp_dir()];
+    #[cfg(windows)]
+    if let Some(pd) = std::env::var_os("ProgramData") {
+        roots.push(PathBuf::from(pd));
+    }
+    for r in roots {
+        let _ = std::fs::remove_dir_all(r.join(&name));
+    }
+}
+
+/// The private folder `keys-<id>` of the staging folder (Unix 0700, Windows: the current user only), created if it is
+/// not there. It holds a staged key and/or the generated `ssh_config` of a jump chain; the caller removes it.
+pub fn stage_dir(base: &std::path::Path, id: &str) -> std::io::Result<PathBuf> {
     let dir = base.join(format!("{KEY_DIR_PREFIX}{id}"));
+    if dir.is_dir() {
+        return Ok(dir);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -109,6 +185,31 @@ pub fn stage(base: &std::path::Path, text: &str, id: &str) -> std::io::Result<Pa
         std::fs::create_dir_all(&dir)?;
         private_acl(&dir);
     }
+    Ok(dir)
+}
+
+/// Write a small private file (Unix 0600) into a folder made by [`stage_dir`]; an existing file is an error.
+pub fn write_private(dir: &std::path::Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let file = dir.join(name);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(&file)?.write_all(text.as_bytes())?;
+    Ok(file)
+}
+
+/// Write a key kept in the vault to a file that only the current user can read, because the `ssh` program of a
+/// terminal needs a file. The file lives in the folder of the program (`base` is its staging folder), never in the
+/// system temporary folder. `id` makes the folder name unique. The caller removes the folder (the returned parent
+/// of the file) when the terminal closes.
+pub fn stage(base: &std::path::Path, text: &str, id: &str) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    let dir = stage_dir(base, id)?;
     let file = dir.join("key");
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create_new(true);

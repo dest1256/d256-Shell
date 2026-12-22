@@ -981,5 +981,10 @@ const catalog: Record<string, string> = {
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "Arquivos e monitor: «Automático» é o OpenSSH do sistema 8.4 ou mais recente, se encontrado (o ssh do Git for Windows nunca é escolhido sozinho); caso contrário, o cliente integrado; um servidor que já pediu um código recebe o cliente integrado. O OpenSSH inicia um processo ssh próprio para os arquivos e um processo de longa duração para o monitor, que nunca faz perguntas. A dica do selo da aba informa o motivo quando «Automático» escolheu o cliente integrado.",
   "Additional OpenSSH arguments (for all servers)": "Argumentos adicionais do OpenSSH (para todos os servidores)",
   "Additional OpenSSH arguments (for all servers): {0}": "Argumentos adicionais do OpenSSH (para todos os servidores): {0}",
+  "Could not prepare the jump host file: {0}": "Não foi possível preparar o arquivo dos hosts de salto: {0}",
+  "Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).": "Hosts de salto precisam de uma pasta cujo caminho não tenha espaços e use só letras inglesas, e nem a pasta de dados nem a temporária são assim (o OpenSSH não coloca o caminho da configuração de um salto entre aspas).",
+  "A value for the jump host file has a quote or a control character.": "Um valor do arquivo dos hosts de salto tem aspas ou um caractere de controle.",
+  "A value for the jump host file has a backslash.": "Um valor do arquivo dos hosts de salto tem uma barra invertida.",
+  "Could not write the jump host configuration: {0}": "Não foi possível gravar a configuração dos hosts de salto: {0}",
 };
 export default catalog;

@@ -36,6 +36,8 @@ pub struct AskInfo<'a> {
 /// everything else (second password request after a wrong one, 2FA codes, passphrases, yes/no) is
 /// handed to `ask`. Never retries a rejected password on its own (fail2ban / account lockout).
 pub struct SavedPasswordPolicy {
+    /// With jump hosts: the saved password belongs to the TARGET and is typed only at a prompt that names it.
+    target: Option<String>,
     saved: std::sync::Mutex<Option<String>>,
     used: AtomicBool,
     /// Saved passphrase of the private key (answers "Enter passphrase for key ..." once).
@@ -46,11 +48,20 @@ pub struct SavedPasswordPolicy {
 impl SavedPasswordPolicy {
     pub fn new(saved: Option<String>) -> Self {
         Self {
+            target: None,
             saved: std::sync::Mutex::new(saved.filter(|p| !p.is_empty())),
             used: AtomicBool::new(false),
             passphrase: std::sync::Mutex::new(None),
             passphrase_used: AtomicBool::new(false),
         }
+    }
+
+    /// The connection goes through jump hosts: every hop asks its own questions, and the saved password (the target's)
+    /// is never given to a prompt that does not name the target host (a prompt that names no host at all is not
+    /// given it either: it may be a hop's).
+    pub fn for_target_behind_jumps(mut self, host: &str) -> Self {
+        self.target = Some(host.to_lowercase());
+        self
     }
 
     pub fn with_passphrase(self, passphrase: Option<String>) -> Self {
@@ -76,7 +87,11 @@ impl SavedPasswordPolicy {
             });
         }
         let is_password = crate::prompt::classify(prompt) == crate::prompt::PromptKind::Password;
-        if is_password {
+        let mine = match &self.target {
+            None => true,
+            Some(t) => prompt_host(prompt).is_some_and(|h| h.to_lowercase() == *t),
+        };
+        if is_password && mine {
             if let Some(pw) = self.saved.lock().expect("lock").take() {
                 self.used.store(true, Ordering::SeqCst);
                 return Some(pw);
@@ -88,6 +103,21 @@ impl SavedPasswordPolicy {
             saved_password_rejected: is_password && self.used.load(Ordering::SeqCst),
         })
     }
+}
+
+/// The host a prompt of ssh names: `user@host's password:` and `(user@host) Password:`; `None` when it names none.
+pub fn prompt_host(prompt: &str) -> Option<&str> {
+    let l = prompt.trim();
+    let host = if let Some(i) = l.find("'s password") {
+        l[..i].rsplit('@').next()
+    } else if let Some(r) = l.strip_prefix('(') {
+        r.split_once(')')
+            .and_then(|(inner, _)| inner.rsplit_once('@'))
+            .map(|(_, h)| h)
+    } else {
+        None
+    };
+    host.map(str::trim).filter(|h| !h.is_empty())
 }
 
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
@@ -406,5 +436,47 @@ mod tests {
     fn server_listens_on_loopback_only() {
         let s = server(|_| None);
         assert!(s.addr.ip().is_loopback());
+    }
+
+    #[test]
+    fn prompt_host_reads_both_prompt_forms() {
+        assert_eq!(
+            prompt_host("tester@sshd-jump's password: "),
+            Some("sshd-jump")
+        );
+        assert_eq!(
+            prompt_host("(tester@gw.example.org) Password: "),
+            Some("gw.example.org")
+        );
+        assert_eq!(prompt_host("Password: "), None);
+        assert_eq!(prompt_host("Verification code: "), None);
+        assert_eq!(prompt_host("Enter passphrase for key '/k': "), None);
+    }
+
+    #[test]
+    fn behind_jumps_the_saved_password_goes_only_to_the_prompt_of_the_target() {
+        let p = SavedPasswordPolicy::new(Some("target-pw".into()))
+            .for_target_behind_jumps("Inner.Example");
+        let no = |_: AskInfo<'_>| Some("asked".to_string());
+        // a hop's prompt, and a prompt that names nobody, go to the user; the saved password stays
+        assert_eq!(
+            p.decide("tester@hop's password: ", &no).as_deref(),
+            Some("asked")
+        );
+        assert_eq!(p.decide("Password: ", &no).as_deref(), Some("asked"));
+        // the target's prompt gets it, once
+        assert_eq!(
+            p.decide("tester@inner.example's password: ", &no)
+                .as_deref(),
+            Some("target-pw")
+        );
+        assert_eq!(
+            p.decide("tester@inner.example's password: ", &no)
+                .as_deref(),
+            Some("asked")
+        );
+        // without jump hosts nothing changes: the first password prompt gets it
+        let q = SavedPasswordPolicy::new(Some("pw".into()));
+        assert_eq!(q.decide("Password: ", &no).as_deref(), Some("pw"));
     }
 }

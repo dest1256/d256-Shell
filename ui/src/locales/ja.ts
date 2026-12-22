@@ -981,5 +981,10 @@ const catalog: Record<string, string> = {
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "ファイルとモニター: 「自動」は、システムの OpenSSH 8.4 以降が見つかればそれを使い（Git for Windows の ssh は自動では選ばれません）、なければ内蔵クライアントを使います。以前にコードを要求したサーバーには内蔵クライアントが使われます。OpenSSH はファイル用に専用の ssh プロセスを、モニター用に質問をしない長時間稼働のプロセスを 1 つ起動します。「自動」が内蔵クライアントを選んだ場合、タブのバッジのツールチップに理由が表示されます。",
   "Additional OpenSSH arguments (for all servers)": "追加の OpenSSH 引数（すべてのサーバー）",
   "Additional OpenSSH arguments (for all servers): {0}": "追加の OpenSSH 引数（すべてのサーバー）: {0}",
+  "Could not prepare the jump host file: {0}": "踏み台ホストのファイルを準備できませんでした: {0}",
+  "Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).": "踏み台ホストには、パスに空白がなく英字のみのフォルダーが必要ですが、データフォルダーも一時フォルダーも該当しません（OpenSSH は踏み台の設定パスを引用符で囲みません）。",
+  "A value for the jump host file has a quote or a control character.": "踏み台ホストのファイルの値に引用符または制御文字が含まれています。",
+  "A value for the jump host file has a backslash.": "踏み台ホストのファイルの値にバックスラッシュが含まれています。",
+  "Could not write the jump host configuration: {0}": "踏み台ホストの設定を書き込めませんでした: {0}",
 };
 export default catalog;

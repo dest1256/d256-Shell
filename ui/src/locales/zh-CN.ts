@@ -981,5 +981,10 @@ const catalog: Record<string, string> = {
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "文件与监控：“自动”在找到系统 OpenSSH 8.4 或更高版本时使用它（Git for Windows 的 ssh 不会被自动选用），否则使用内置客户端；曾要求验证码的服务器使用内置客户端。OpenSSH 会为文件启动独立的 ssh 进程，并为监控启动一个长期运行且从不提问的进程。当“自动”选择了内置客户端时，标签页徽章的提示会说明原因。",
   "Additional OpenSSH arguments (for all servers)": "附加 OpenSSH 参数（适用于所有服务器）",
   "Additional OpenSSH arguments (for all servers): {0}": "附加 OpenSSH 参数（适用于所有服务器）：{0}",
+  "Could not prepare the jump host file: {0}": "无法准备跳板主机文件：{0}",
+  "Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).": "跳板主机需要一个路径中没有空格且只含英文字母的文件夹，而数据文件夹和临时文件夹都不是（OpenSSH 不会给跳板的配置路径加引号）。",
+  "A value for the jump host file has a quote or a control character.": "跳板主机文件中的某个值含有引号或控制字符。",
+  "A value for the jump host file has a backslash.": "跳板主机文件中的某个值含有反斜杠。",
+  "Could not write the jump host configuration: {0}": "无法写入跳板主机配置：{0}",
 };
 export default catalog;

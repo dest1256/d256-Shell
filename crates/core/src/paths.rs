@@ -149,6 +149,7 @@ pub fn init() -> Result<DataDirs, DataDirError> {
 /// Remove everything inside `staging` (called at startup and exit).
 pub fn clear_staging(dirs: &DataDirs) -> io::Result<()> {
     let s = dirs.staging();
+    crate::keyfile::sweep_safe_bases(&s);
     if s.exists() {
         fs::remove_dir_all(&s)?;
     }

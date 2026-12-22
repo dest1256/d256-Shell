@@ -981,5 +981,10 @@ const catalog: Record<string, string> = {
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "Archivos y monitor: «Automático» es el OpenSSH del sistema 8.4 o posterior si se encuentra (el ssh de Git for Windows nunca se toma solo); si no, el cliente integrado; un servidor que ya pidió un código recibe el cliente integrado. OpenSSH inicia su propio proceso ssh para los archivos y un proceso de larga duración para el monitor, que nunca hace preguntas. La insignia de la pestaña indica el motivo cuando «Automático» eligió el cliente integrado.",
   "Additional OpenSSH arguments (for all servers)": "Argumentos adicionales de OpenSSH (para todos los servidores)",
   "Additional OpenSSH arguments (for all servers): {0}": "Argumentos adicionales de OpenSSH (para todos los servidores): {0}",
+  "Could not prepare the jump host file: {0}": "No se pudo preparar el archivo de los saltos: {0}",
+  "Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).": "Los saltos necesitan una carpeta cuya ruta no tenga espacios y solo letras inglesas, y ni la carpeta de datos ni la temporal lo son (OpenSSH no entrecomilla la ruta de la configuración de un salto).",
+  "A value for the jump host file has a quote or a control character.": "Un valor del archivo de saltos tiene una comilla o un carácter de control.",
+  "A value for the jump host file has a backslash.": "Un valor del archivo de saltos tiene una barra invertida.",
+  "Could not write the jump host configuration: {0}": "No se pudo escribir la configuración de los saltos: {0}",
 };
 export default catalog;

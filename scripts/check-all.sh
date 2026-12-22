@@ -37,7 +37,16 @@ for n in ubuntu2004 buster; do
   echo "$n ($("$oldssh" -V 2>&1 | cut -d, -f1)):"; echo "$oout" | grep -E "^test result|FAILED|panicked"
   echo "$oout" | grep -q "SKIPPED" && { echo "ERROR: old-client tests were skipped"; rc=1; }
   echo "$oout" | grep -q "test result: FAILED" && rc=1
+  # jump hosts (generated ssh_config) with this old client
+  jout=$(D256_OLD_SSH="$oldssh" cargo test --locked -p d256shell-devbridge --test jumps -- --test-threads=1 2>&1)
+  echo "$n jumps:"; echo "$jout" | grep -E "^test result|FAILED|panicked"
+  echo "$jout" | grep -q "test result: FAILED" && rc=1
 done
+# jump hosts with the ssh of the dev container (OpenSSH 9.x)
+jout=$(cargo test --locked -p d256shell-devbridge --test jumps -- --test-threads=1 2>&1)
+echo "OpenSSH 9.x jumps:"; echo "$jout" | grep -E "^test result|FAILED|panicked"
+echo "$jout" | grep -q "SKIPPED" && { echo "ERROR: jump tests were skipped"; rc=1; }
+echo "$jout" | grep -q "test result: FAILED" && rc=1
 
 lap "e2e"
 eout=$(bash scripts/test-e2e.sh 2>&1)

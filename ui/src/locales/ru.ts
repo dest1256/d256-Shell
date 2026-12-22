@@ -981,5 +981,10 @@ const catalog: Record<string, string> = {
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "Файлы и монитор: «Автоматически» — системный OpenSSH 8.4 или новее, если он найден (ssh из Git for Windows сам по себе не берётся), иначе встроенный клиент; сервер, который раньше запрашивал код, получает встроенный клиент. OpenSSH запускает для файлов собственный процесс ssh, а для монитора — один долгоживущий процесс, который никогда не задаёт вопросов. Если «Автоматически» выбрало встроенный клиент, причина показана в подсказке бейджа вкладки.",
   "Additional OpenSSH arguments (for all servers)": "Дополнительные аргументы OpenSSH (для всех серверов)",
   "Additional OpenSSH arguments (for all servers): {0}": "Дополнительные аргументы OpenSSH (для всех серверов): {0}",
+  "Could not prepare the jump host file: {0}": "Не удалось подготовить файл для промежуточных хостов: {0}",
+  "Jump hosts need a folder whose path has no spaces and only English letters, and neither the data folder nor the temporary folder is one (OpenSSH does not quote the configuration path for a hop).": "Для промежуточных хостов нужна папка, в пути которой нет пробелов и только английские буквы, а ни папка данных, ни временная папка такими не являются (OpenSSH не берёт путь к конфигурации хопа в кавычки).",
+  "A value for the jump host file has a quote or a control character.": "Значение для файла промежуточных хостов содержит кавычку или управляющий символ.",
+  "A value for the jump host file has a backslash.": "Значение для файла промежуточных хостов содержит обратную косую черту.",
+  "Could not write the jump host configuration: {0}": "Не удалось записать конфигурацию промежуточных хостов: {0}",
 };
 export default catalog;

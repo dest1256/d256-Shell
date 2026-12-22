@@ -23,6 +23,8 @@ pub struct TermOptions {
     pub rows: u16,
     /// Password for the expect fallback (typed once, only when it is safe).
     pub expect_password: Option<String>,
+    /// Jump hosts are used: the expect password is typed only at a prompt that names this host (the target).
+    pub expect_target: Option<String>,
     /// Start folder (local shells); None = the default.
     pub cwd: Option<PathBuf>,
 }
@@ -184,11 +186,12 @@ impl TermSession {
         let writer = pair.master.take_writer().map_err(|e| format!("PTY: {e}"))?;
 
         let shared = Shared::new();
-        let expect = Arc::new(Mutex::new(
-            o.expect_password
-                .as_ref()
-                .map(|_| Expect::new(Instant::now())),
-        ));
+        let expect = Arc::new(Mutex::new(o.expect_password.as_ref().map(
+            |_| match &o.expect_target {
+                Some(t) => Expect::new(Instant::now()).for_target_behind_jumps(t),
+                None => Expect::new(Instant::now()),
+            },
+        )));
 
         let sess = Arc::new(TermSession {
             shared: shared.clone(),
@@ -330,6 +333,7 @@ mod tests {
             cols: 80,
             rows: 24,
             expect_password: None,
+            expect_target: None,
             cwd: None,
         })
         .unwrap()
@@ -432,6 +436,7 @@ mod tests {
             cols: 80,
             rows: 24,
             expect_password: Some("s3cret".into()),
+            expect_target: None,
             cwd: None,
         })
         .unwrap();
@@ -461,6 +466,7 @@ mod tests {
             cols: 80,
             rows: 24,
             expect_password: Some("s3cret".into()),
+            expect_target: None,
             cwd: None,
         })
         .unwrap();

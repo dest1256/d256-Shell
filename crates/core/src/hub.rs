@@ -284,6 +284,13 @@ fn parse_host_key_question(text: &str) -> (String, String) {
     (kt, fp)
 }
 
+/// The host a “The authenticity of host 'name (ip)' can't be established.” question is about.
+fn host_of_key_question(text: &str) -> Option<String> {
+    let r = text.split_once("authenticity of host '")?.1;
+    let name = r.split(['\'', ' ']).next()?;
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
 fn engine_name(openssh: bool) -> &'static str {
     if openssh {
         "openssh"
@@ -772,9 +779,16 @@ impl Hub {
         }
         let id = new_id();
         let mut key_dir = KeyDirGuard(None);
+        let extra = ctx.extra_with_global(t.extra);
+        // with jump hosts the key copy and the generated file go where a plain path is possible
+        let staging = if crate::terminal::args::jump_hops(&extra).is_ok_and(|h| !h.is_empty()) {
+            crate::keyfile::safe_base(&ctx.staging).map_err(un)?
+        } else {
+            ctx.staging.clone()
+        };
         let identity = match (t.key_data, t.key_path) {
             (Some(d), _) if !d.is_empty() => {
-                let f = crate::keyfile::stage(&ctx.staging, d, &id)
+                let f = crate::keyfile::stage(&staging, d, &id)
                     .map_err(|e| un(format!("Could not prepare the key: {e}")))?;
                 key_dir.0 = f.parent().map(PathBuf::from);
                 Some(f)
@@ -782,7 +796,6 @@ impl Hub {
             (_, Some(p)) => Some(crate::keyfile::check(p).map_err(un)?),
             _ => None,
         };
-        let extra = ctx.extra_with_global(t.extra);
         let mut args = build_sftp_args(
             &SshTarget {
                 host: t.host,
@@ -798,6 +811,32 @@ impl Hub {
         if ask_host_key {
             crate::terminal::args::set_options(&mut args, &[("StrictHostKeyChecking", "ask")]);
         }
+        // jump hosts: a generated ssh_config with our known_hosts and policy for every hop (next to the staged key)
+        let hop_list = {
+            let hops = crate::terminal::args::jump_hops(&extra).map_err(|e| un(e.0))?;
+            if !hops.is_empty() {
+                if key_dir.0.is_none() {
+                    let d = crate::keyfile::stage_dir(&staging, &id)
+                        .map_err(|e| un(format!("Could not prepare the jump host file: {e}")))?;
+                    key_dir.0 = Some(d);
+                }
+                crate::terminal::jumpconf::apply(
+                    &mut args,
+                    &extra,
+                    &crate::terminal::jumpconf::HopStyle {
+                        known_hosts: &ctx.known_hosts,
+                        identity: identity.as_deref(),
+                        ask_host_key,
+                        default_user: t.username,
+                    },
+                    key_dir.0.as_deref().expect("dir"),
+                )
+                .map_err(|e| un(e.0))?;
+            }
+            hops.into_iter()
+                .map(|h| (h.host, h.port))
+                .collect::<Vec<_>>()
+        };
         let killer = crate::sftp::proc::Killer::new();
         let k = killer.clone();
         let on_refuse: askpass::OnRefuse = Arc::new(move || k.kill());
@@ -809,6 +848,7 @@ impl Hub {
                 ask.is_some(),
                 ask.cloned(),
                 (t.host.to_owned(), t.port),
+                hop_list.clone(),
                 ask.is_some().then(|| {
                     (
                         killer.rejected_flag(),
@@ -1383,9 +1423,17 @@ impl Hub {
         // A key kept in the vault is written to a private file for this terminal only; the guard removes it when
         // this function fails, the terminal entry removes it when the terminal closes.
         let mut key_dir = KeyDirGuard(None);
+        let extra = format!("{} {}", ctx.global_extra.trim(), info.extra_args.trim());
+        // with jump hosts the key copy and the generated file go where a plain path is possible
+        let staging = if crate::terminal::args::jump_hops(extra.trim()).is_ok_and(|h| !h.is_empty())
+        {
+            crate::keyfile::safe_base(&ctx.staging).map_err(|m| api_err("io", m))?
+        } else {
+            ctx.staging.clone()
+        };
         let identity = match (&info.key_data, &info.key_path) {
             (Some(d), _) => {
-                let f = crate::keyfile::stage(&ctx.staging, d, &term_id)
+                let f = crate::keyfile::stage(&staging, d, &term_id)
                     .map_err(|e| api_err("key_error", format!("Could not prepare the key: {e}")))?;
                 key_dir.0 = f.parent().map(PathBuf::from);
                 Some(f)
@@ -1393,7 +1441,6 @@ impl Hub {
             (None, Some(p)) => Some(crate::keyfile::check(p).map_err(|m| api_err("key_error", m))?),
             _ => None,
         };
-        let extra = format!("{} {}", ctx.global_extra.trim(), info.extra_args.trim());
         let mut args = build_args(
             &SshTarget {
                 host: &info.host,
@@ -1411,9 +1458,38 @@ impl Hub {
             &mut args,
             &[("ControlMaster", "no"), ("ControlPath", "none")],
         );
+        // jump hosts: a generated ssh_config with our known_hosts and policy for every hop (next to the staged key)
+        let hop_list = {
+            let hops = crate::terminal::args::jump_hops(extra.trim())
+                .map_err(|e| api_err("invalid_args", e.0))?;
+            if !hops.is_empty() {
+                if key_dir.0.is_none() {
+                    key_dir.0 =
+                        Some(crate::keyfile::stage_dir(&staging, &term_id).map_err(|e| {
+                            api_err("io", format!("Could not prepare the jump host file: {e}"))
+                        })?);
+                }
+                crate::terminal::jumpconf::apply(
+                    &mut args,
+                    extra.trim(),
+                    &crate::terminal::jumpconf::HopStyle {
+                        known_hosts: &ctx.known_hosts,
+                        identity: identity.as_deref(),
+                        ask_host_key: false,
+                        default_user: &info.username,
+                    },
+                    key_dir.0.as_deref().expect("dir"),
+                )
+                .map_err(|e| api_err("invalid_args", e.0))?;
+            }
+            hops.into_iter()
+                .map(|h| (h.host, h.port))
+                .collect::<Vec<_>>()
+        };
 
         let mut env: Vec<(String, String)> = Vec::new();
         let mut expect_password = None;
+        let mut expect_target = None;
         let mut server = None;
         // Filled after spawn; lets the askpass server kill ssh when the user refuses to answer.
         let victim: Arc<Mutex<Option<std::sync::Weak<TermSession>>>> = Arc::new(Mutex::new(None));
@@ -1438,6 +1514,7 @@ impl Hub {
                         true,
                         None,
                         (info.host.clone(), info.port),
+                        hop_list.clone(),
                         None,
                     ),
                     Some(on_refuse),
@@ -1453,7 +1530,11 @@ impl Hub {
                 env.push((askpass::ENV_TOKEN.into(), s.token.clone()));
                 server = Some(s);
             }
-            PasswordMode::Expect => expect_password = info.password(),
+            PasswordMode::Expect => {
+                expect_password = info.password();
+                // behind jump hosts the password is typed only where the prompt names the target
+                expect_target = (!hop_list.is_empty()).then(|| info.host.clone());
+            }
             PasswordMode::Off => {}
         }
         let session = TermSession::spawn(TermOptions {
@@ -1463,6 +1544,7 @@ impl Hub {
             cols,
             rows,
             expect_password,
+            expect_target,
             cwd: None,
         })
         .map_err(|m| api_err("spawn", m))?;
@@ -1545,6 +1627,7 @@ impl Hub {
             cols,
             rows,
             expect_password: None,
+            expect_target: None,
             cwd,
         })
         .map_err(|m| api_err("spawn", m))?;
@@ -1573,6 +1656,7 @@ impl Hub {
         interactive: bool,
         flag: Option<Arc<std::sync::atomic::AtomicBool>>,
         host: (String, u16),
+        hops: Vec<(String, u16)>,
         rejected: Option<(
             Arc<std::sync::atomic::AtomicBool>,
             Arc<std::sync::atomic::AtomicBool>,
@@ -1583,7 +1667,11 @@ impl Hub {
         let handle = self.rt.handle().clone();
         let tid = term_id.to_string();
         let has_saved = saved.is_some();
-        let policy = SavedPasswordPolicy::new(saved).with_passphrase(passphrase);
+        let mut policy = SavedPasswordPolicy::new(saved).with_passphrase(passphrase);
+        if !hops.is_empty() {
+            // the saved password is the target's: a prompt of a hop never gets it
+            policy = policy.for_target_behind_jumps(&host.0);
+        }
         Arc::new(move |prompt: &str| -> Option<String> {
             // ssh asks about an unknown host key itself (only when the built-in client could not check it first)
             if prompt.contains("continue connecting") {
@@ -1591,8 +1679,19 @@ impl Hub {
                     return None;
                 }
                 let (key_type, fingerprint) = parse_host_key_question(prompt);
+                // the key of a hop is asked about under the hop's own name and port
+                let (qhost, qport) = match host_of_key_question(prompt) {
+                    Some(n) if !n.eq_ignore_ascii_case(&host.0) => {
+                        let port = hops
+                            .iter()
+                            .find(|(h, _)| h.eq_ignore_ascii_case(&n))
+                            .map_or(22, |(_, p)| *p);
+                        (n, port)
+                    }
+                    _ => host.clone(),
+                };
                 let view = json!({
-                    "kind": "host_key", "host": host.0, "port": host.1,
+                    "kind": "host_key", "host": qhost, "port": qport,
                     "key_type": key_type, "fingerprint": fingerprint,
                 });
                 return match handle.block_on(prompts.ask(&tid, view)) {
