@@ -3,22 +3,20 @@
 #![cfg(unix)]
 #[path = "../../core/tests/common/mod.rs"]
 mod common;
+#[path = "harness/mod.rs"]
+mod harness;
 
-use base64ct::{Base64, Encoding};
 use common::*;
-use d256shell_core::paths;
 use d256shell_core::service::Service;
 use d256shell_core::terminal::args::{build_args, SshTarget};
 use d256shell_core::terminal::askpass::{self, AskInfo, AskpassServer, SavedPasswordPolicy};
 use d256shell_core::terminal::session::{ReadResult, TermOptions, TermSession};
-use d256shell_core::vault::KdfParams;
+use harness::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-
-const ASKPASS_EXE: &str = env!("CARGO_BIN_EXE_d256shell-devbridge");
 
 macro_rules! need_servers {
     () => {
@@ -26,184 +24,6 @@ macro_rules! need_servers {
             return;
         }
     };
-}
-
-fn service(name: &str, exe: &str) -> Arc<Service> {
-    let dirs = paths::prepare(tmp(name)).unwrap();
-    let svc = Service::with_kdf(
-        dirs,
-        KdfParams {
-            m_cost_kib: 64,
-            t_cost: 1,
-            p_cost: 1,
-        },
-    )
-    .with_askpass_exe(PathBuf::from(exe));
-    svc.call("create_vault", json!({"master": "long-enough-pw"}))
-        .unwrap();
-    // The scenarios below are about the terminal: files and monitor stay on the built-in client and processes do not
-    // share a login, unless a test says otherwise (stage D2/D3 tests do).
-    svc.call(
-        "set_settings",
-        json!({"sftp_engine": "builtin", "monitor_engine": "builtin", "ssh_multiplex": false}),
-    )
-    .unwrap();
-    Arc::new(svc)
-}
-
-fn add_server(svc: &Service, host: &str, password: &str) -> String {
-    svc.call(
-        "save_server",
-        json!({"name": host, "host": host, "port": 22, "username": USER, "password": password}),
-    )
-    .unwrap()["id"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
-
-/// Connect like the UI does: trust the host key, answer further prompts with `answer`.
-fn connect(
-    svc: &Arc<Service>,
-    server_id: &str,
-    answer: impl Fn(&Value) -> Option<String>,
-) -> String {
-    connect_full(svc, server_id, answer)["session_id"]
-        .as_str()
-        .unwrap()
-        .to_string()
-}
-
-fn connect_full(
-    svc: &Arc<Service>,
-    server_id: &str,
-    answer: impl Fn(&Value) -> Option<String>,
-) -> Value {
-    let attempt = format!("att-{}", server_id);
-    let s2 = svc.clone();
-    let (id, at) = (server_id.to_string(), attempt.clone());
-    let h = thread::spawn(move || s2.call("connect", json!({"server_id": id, "attempt": at})));
-    let t = Instant::now();
-    while !h.is_finished() {
-        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
-        for p in svc
-            .call("poll_prompts", json!({"attempt": attempt}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-        {
-            let id = p["id"].clone();
-            if p["kind"] == "host_key" {
-                svc.call("answer_prompt", json!({"id": id, "accept": true}))
-                    .unwrap();
-            } else {
-                match answer(p) {
-                    Some(v) => svc
-                        .call("answer_prompt", json!({"id": id, "value": v}))
-                        .unwrap(),
-                    None => svc.call("answer_prompt", json!({"id": id})).unwrap(),
-                };
-            }
-        }
-        thread::sleep(Duration::from_millis(50));
-    }
-    let r = h
-        .join()
-        .unwrap()
-        .unwrap_or_else(|e| panic!("connect failed: {e:?}"));
-    r
-}
-
-struct Term {
-    svc: Arc<Service>,
-    id: String,
-    out: Vec<u8>,
-    exit: Option<i32>,
-}
-
-impl Term {
-    fn open(svc: &Arc<Service>, session: &str) -> (Term, Value) {
-        let r = svc
-            .call(
-                "term_open",
-                json!({"session_id": session, "cols": 100, "rows": 30}),
-            )
-            .unwrap();
-        let id = r["term_id"].as_str().unwrap().to_string();
-        (
-            Term {
-                svc: svc.clone(),
-                id,
-                out: Vec::new(),
-                exit: None,
-            },
-            r,
-        )
-    }
-
-    fn pump(&mut self, wait: Duration) {
-        match self.svc.term_read_raw(&self.id, wait) {
-            Ok(ReadResult::Data(d)) => self.out.extend(d),
-            Ok(ReadResult::Exited(c)) => self.exit = Some(c),
-            _ => {}
-        }
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.out).into_owned()
-    }
-
-    /// Wait until the output contains `needle` (searching only output received after `from`).
-    fn expect(&mut self, needle: &str, from: usize, timeout: Duration) -> usize {
-        let t = Instant::now();
-        loop {
-            let s = String::from_utf8_lossy(&self.out[from.min(self.out.len())..]).into_owned();
-            if let Some(i) = s.find(needle) {
-                return from + i + needle.len();
-            }
-            assert!(
-                self.exit.is_none(),
-                "terminal exited ({:?}) while waiting for {needle:?}. Output:\n{}",
-                self.exit,
-                self.text()
-            );
-            assert!(
-                t.elapsed() < timeout,
-                "timeout waiting for {needle:?}. Output:\n{}",
-                self.text()
-            );
-            self.pump(Duration::from_millis(100));
-        }
-    }
-
-    fn send(&self, s: &str) {
-        self.svc
-            .call(
-                "term_write",
-                json!({"term_id": self.id, "data_b64": Base64::encode_string(s.as_bytes())}),
-            )
-            .unwrap();
-    }
-
-    fn wait_exit(&mut self, timeout: Duration) -> i32 {
-        let t = Instant::now();
-        while self.exit.is_none() {
-            assert!(t.elapsed() < timeout, "no exit. Output:\n{}", self.text());
-            self.pump(Duration::from_millis(100));
-        }
-        self.exit.unwrap()
-    }
-}
-
-const READY: &str = "$ ";
-const T: Duration = Duration::from_secs(30);
-
-fn login(svc: &Arc<Service>, host: &str, pw: &str) -> Term {
-    let sid = add_server(svc, host, pw);
-    let session = connect(svc, &sid, |_| None);
-    let (mut t, _) = Term::open(svc, &session);
-    t.expect(READY, 0, T);
-    t
 }
 
 #[test]
@@ -2005,4 +1825,195 @@ fn the_wait_for_the_context_ends_at_once_when_the_copy_is_closed_or_the_source_t
     assert!(h.join().unwrap().is_err());
     assert!(t1.elapsed() < Duration::from_secs(3));
     std::env::remove_var("D256_TEST_CONTEXT_NEVER");
+}
+
+// ------------------------------------------------------------------------------------------------ D4: the same scenarios on the built-in engine
+// The matrix of terminal scenarios (O = system ssh, B = built-in; a test per cell, the name says which):
+//   login with a saved password and a command ........ O askpass_login_runs…   B builtin_runs_commands…
+//   two-factor code ................................... O two_factor_code_in_the_terminal…   B builtin_two_factor…
+//   resize, exit code, UTF-8 .......................... O resize_/remote_exit_/utf8_…   B builtin_resize_exit_code_and_utf8
+//   server without SFTP ............................... O terminal_works_on_a_server_without_sftp   B builtin_works_without_sftp…
+//   key from a file ................................... O key_login_in_the_terminal…   B builtin_key_login…
+//   key kept in the vault (no file left behind) ....... O a_key_kept_in_the_vault…   B builtin_vault_key…
+//   key with a passphrase (saved / asked once) ........ O encrypted_key_in_the_terminal…   B builtin_encrypted_key…
+//   key refused, saved password takes over ............ O rejected_key_in_the_terminal…   B builtin_rejected_key…
+//   key file that is not usable ....................... O unusable_key_path…   B builtin_unusable_key_path…
+//   wrong saved password .............................. O wrong_saved_password…   B builtin_wrong_saved_password…
+//   closing the terminal .............................. O closing_the_terminal_kills_ssh   B builtin_closing_the_terminal…
+//   50 MB of output ................................... O fifty_megabytes…   B builtin_fifty_megabytes…
+//   Duplicate: folder, program, venv .................. O terminal_context_reports…   B builtin_duplicate_finds_its_own_shell…
+//   Duplicate after `su -` ............................ O terminal_context_sees_a_nested_shell…   B (not possible: `su -` drops the marker variable)
+
+fn key_server_with(svc: &Service, key: &str, passphrase: Option<&str>, password: &str) -> String {
+    add_key_server(svc, key, passphrase, password)
+}
+
+#[test]
+fn builtin_vault_key_works_and_leaves_no_file_behind() {
+    need_servers!();
+    let svc = builtin_service("tb-vkey");
+    let text = std::fs::read_to_string("/testkeys/id_ed25519").unwrap();
+    let sid = svc
+        .call(
+            "save_server",
+            json!({"name": "vk", "host": "sshd-key", "port": 22, "username": USER,
+                   "password": "", "key_data": text.replace('\n', "\r\n")}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let (mut t, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "builtin", "{info}");
+    t.expect(READY, 0, T);
+    let at = t.out.len();
+    t.send("echo vault-key-$((20+22))\r");
+    t.expect("vault-key-42", at, T);
+    let left: Vec<_> = std::fs::read_dir(svc.dirs().staging())
+        .map(|d| d.flatten().collect())
+        .unwrap_or_default();
+    assert!(
+        left.is_empty(),
+        "the built-in client needs no key file: {left:?}"
+    );
+}
+
+#[test]
+fn builtin_encrypted_key_uses_the_saved_passphrase_or_asks_once() {
+    need_servers!();
+    let svc = builtin_service("tb-key2");
+    let sid = key_server_with(&svc, "id_enc", Some("keypass"), "");
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let (mut t, _) = Term::open(&svc, &session);
+    t.expect(READY, 0, T);
+    // not saved: the login asks once (masked), the terminal and the next terminals ask nothing
+    let svc = builtin_service("tb-key3");
+    let sid = key_server_with(&svc, "id_enc", None, "");
+    let asked = Arc::new(Mutex::new(0usize));
+    let a2 = asked.clone();
+    let session = connect(&svc, &sid, move |p| {
+        *a2.lock().unwrap() += 1;
+        assert!(
+            p["text"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("passphrase"),
+            "{p}"
+        );
+        Some("keypass".into())
+    });
+    assert_eq!(*asked.lock().unwrap(), 1);
+    let (mut t, _) = Term::open(&svc, &session);
+    t.expect(READY, 0, T);
+    let (mut t2, _) = Term::open(&svc, &session);
+    t2.expect(READY, 0, T);
+    assert!(svc
+        .call("poll_prompts", json!({"attempt": t.id}))
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
+fn builtin_rejected_key_falls_back_to_the_saved_password_with_one_login() {
+    need_servers!();
+    let svc = builtin_service("tb-key4");
+    let sid = key_server_with(&svc, "id_other", None, PASS);
+    let before = log_count("sshd-key", &["Accepted password"]);
+    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let (mut t, _) = Term::open(&svc, &session);
+    t.expect(READY, 0, T);
+    assert_eq!(
+        log_count("sshd-key", &["Accepted password"]) - before,
+        1,
+        "one login carries the files and the terminal"
+    );
+}
+
+#[test]
+fn builtin_unusable_key_path_is_an_explained_error() {
+    need_servers!();
+    let svc = builtin_service("tb-key5");
+    let sid = svc
+        .call(
+            "save_server",
+            json!({"name": "k", "host": "sshd-key", "port": 22, "username": USER, "password": "",
+                   "key_path": "/nonexistent/folder/id"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // the host key is accepted like the UI does; no other question may come before the error
+    let svc2 = svc.clone();
+    let h = thread::spawn(move || {
+        svc2.call(
+            "connect",
+            json!({"server_id": sid, "attempt": "att-b-key5"}),
+        )
+    });
+    let t = Instant::now();
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(20), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": "att-b-key5"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            assert_eq!(p["kind"], "host_key", "unexpected question: {p}");
+            svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
+                .unwrap();
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let e = h.join().unwrap().unwrap_err();
+    assert!(
+        e.message.to_lowercase().contains("key"),
+        "the error must name the key: {e:?}"
+    );
+}
+
+#[test]
+fn builtin_wrong_saved_password_is_one_failed_attempt_and_no_session() {
+    need_servers!();
+    let svc = builtin_service("tb-wrong");
+    let before = log_count("sshd-password", &["Failed password"]);
+    let sid = add_server(&svc, "sshd-password", "definitely-wrong");
+    let svc2 = svc.clone();
+    let h = thread::spawn(move || {
+        svc2.call(
+            "connect",
+            json!({"server_id": sid, "attempt": "att-b-wrong"}),
+        )
+    });
+    let t = Instant::now();
+    while !h.is_finished() {
+        assert!(t.elapsed() < Duration::from_secs(30), "connect hangs");
+        for p in svc
+            .call("poll_prompts", json!({"attempt": "att-b-wrong"}))
+            .unwrap()
+            .as_array()
+            .unwrap()
+        {
+            let id = p["id"].clone();
+            if p["kind"] == "host_key" {
+                svc.call("answer_prompt", json!({"id": id, "accept": true}))
+                    .unwrap();
+            } else {
+                svc.call("answer_prompt", json!({"id": id})).unwrap(); // the user cancels the question
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let e = h.join().unwrap().unwrap_err();
+    assert_eq!(e.code, "auth_failed", "{e:?}");
+    assert_eq!(
+        log_count("sshd-password", &["Failed password"]) - before,
+        1,
+        "the server must see exactly one failed password"
+    );
 }

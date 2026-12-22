@@ -4,7 +4,8 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: './tests',
   timeout: 60_000,
-  workers: 1,
+  // E2E_WORKERS=N: spec files in parallel (the specs share the docker sshd containers, see scripts/check-all.sh)
+  workers: Number(process.env.E2E_WORKERS ?? 1),
   reporter: [['list']],
   use: { browserName: 'chromium', viewport: { width: 1200, height: 780 }, locale: 'en-US' },
 });

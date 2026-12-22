@@ -1,0 +1,83 @@
+# Windows checks of d256 Shell 1.10.0 (stage D4): the real ssh.exe of Windows on ConPTY with our askpass helper, the built-in
+# client, files and monitor on BOTH engines, the staged key file and its ACL, data\OpenSSH, folders with a space and Cyrillic
+# letters, no console windows of our own. The server is the OpenSSH Server of the runner itself (127.0.0.1, a throw-away
+# user): a real server is never contacted. Runs on a push to the branch 1.10.0 and by hand (workflow_dispatch).
+# Actions are pinned by commit SHA, permissions are minimal. No secret is printed: the password of the test user is random,
+# masked, and a step at the end checks that it is in none of the saved logs.
+name: windows-d4
+
+on:
+  push:
+    branches: ['1.10.0']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+
+      - name: Versions (OpenSSH of the runner, Windows)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          ssh -V 2>&1 | Tee-Object ci-logs/ssh-version.txt
+          (Get-Command ssh).Source | Tee-Object -Append ci-logs/ssh-version.txt
+          [Environment]::OSVersion.VersionString | Tee-Object -Append ci-logs/ssh-version.txt
+
+      - name: Lint (format and clippy of the crates that run on Windows)
+        shell: bash # bash stops at the first failing command
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked -p d256shell-core -p d256shell-devbridge --all-targets -- -D warnings
+
+      # --no-fail-fast: one failing test does not hide the others. --test-threads=1: the tests share one sshd.
+      - name: Unit tests of the core on Windows
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast -p d256shell-core --lib 2>&1 | tee ci-logs/unit.log
+
+      - name: Test sshd (OpenSSH Server, throw-away user, key and password login, /proc copies for the monitor)
+        shell: pwsh
+        run: ./scripts/ci/setup-win-sshd.ps1
+
+      - name: Windows tests (ConPTY, askpass, both engines, key file ACL, data\OpenSSH, windows)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked --no-fail-fast -p d256shell-devbridge --test windows_ssh -- --test-threads=1 --nocapture 2>&1 | tee ci-logs/windows_ssh.log
+
+      - name: Screenshot of the desktop (evidence for “no extra console windows”)
+        if: ${{ always() }}
+        shell: pwsh
+        run: ./scripts/ci/screenshot.ps1 -Path ci-logs/desktop.png
+
+      - name: The password of the test user is in no log
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $pw = $env:D256_WIN_SSH_PASS
+          if ($pw) {
+            $hit = Get-ChildItem ci-logs -File -Recurse | Where-Object { $_.Extension -ne '.png' } | Select-String -SimpleMatch -Pattern $pw -List
+            if ($hit) { Write-Error "the test password is in: $($hit.Path -join ', ')"; exit 1 }
+          }
+          Write-Host 'no secret in the logs'
+
+      - name: Logs and screenshots
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-d4-logs
+          path: ci-logs/
+          if-no-files-found: ignore

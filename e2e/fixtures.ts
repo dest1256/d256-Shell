@@ -9,7 +9,8 @@ export interface Bridge {
   stop(): Promise<void>;
 }
 
-let nextPort = 5300;
+// every Playwright worker has its own range of ports (E2E_WORKERS > 1 runs spec files in parallel)
+let nextPort = 5300 + Number(process.env.TEST_PARALLEL_INDEX ?? 0) * 300;
 
 /** Start the real core behind devbridge on a throw-away data dir. Pass `dataDir` to reuse one (restart tests). */
 export async function startBridge(dataDir?: string, extraEnv: Record<string, string> = {}): Promise<Bridge> {
