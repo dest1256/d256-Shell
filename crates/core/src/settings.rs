@@ -95,6 +95,8 @@ pub struct Settings {
     pub compress_uploads: bool,
     /// The items of the bar under the terminal (`id`, `on`, `view`); empty = the default set and order.
     pub monitor_bar: Vec<serde_json::Value>,
+    /// Windows only: where the figures of "This computer" come from: "auto" | "native" | "pdh".
+    pub monitor_windows_source: String,
 }
 
 impl Default for Settings {
@@ -141,6 +143,7 @@ impl Default for Settings {
             saved_tabs: Vec::new(),
             compress_uploads: true,
             monitor_bar: Vec::new(),
+            monitor_windows_source: "auto".into(),
         }
     }
 }
@@ -188,6 +191,9 @@ impl Settings {
         self.monitor_bar
             .retain(|x| x.get("id").and_then(serde_json::Value::as_str).is_some());
         self.monitor_bar.truncate(300);
+        if !["auto", "native", "pdh"].contains(&self.monitor_windows_source.as_str()) {
+            self.monitor_windows_source = "auto".into();
+        }
         if self.monitor_col_target.is_empty() {
             self.monitor_col_target = "auto".into();
         }

@@ -4,6 +4,7 @@ import { clear, h } from './dom';
 import { t } from './i18n';
 import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
+import { countersDown, whyText } from './winsource';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { renderSpace, SpaceHistory } from './space';
 import { diskTitle, fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
@@ -51,6 +52,8 @@ interface Spec {
   max?: number;
   min?: number;
   rows?: string[][];
+  /** Why there is no figure (shown as a tooltip). */
+  tip?: string;
   /** The list of disks and their free space instead of a graph. */
   space?: SpaceHistory;
 }
@@ -61,11 +64,12 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
   const multi = (s.gpus?.length ?? 0) > 1;
   for (const k of ORDER) {
     if (!isGpu(k) && !chosen.has(k)) continue;
-    if (k === 'cpu') out.push({ id: 'cpu', title: 'CPU', value: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: COLORS.cpu, series: [{ data: pts.map((p) => p.cpu), color: COLORS.cpu, fill: true }], max: 100 });
+    if (k === 'cpu') out.push({ id: 'cpu', title: 'CPU', tip: whyText(s.why?.cpu), value: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: COLORS.cpu, series: [{ data: pts.map((p) => p.cpu), color: COLORS.cpu, fill: true }], max: 100 });
     else if (k === 'mem') {
       const m = s.mem;
       out.push({ id: 'mem', title: t('Memory'), value: m ? `${fmt1((m.total - m.available) / 1073741824)}/${fmt1(m.total / 1073741824)} GB (${fmtPct(last?.mem ?? null)})` : '—', color: COLORS.mem, series: [{ data: pts.map((p) => p.mem), color: COLORS.mem, fill: true }], max: 100 });
     } else if (k === 'disk') {
+      if (s.why?.disks) out.push({ id: 'disk', title: t('Disks'), tip: whyText(s.why.disks), value: t('No data'), color: '#5cc258', series: [] });
       (s.disks ?? []).forEach((d, i) => {
         const dp = last?.disks.find((x) => x.name === d.name);
         out.push({ id: `disk:${d.name}`, title: diskTitle(d.name, i), value: fmtPct(dp?.util), color: '#5cc258', series: [{ data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), color: '#5cc258', fill: true }], max: 100 });
@@ -76,7 +80,8 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
       out.push({
         id: 'net',
         title: t('Network'),
-        value: last ? `↓ ${fmtRate(last.rx)}  ↑ ${fmtRate(last.tx)}` : '…',
+        tip: whyText(s.why?.net),
+        value: s.why?.net ? t('No data') : last ? `↓ ${fmtRate(last.rx)}  ↑ ${fmtRate(last.tx)}` : '…',
         color: COLORS.rx,
         series: [
           { data: pts.map((p) => p.rx), color: COLORS.rx, fill: true },
@@ -87,14 +92,14 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
     } else if (k === 'cputemp') {
       if (s.cpu_temp != null) out.push({ id: 'cputemp', title: t('CPU temp.'), value: `${Math.round(s.cpu_temp)} °C`, color: COLORS.temp, series: [{ data: pts.map((p) => p.cpuTemp), color: COLORS.temp, fill: true }], max: 100 });
     } else if (k === 'procs') {
-      if (s.procs) out.push({ id: 'procs', title: t('Processes'), value: '', color: '#94a3b8', series: [], rows: s.procs.slice(0, 5).map((p) => [p.name, fmtPct(p.cpu), p.gpu == null ? '—' : fmtPct(p.gpu), p.vram == null ? '—' : fmtBytes(p.vram)]) });
+      if (s.procs) out.push({ id: 'procs', tip: whyText(s.why?.procs), title: t('Processes'), value: s.why?.procs ? t('No data') : '', color: '#94a3b8', series: [], rows: s.procs.slice(0, 5).map((p) => [p.name, fmtPct(p.cpu), p.gpu == null ? '—' : fmtPct(p.gpu), p.vram == null ? '—' : fmtBytes(p.vram)]) });
     } else {
       for (const g of s.gpus ?? []) {
         if (!gpuOn(chosen, k, g, s.gpus![0])) continue;
         const gp = last?.gpus.find((x) => x.id === g.id);
         const of = (f: (x: NonNullable<typeof gp>) => number | null) => pts.map((p) => { const q = p.gpus.find((x) => x.id === g.id); return q ? f(q) : null; });
         const name = (base: string) => (multi ? `${base} · ${g.name}` : base);
-        if (k === 'gpu3d') out.push({ id: `gpu3d:${g.id}`, title: name(t('GPU 3D')), value: fmtPct(gp?.d3), color: COLORS.gpu3d, series: [{ data: of((x) => x.d3), color: COLORS.gpu3d, fill: true }], max: 100 });
+        if (k === 'gpu3d') out.push({ id: `gpu3d:${g.id}`, tip: whyText(s.why?.gpu), title: name(t('GPU 3D')), value: fmtPct(gp?.d3), color: COLORS.gpu3d, series: [{ data: of((x) => x.d3), color: COLORS.gpu3d, fill: true }], max: 100 });
         else if (k === 'cuda') {
           if (gp?.compute != null || pts.some((p) => p.gpus.find((x) => x.id === g.id)?.compute != null)) out.push({ id: `cuda:${g.id}`, title: name('CUDA (Compute)'), value: fmtPct(gp?.compute ?? null), color: COLORS.cuda, series: [{ data: of((x) => x.compute), color: COLORS.cuda, fill: true }], max: 100 });
         } else if (k === 'vram') {
@@ -122,6 +127,7 @@ export class MonitorColumn {
   private sel = h('select', { 'data-testid': 'mon-col-target', title: t('What the column monitors') }) as HTMLSelectElement;
   private pop = h('div', { class: 'mc-pop hidden', 'data-testid': 'mon-col-popover' });
   private body = h('div', { class: 'mc-body', 'data-testid': 'mon-col-body' });
+  private down = h('div', { class: 'error', 'data-testid': 'mon-col-counters-down' });
   private tiles = new Map<string, Tile>();
   private key = '';
   private watch: ReturnType<typeof monitors.watch> | null = null;
@@ -136,7 +142,7 @@ export class MonitorColumn {
     private active: () => boolean,
   ) {
     const pick = h('button', { class: 'mon-col-btn', type: 'button', title: t('Indicators on the monitor'), 'aria-label': t('Indicators on the monitor'), 'data-testid': 'mon-col-pick', onclick: () => this.togglePop() }, icon('settings', 13));
-    this.el = h('div', { class: 'mon-colbox', 'data-testid': 'monitor-column' }, h('div', { class: 'mc-head' }, this.sel, pick), this.pop, this.body);
+    this.el = h('div', { class: 'mon-colbox', 'data-testid': 'monitor-column' }, h('div', { class: 'mc-head' }, this.sel, pick), this.pop, this.down, this.body);
     this.sel.addEventListener('change', () => void updateSettings({ monitor_col_target: this.sel.value === this.own ? 'auto' : this.sel.value }));
     const away = (e: Event) => {
       if (!this.pop.classList.contains('hidden') && !this.pop.contains(e.target as Node) && !pick.contains(e.target as Node)) this.pop.classList.add('hidden');
@@ -275,6 +281,8 @@ export class MonitorColumn {
     if (!src) return;
     this.fillPop();
     const s = src.last;
+    this.down.textContent = countersDown(s);
+    this.down.hidden = !this.down.textContent;
     if (!s) {
       for (const tl of this.tiles.values()) tl.el.remove();
       this.tiles.clear();
@@ -299,6 +307,7 @@ export class MonitorColumn {
       if (this.body.children[i] !== tl.el) this.body.insertBefore(tl.el, this.body.children[i] ?? null);
       tl.title.textContent = sp.title;
       tl.value.textContent = sp.value;
+      tl.el.title = sp.tip ?? '';
       tl.el.style.borderLeftColor = sp.color;
       if (tl.canvas) drawChart(tl.canvas, sp.series, { max: sp.max, min: sp.min, frame: sp.color, points: n, grid: true });
       if (tl.space && sp.space) renderSpace(tl.space, sp.space);

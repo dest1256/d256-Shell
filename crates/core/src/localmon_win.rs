@@ -1,11 +1,13 @@
-//! Windows side of the local monitor. Processor, frequency, disks, network and processes are asked from Windows
-//! itself, so they work when the performance counters of the computer are damaged: there PDH answers
-//! `0xC0000BB8` (PDH_CSTATUS_NO_OBJECT) for "Processor", "PhysicalDisk", "Network Interface" and "Process".
-//! Only the video card and the thermal zones still come from the performance counters (PDH, the data of the Task
-//! Manager), with English counter names, so every Windows language works. None of it needs an administrator.
-//! What cannot be read is left out or sent as "no value": never as zero.
-use crate::localmon::{disk_name, gpu_engines, parse_luid, shown_adapter, Adapter, GpuProcs, Proc};
+//! Windows side of the local monitor. Two sources, chosen in the settings: Windows itself (processor, frequency,
+//! disks, network, processes; this works when the performance counters of the computer are damaged) and the
+//! performance counters in `winpdh.rs` (the only source of the video load). "Automatic" asks Windows first and the
+//! counters only for what Windows did not give. None of it needs an administrator, and nothing is changed.
+//! What cannot be read is sent as "no value" with the reason, never as zero.
+use crate::localmon::{
+    disk_name, parse_luid, pick, shown_adapter, Adapter, GpuProcs, Picked, Proc, WinSource,
+};
 use crate::windisk;
+use crate::winpdh::{self, Counters, Wanted};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 use windows_sys::Wdk::Graphics::Direct3D::{
@@ -16,10 +18,6 @@ use windows_sys::Wdk::Graphics::Direct3D::{
 };
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
 use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
-use windows_sys::Win32::System::Performance::{
-    PdhAddEnglishCounterW, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
-    PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
-};
 use windows_sys::Win32::System::Power::{
     CallNtPowerInformation, ProcessorInformation, PROCESSOR_POWER_INFORMATION,
 };
@@ -27,14 +25,6 @@ use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_
 use windows_sys::Win32::System::SystemInformation::{
     GetTickCount64, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
-
-const PDH_MORE_DATA: u32 = 0x800007D2;
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-type Inst = Vec<(String, f64)>;
 
 /// `SystemProcessorPerformanceInformation`: times of one logical processor in 100 ns; the kernel time includes idle.
 #[repr(C)]
@@ -275,11 +265,11 @@ struct Iface {
     mac: Option<String>,
 }
 
-fn interfaces() -> Vec<Iface> {
+fn interfaces() -> Option<Vec<Iface>> {
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: a valid out pointer; the table is freed below.
     if unsafe { GetIfTable2(&mut table) } != 0 || table.is_null() {
-        return Vec::new();
+        return None;
     }
     // SAFETY: the table holds NumEntries rows.
     let rows = unsafe {
@@ -316,21 +306,14 @@ fn interfaces() -> Vec<Iface> {
         .collect();
     // SAFETY: the table from GetIfTable2, freed once.
     unsafe { FreeMibTable(table.cast()) };
-    out
-}
-
-#[derive(Default)]
-struct Handles {
-    gpu_eng: Option<usize>,
-    gpu_mem: Option<usize>,
-    gpu_proc_mem: Option<usize>,
-    thermal: Option<usize>,
+    Some(out)
 }
 
 pub struct WinCounters {
-    /// PDH handles are pointers; they are kept as numbers so that the monitor can live inside the (Send + Sync) service.
-    query: usize,
-    h: Handles,
+    source: WinSource,
+    pdh: Counters,
+    /// The counters that are opened: those of the chosen source, and whatever Windows itself failed to give.
+    wanted: Wanted,
     /// What a disk is does not change while it stays connected: asked once (and again with the next description).
     disks: HashMap<u32, Option<windisk::Props>>,
     /// pid -> (start time, processor time) and the time of all processors at the previous sample.
@@ -344,36 +327,28 @@ pub struct WinCounters {
 }
 
 impl WinCounters {
-    pub fn new() -> Self {
-        Self::with_counters(true)
+    pub fn new(source: WinSource) -> Self {
+        Self::with_counters(source, true)
     }
 
     /// `counters: false`: as on a computer where none of the performance counters can be used.
-    pub(crate) fn with_counters(counters: bool) -> Self {
-        let mut qp: *mut core::ffi::c_void = std::ptr::null_mut();
-        // SAFETY: plain PDH call with a valid out pointer.
-        unsafe { PdhOpenQueryW(std::ptr::null(), 0, &mut qp) };
-        let query = qp as usize;
-        let add = |path: &str| -> Option<usize> {
-            let mut h: *mut core::ffi::c_void = std::ptr::null_mut();
-            let p = wide(path);
-            // SAFETY: the path is a NUL-terminated UTF-16 string, h is a valid out pointer.
-            let r = unsafe {
-                PdhAddEnglishCounterW(query as *mut core::ffi::c_void, p.as_ptr(), 0, &mut h)
-            };
-            (counters && r == 0 && !h.is_null()).then_some(h as usize)
+    pub(crate) fn with_counters(source: WinSource, counters: bool) -> Self {
+        let pdh_only = source == WinSource::Counters;
+        let wanted = Wanted {
+            cpu: pdh_only,
+            mhz: pdh_only,
+            disks: pdh_only,
+            net: pdh_only,
+            procs: pdh_only,
+            // Windows gives no video load by a plain call
+            gpu: source != WinSource::Direct,
         };
-        let h = Handles {
-            gpu_eng: add("\\GPU Engine(*)\\Utilization Percentage"),
-            gpu_mem: add("\\GPU Adapter Memory(*)\\Dedicated Usage"),
-            gpu_proc_mem: add("\\GPU Process Memory(*)\\Dedicated Usage"),
-            thermal: add("\\Thermal Zone Information(*)\\Temperature"),
-        };
-        // SAFETY: valid query handle.
-        unsafe { PdhCollectQueryData(query as *mut core::ffi::c_void) };
+        let mut pdh = Counters::new(!counters);
+        pdh.collect(wanted);
         Self {
-            query,
-            h,
+            source,
+            pdh,
+            wanted,
             disks: HashMap::new(),
             proc_prev: HashMap::new(),
             total_prev: None,
@@ -385,61 +360,12 @@ impl WinCounters {
         }
     }
 
-    /// All instances of a wildcard counter with their current (formatted) values; invalid ones are skipped.
-    fn read(&self, h: Option<usize>) -> Inst {
-        let Some(h) = h else { return Vec::new() };
-        let (mut size, mut count) = (0u32, 0u32);
-        // SAFETY: the first call only asks for the size.
-        let r = unsafe {
-            PdhGetFormattedCounterArrayW(
-                h as *mut core::ffi::c_void,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                std::ptr::null_mut(),
-            )
-        };
-        if r != PDH_MORE_DATA || size == 0 {
-            return Vec::new();
-        }
-        // u64 elements keep the buffer aligned for the items
-        let mut buf = vec![0u64; (size as usize).div_ceil(8) + 1];
-        let items = buf.as_mut_ptr() as *mut PDH_FMT_COUNTERVALUE_ITEM_W;
-        // SAFETY: the buffer is at least `size` bytes.
-        let r = unsafe {
-            PdhGetFormattedCounterArrayW(
-                h as *mut core::ffi::c_void,
-                PDH_FMT_DOUBLE,
-                &mut size,
-                &mut count,
-                items,
-            )
-        };
-        if r != 0 {
-            return Vec::new();
-        }
-        let mut out = Vec::with_capacity(count as usize);
-        for i in 0..count as usize {
-            // SAFETY: PDH filled `count` items; the names point into the same buffer and are NUL-terminated.
-            let it = unsafe { &*items.add(i) };
-            if it.FmtValue.CStatus > 1 || it.szName.is_null() {
-                continue;
-            }
-            let mut len = 0usize;
-            // SAFETY: see above.
-            unsafe {
-                while *it.szName.add(len) != 0 {
-                    len += 1;
-                }
-                let name = String::from_utf16_lossy(std::slice::from_raw_parts(it.szName, len));
-                out.push((name, it.FmtValue.Anonymous.doubleValue));
-            }
-        }
-        out
+    pub fn source(&self) -> WinSource {
+        self.source
     }
 
     /// The physical disks with their drive letters, and what each of them is.
-    fn disks(&mut self, refresh: bool) -> Vec<(u32, String, windisk::Props)> {
+    fn found_disks(&mut self, refresh: bool) -> Vec<(u32, String, windisk::Props)> {
         if refresh {
             self.disks.clear();
         }
@@ -468,25 +394,188 @@ impl WinCounters {
             .collect()
     }
 
+    /// The processes with their share of the time all processors had since the previous sample.
+    fn direct_processes(&mut self, total: u64) -> Option<Vec<Proc>> {
+        let list = process_list();
+        if list.is_empty() || total == 0 {
+            return None;
+        }
+        let spent = self.total_prev.map(|p| total.saturating_sub(p));
+        let out = match spent {
+            Some(spent) if spent > 0 => list
+                .iter()
+                .filter_map(|p| {
+                    let (created, before) = *self.proc_prev.get(&p.pid)?;
+                    (created == p.created).then(|| Proc {
+                        pid: p.pid,
+                        name: p.name.clone(),
+                        cpu: (p.time.saturating_sub(before) as f64 / spent as f64 * 100.0)
+                            .clamp(0.0, 100.0),
+                        mem: p.mem,
+                        gpu: None,
+                        vram: None,
+                    })
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.total_prev = Some(total);
+        self.proc_prev = list
+            .into_iter()
+            .map(|p| (p.pid, (p.created, p.time)))
+            .collect();
+        Some(out)
+    }
+
     pub fn sample(&mut self, with_info: bool) -> Value {
-        // SAFETY: valid query handle.
-        unsafe { PdhCollectQueryData(self.query as *mut core::ffi::c_void) };
+        self.pdh.collect(self.wanted);
+        let source = self.source;
+        // in "Automatic" a counter is only opened once Windows itself has failed to give the figure
+        let mut wanted = self.wanted;
+        let pdh = &mut self.pdh;
+        let fail = winpdh::code;
 
         // processor: cumulative [busy, total] milliseconds of every logical processor
         let times = cpu_times();
-        let cores: Vec<[u64; 2]> = times
+        let all_total: u64 = times
             .iter()
-            .map(|t| {
-                let total = (t.kernel + t.user).max(0) as u64;
-                [total.saturating_sub(t.idle.max(0) as u64), total]
-            })
-            .collect();
-        let all = cores
-            .iter()
-            .fold([0u64; 2], |a, c| [a[0] + c[0], a[1] + c[1]]);
-        let millis = |c: &[u64; 2]| json!([c[0] / 10_000, c[1] / 10_000]);
-        let total = (!cores.is_empty()).then(|| millis(&all));
-        let mhz = cpu_mhz();
+            .map(|t| (t.kernel + t.user).max(0) as u64)
+            .sum();
+        let cpu: Picked<winpdh::Cores> = pick(
+            source,
+            || {
+                (!times.is_empty()).then(|| {
+                    times
+                        .iter()
+                        .map(|t| {
+                            let total = (t.kernel + t.user).max(0) as u64;
+                            let busy = total.saturating_sub(t.idle.max(0) as u64);
+                            [busy / 10_000, total / 10_000]
+                        })
+                        .collect()
+                })
+            },
+            || {
+                wanted.cpu = true;
+                pdh.cores().map_err(fail)
+            },
+        );
+        let mhz = pick(source, cpu_mhz, || {
+            wanted.mhz = true;
+            pdh.mhz()
+                .map_err(fail)?
+                .ok_or_else(|| "counters:no data".to_string())
+        });
+        let ifaces = pick(
+            source,
+            || {
+                let list = interfaces();
+                list.map(|l| {
+                    l.into_iter()
+                        .map(|i| (i.name, i.rx, i.tx, i.speed_mbit, i.mac))
+                        .collect::<Vec<_>>()
+                })
+            },
+            || {
+                wanted.net = true;
+                Ok(pdh
+                    .ifaces()
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|(n, rx, tx)| (n, rx, tx, None, None))
+                    .collect())
+            },
+        );
+        let found = if source == WinSource::Counters {
+            Vec::new()
+        } else {
+            self.found_disks(with_info)
+        };
+        let pdh = &mut self.pdh;
+        let disks: Picked<Vec<(String, Option<[u64; 8]>)>> = pick(
+            source,
+            || {
+                (!found.is_empty()).then(|| {
+                    found
+                        .iter()
+                        .map(|(n, name, _)| {
+                            let c = windisk::activity(*n).map(|a| {
+                                [
+                                    a.reads,
+                                    a.read_bytes / 512,
+                                    a.read_ms,
+                                    a.writes,
+                                    a.write_bytes / 512,
+                                    a.write_ms,
+                                    a.busy_ms,
+                                    a.queue,
+                                ]
+                            });
+                            (name.clone(), c)
+                        })
+                        .collect()
+                })
+            },
+            || {
+                wanted.disks = true;
+                Ok(pdh
+                    .disks()
+                    .map_err(fail)?
+                    .into_iter()
+                    .map(|(n, c)| (n, Some(c)))
+                    .collect())
+            },
+        );
+
+        // processes
+        let procs = if source == WinSource::Counters {
+            None
+        } else {
+            self.direct_processes(all_total)
+        };
+        let pdh = &mut self.pdh;
+        let ncores = cpu.value.as_ref().map_or(times.len(), Vec::len);
+        let procs = pick(
+            source,
+            || procs,
+            || {
+                wanted.procs = true;
+                pdh.processes(ncores).map_err(fail)
+            },
+        );
+
+        // video cards: only the counters give their load
+        let gpu = if source == WinSource::Direct {
+            Picked {
+                value: None,
+                used: None,
+                why: Some("direct:video".to_string()),
+            }
+        } else {
+            match pdh.gpu() {
+                Ok(v) => Picked {
+                    value: Some(v),
+                    used: Some("counters"),
+                    why: None,
+                },
+                Err(r) => Picked {
+                    value: None,
+                    used: None,
+                    why: Some(fail(r)),
+                },
+            }
+        };
+        self.temp = pdh.temp();
+        self.wanted = wanted;
+        (self.adapters, self.gpu_procs) = gpu.value.unwrap_or_default();
+        // no figures for the video cards: they are still listed
+        if self.adapters.is_empty() {
+            self.adapters = video_adapters()
+                .into_iter()
+                .map(|id| (id, BTreeMap::new(), None))
+                .collect();
+        }
+        self.procs = procs.value.unwrap_or_default();
 
         // memory
         // SAFETY: zeroed plain structs with their size field set.
@@ -511,112 +600,45 @@ impl WinCounters {
             })
         });
 
-        // network: Windows counts the bytes itself
-        let cards = interfaces();
-        let ifaces: Vec<Value> = cards
+        let cores = cpu.value.unwrap_or_default();
+        let total = (!cores.is_empty()).then(|| {
+            cores
+                .iter()
+                .fold([0u64; 2], |a, c| [a[0] + c[0], a[1] + c[1]])
+        });
+        let cards = ifaces.value.unwrap_or_default();
+        let net = (!cards.is_empty()).then(|| json!({ "rx": cards.iter().map(|i| i.1).sum::<u64>(), "tx": cards.iter().map(|i| i.2).sum::<u64>() }));
+        let disk_list: Vec<Value> = disks
+            .value
+            .unwrap_or_default()
             .iter()
-            .map(|i| json!({ "name": i.name, "rx": i.rx, "tx": i.tx }))
-            .collect();
-        let net = (!cards.is_empty()).then(|| json!({ "rx": cards.iter().map(|i| i.rx).sum::<u64>(), "tx": cards.iter().map(|i| i.tx).sum::<u64>() }));
-
-        // disks: cumulative [reads, sectors read, ms reading, writes, sectors written, ms writing, ms busy, in flight]
-        let found = self.disks(with_info);
-        let disks: Vec<Value> = found
-            .iter()
-            .map(|(n, name, _)| match windisk::activity(*n) {
-                Some(a) => json!({ "name": name, "c": [a.reads, a.read_bytes / 512, a.read_ms, a.writes, a.write_bytes / 512, a.write_ms, a.busy_ms, a.queue] }),
+            .map(|(name, c)| match c {
+                Some(c) => json!({ "name": name, "c": c }),
                 None => json!({ "name": name }),
             })
             .collect();
-
-        // video cards and what the processes use of them
-        let eng = self.read(self.h.gpu_eng);
-        let by_adapter = gpu_engines(&eng);
-        let gmem: Inst = self.read(self.h.gpu_mem);
-        let adapter_key = |n: &str| n.split("_phys_").next().unwrap_or(n).to_string();
-        let mut adapters: BTreeMap<String, (BTreeMap<String, f64>, Option<u64>)> = BTreeMap::new();
-        for (a, e) in by_adapter {
-            adapters.entry(a).or_default().0 = e;
-        }
-        for (n, v) in &gmem {
-            adapters.entry(adapter_key(n)).or_default().1 = Some(*v as u64);
-        }
-        self.adapters = adapters.into_iter().map(|(a, (e, m))| (a, e, m)).collect();
-        // no counters for the video cards: they are still listed, without any figure
-        if self.h.gpu_eng.is_none() && self.h.gpu_mem.is_none() {
-            self.adapters = video_adapters()
-                .into_iter()
-                .map(|id| (id, BTreeMap::new(), None))
-                .collect();
-        }
-        // per process: the busiest engine, and the dedicated memory
-        let mut per_pid: HashMap<u32, HashMap<String, f64>> = HashMap::new();
-        for (n, v) in &eng {
-            let pid = n
-                .strip_prefix("pid_")
-                .and_then(|r| r.split('_').next())
-                .and_then(|p| p.parse::<u32>().ok());
-            if let Some(pid) = pid {
-                let key = n.split("_luid_").nth(1).unwrap_or("").to_string();
-                *per_pid.entry(pid).or_default().entry(key).or_insert(0.0) += v;
+        let used = json!({ "cpu": cpu.used, "mhz": mhz.used, "disks": disks.used, "net": ifaces.used, "procs": procs.used, "gpu": gpu.used });
+        let mut why = serde_json::Map::new();
+        for (key, reason) in [
+            ("cpu", cpu.why),
+            ("mhz", mhz.why),
+            ("disks", disks.why),
+            ("net", ifaces.why),
+            ("procs", procs.why),
+            ("gpu", gpu.why),
+        ] {
+            if let Some(r) = reason {
+                why.insert(key.to_string(), json!(r));
             }
         }
-        let mut gp: HashMap<u32, (f64, u64)> = HashMap::new();
-        for (pid, m) in per_pid {
-            gp.insert(pid, (m.values().cloned().fold(0.0, f64::max).min(100.0), 0));
-        }
-        for (n, v) in self.read(self.h.gpu_proc_mem) {
-            if let Some(pid) = n
-                .strip_prefix("pid_")
-                .and_then(|r| r.split('_').next())
-                .and_then(|p| p.parse::<u32>().ok())
-            {
-                gp.entry(pid).or_insert((0.0, 0)).1 += v as u64;
-            }
-        }
-        self.gpu_procs = gp;
-
-        // processes: their share of the time all processors had since the previous sample (none at the first one)
-        let list = process_list();
-        let spent = self.total_prev.map(|p| all[1].saturating_sub(p));
-        self.procs = match spent {
-            Some(spent) if spent > 0 => list
-                .iter()
-                .filter_map(|p| {
-                    let (created, before) = *self.proc_prev.get(&p.pid)?;
-                    (created == p.created).then(|| Proc {
-                        pid: p.pid,
-                        name: p.name.clone(),
-                        cpu: (p.time.saturating_sub(before) as f64 / spent as f64 * 100.0)
-                            .clamp(0.0, 100.0),
-                        mem: p.mem,
-                        gpu: None,
-                        vram: None,
-                    })
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        self.total_prev = (!cores.is_empty()).then_some(all[1]);
-        self.proc_prev = list
-            .into_iter()
-            .map(|p| (p.pid, (p.created, p.time)))
-            .collect();
-
-        // processor temperature (ACPI thermal zones, Kelvin) when Windows reports it
-        self.temp = self
-            .read(self.h.thermal)
-            .into_iter()
-            .map(|(_, k)| k - 273.15)
-            .filter(|c| *c > 10.0 && *c < 120.0)
-            .fold(None, |m: Option<f64>, c| Some(m.map_or(c, |x| x.max(c))));
-
         // SAFETY: plain call.
         let uptime = unsafe { GetTickCount64() } as f64 / 1000.0;
         let mut v = json!({
             "cpu": total,
-            "cores": cores.iter().map(millis).collect::<Vec<_>>(),
-            "mem": mem, "load": Value::Null, "uptime": uptime, "net": net, "disks": disks, "ifaces": ifaces, "cpu_mhz": mhz,
+            "cores": cores,
+            "mem": mem, "load": Value::Null, "uptime": uptime, "net": net, "disks": disk_list,
+            "ifaces": cards.iter().map(|i| json!({ "name": i.0, "rx": i.1, "tx": i.2 })).collect::<Vec<_>>(),
+            "cpu_mhz": mhz.value, "source": used, "why": why, "windows_source": source.key(),
         });
         if with_info {
             let mut info = crate::localmon::windows_info(
@@ -634,20 +656,25 @@ impl WinCounters {
                 .iter()
                 .map(|i| {
                     (
-                        i.name.clone(),
-                        json!({ "speed_mbit": i.speed_mbit, "state": "up", "mac": i.mac }),
+                        i.0.clone(),
+                        json!({ "speed_mbit": i.3, "state": "up", "mac": i.4 }),
                     )
                 })
                 .collect();
-            let dks: serde_json::Map<String, Value> = found
+            // the counters say nothing about what a disk is
+            let mut dks: serde_json::Map<String, Value> = disk_list
                 .iter()
-                .map(|(_, name, p)| {
+                .filter_map(|d| d["name"].as_str())
+                .map(|n| {
                     (
-                        name.clone(),
-                        json!({ "size": p.size, "kind": p.kind, "model": (!p.model.is_empty()).then_some(&p.model) }),
+                        n.to_string(),
+                        json!({ "size": Value::Null, "kind": "", "model": Value::Null }),
                     )
                 })
                 .collect();
+            for (_, name, p) in &found {
+                dks.insert(name.clone(), json!({ "size": p.size, "kind": p.kind, "model": (!p.model.is_empty()).then_some(&p.model) }));
+            }
             info["devices"] = json!({ "disks": dks, "ifaces": ifs });
             v["info"] = info;
         }
@@ -694,35 +721,40 @@ fn reg_query(key: &str, value: &str) -> String {
         .unwrap_or_default()
 }
 
-// runs on Windows only (it reads this computer and changes nothing)
+// run on Windows only (they read this computer and change nothing)
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::localmon::merge_gpus;
 
-    #[test]
-    fn everything_but_the_video_load_works_without_the_performance_counters() {
-        let mut w = WinCounters::with_counters(false);
+    /// Two samples two seconds apart.
+    fn two(source: WinSource, counters: bool) -> (WinCounters, Value, Value) {
+        let mut w = WinCounters::with_counters(source, counters);
         let first = w.sample(false);
         std::thread::sleep(std::time::Duration::from_secs(2));
         let v = w.sample(true);
-        // processor and frequency
+        (w, first, v)
+    }
+
+    fn all_direct(w: &WinCounters, first: &Value, v: &Value) {
         let total = |v: &Value| v["cpu"][1].as_u64().unwrap();
-        assert!(total(&v) > total(&first), "{}", v["cpu"]);
+        assert!(total(v) > total(first), "{}", v["cpu"]);
         assert!(!v["cores"].as_array().unwrap().is_empty());
         assert!(v["cpu_mhz"].as_f64().unwrap() > 100.0);
-        // disks
         let disks = v["disks"].as_array().unwrap();
         assert!(!disks.is_empty());
         for d in disks {
             assert_eq!(d["c"].as_array().map(Vec::len), Some(8), "{d}");
         }
-        // network
         assert!(!v["ifaces"].as_array().unwrap().is_empty());
         assert!(v["net"]["rx"].as_u64().is_some());
-        // processes
         assert!(!w.processes().is_empty());
-        // the video cards are there, without figures
+        for k in ["cpu", "mhz", "disks", "net", "procs"] {
+            assert_eq!(v["source"][k], "direct", "{k}");
+        }
+    }
+
+    fn cards_without_figures(w: &WinCounters) {
         let (adapters, procs) = w.gpu_state();
         assert!(procs.is_empty());
         let gpus = merge_gpus(&adapters, Vec::new(), |a| w.adapter_name(a));
@@ -733,12 +765,109 @@ mod tests {
                 "{g:?}"
             );
         }
-        println!(
-            "disks {}, adapters {}, processes {}, video cards {:?}",
-            disks.len(),
-            v["ifaces"].as_array().unwrap().len(),
-            w.processes().len(),
-            gpus.iter().map(|g| &g.name).collect::<Vec<_>>()
-        );
+    }
+
+    #[test]
+    fn automatic_and_direct_work_without_the_performance_counters() {
+        for source in [WinSource::Auto, WinSource::Direct] {
+            let (w, first, v) = two(source, false);
+            all_direct(&w, &first, &v);
+            cards_without_figures(&w);
+            assert_eq!(
+                v["why"].as_object().unwrap().keys().collect::<Vec<_>>(),
+                ["gpu"],
+                "{}",
+                v["why"]
+            );
+        }
+    }
+
+    #[test]
+    fn counters_that_do_not_answer_give_a_reason_and_no_zeros() {
+        let (w, _, v) = two(WinSource::Counters, false);
+        assert!(v["cpu"].is_null() && v["cpu_mhz"].is_null() && v["net"].is_null());
+        assert!(v["disks"].as_array().unwrap().is_empty());
+        assert!(w.processes().is_empty());
+        for k in ["cpu", "mhz", "disks", "net", "procs", "gpu"] {
+            assert_eq!(v["why"][k], "counters:0xC0000BB8", "{k}");
+        }
+        cards_without_figures(&w);
+    }
+
+    /// Prints what the two sources say about this computer, side by side.
+    #[test]
+    fn compare_the_two_sources() {
+        let mut a = WinCounters::new(WinSource::Direct);
+        let mut b = WinCounters::new(WinSource::Counters);
+        let mut both = Vec::new();
+        for _ in 0..2 {
+            both.clear();
+            for w in [&mut a, &mut b] {
+                both.push(w.sample(false));
+            }
+            std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+        let prev = (a.sample(false), b.sample(false));
+        std::thread::sleep(std::time::Duration::from_secs(10));
+        let next = (a.sample(false), b.sample(false));
+        for (label, w, x, y) in [
+            ("direct", &a, &prev.0, &next.0),
+            ("counters", &b, &prev.1, &next.1),
+        ] {
+            let d = |k: &str, i: usize| {
+                y[k][i].as_f64().unwrap_or(f64::NAN) - x[k][i].as_f64().unwrap_or(f64::NAN)
+            };
+            println!("== {label}: why {}", y["why"]);
+            println!(
+                "cpu % {:.1}, MHz {}, cores {}",
+                d("cpu", 0) / d("cpu", 1) * 100.0,
+                y["cpu_mhz"],
+                y["cores"].as_array().map_or(0, Vec::len)
+            );
+            for disk in y["disks"].as_array().unwrap() {
+                let old = x["disks"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["name"] == disk["name"]);
+                let d = |i: usize| {
+                    disk["c"][i].as_f64().unwrap_or(0.0)
+                        - old.map_or(0.0, |o| o["c"][i].as_f64().unwrap_or(0.0))
+                };
+                println!(
+                    "disk {}: read {:.0} KB, written {:.0} KB, busy {:.1}%",
+                    disk["name"],
+                    d(1) / 2.0,
+                    d(4) / 2.0,
+                    d(6) / 100.0
+                );
+            }
+            for i in y["ifaces"].as_array().unwrap() {
+                let old = x["ifaces"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|o| o["name"] == i["name"]);
+                let d = |k: &str| {
+                    i[k].as_f64().unwrap_or(0.0) - old.map_or(0.0, |o| o[k].as_f64().unwrap_or(0.0))
+                };
+                println!(
+                    "net {}: rx {:.0} KB, tx {:.0} KB",
+                    i["name"],
+                    d("rx") / 1024.0,
+                    d("tx") / 1024.0
+                );
+            }
+            let mut p = w.processes();
+            p.sort_by_key(|p| std::cmp::Reverse(p.mem));
+            println!(
+                "processes {}, biggest {:?}",
+                p.len(),
+                p.iter()
+                    .take(3)
+                    .map(|p| (&p.name, p.mem / 1_000_000))
+                    .collect::<Vec<_>>()
+            );
+        }
     }
 }

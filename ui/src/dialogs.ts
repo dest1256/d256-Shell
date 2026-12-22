@@ -9,6 +9,8 @@ import { native } from './native';
 import { pwField, errText } from './util';
 import { applyLanguage, LANGUAGES, t, tm } from './i18n';
 import { fetchLatest, openRelease } from './updates';
+import type { Sample } from './monitor';
+import { sourceNow } from './winsource';
 import { exportSettings, importSettings, layerPanel, resetSections, searchResults } from './layers';
 
 export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = 'ssh'): Promise<boolean> {
@@ -353,6 +355,19 @@ export async function settingsDialog(): Promise<void> {
   keepMtime.checked = cur.keep_mtime;
   const err = h('div', { class: 'error', 'data-testid': 'settings-error' });
 
+  // Windows only: a sample of this computer says which source gave its figures
+  const winSource = sel('set-win-source', [['auto', t('Automatic')], ['native', t('Direct calls')], ['pdh', t('Performance counters')]], cur.monitor_windows_source);
+  const winBox = h('div', { 'data-testid': 'set-win-box' });
+  void api.localMonitorSample(false).then((r) => {
+    const sample = r as unknown as Sample;
+    if (!sample.source) return;
+    winBox.append(
+      field(t('Windows data source'), winSource),
+      h('p', { class: 'muted small' }, t('Where the figures of “This computer” come from: CPU, frequency, processes, disks, network and video cards. Automatic asks Windows directly and uses the performance counters only for what that does not give.')),
+      h('p', { class: 'muted small', 'data-testid': 'set-win-now' }, sourceNow(sample.source)),
+    );
+  }, () => {});
+
   const sshLine = info.found
     ? t('Found: {0}\n{1}\nAuto password: {2}', info.path, info.version, info.mode === 'askpass' ? 'askpass (SSH_ASKPASS)' : info.mode === 'expect' ? t('careful typing into the terminal') : 'off')
     : t('ssh not found: {0}', tm(info.error ?? ''));
@@ -444,6 +459,7 @@ export async function settingsDialog(): Promise<void> {
               auto_lock_minutes: Number(autoLock.value),
               keep_mtime: keepMtime.checked,
               monitor_enabled: monOn.checked,
+              monitor_windows_source: winSource.value as Settings['monitor_windows_source'],
               monitor_interval_ms: Number(monInterval.value),
               language: lang.value,
               tabs_position: tabsPos.value,
@@ -531,6 +547,7 @@ export async function settingsDialog(): Promise<void> {
         'monitor',
         h('label', { class: 'check' }, monOn, ' ' + t('Show server load under the terminal (reads /proc over SFTP, no commands are run)')),
         field(t('Refresh interval, ms (from 100)'), monInterval),
+        winBox,
       ),
       tabs.panel(
         'security',

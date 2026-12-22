@@ -211,3 +211,51 @@ test('this computer as Windows sends it: disk names, "No data" instead of 0%, a 
   await expect(tab.locator('[data-testid="space-card"][data-id="J:"]')).toContainText('J:\\ · Network drive');
   await expect(tab.locator('[data-testid="space-card"][data-id="C:"]')).toContainText('C:\\ · Fast 1TB');
 });
+
+// the setting "Windows data source": shown where a sample names its sources; "No data" with the reason
+test('windows data source: hidden on Linux; what it says, the counters that do not answer, the graphs start again', async ({ page }) => {
+  let windows = false;
+  let mode = 'auto';
+  let n = 0;
+  await page.route('**/rpc', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"set_settings"') && body.includes('monitor_windows_source')) mode = 'pdh';
+    if (!windows || !body.includes('"local_monitor_sample"')) return route.fallback();
+    n++;
+    const ok = mode !== 'pdh';
+    const t = n * 1000;
+    const why = ok ? {} : { cpu: 'counters:0xC0000BB8', mhz: 'counters:0xC0000BB8', disks: 'counters:0xC0000BB8', net: 'counters:0xC0000BB8', procs: 'counters:0xC0000BB8', gpu: 'counters:0xC0000BB8' };
+    const source = ok ? { cpu: 'direct', mhz: 'direct', disks: 'direct', net: 'direct', procs: 'direct', gpu: 'counters' } : { cpu: null, mhz: null, disks: null, net: null, procs: null, gpu: null };
+    await route.fulfill({ json: { ok: true, result: { windows_source: mode, source, why, cpu: ok ? [t / 10, t] : null, cores: ok ? [[t / 10, t]] : [], mem: null, load: null, uptime: 100, net: ok ? { rx: n, tx: n } : null, disks: [], ifaces: [], cpu_mhz: ok ? 3000 : null, gpus: [], cpu_temp: null, procs: [], info: { hostname: 'pc', os: 'Windows', cpu_model: 'x', devices: { disks: {}, ifaces: {} } } } } });
+  });
+  bridge = await startBridge();
+  await page.goto(bridge.url);
+  await createVault(page);
+  const openSettings = async () => {
+    await page.getByTestId('settings').click();
+    await page.getByTestId('settings-tab-monitor').click();
+  };
+  await openSettings();
+  await expect(page.getByTestId('set-mon-interval')).toBeVisible();
+  await expect(page.getByTestId('set-win-source')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  windows = true;
+  await openLocal(page);
+  await openSettings();
+  await expect(page.getByTestId('set-win-source')).toHaveValue('auto');
+  await expect(page.getByTestId('set-win-now')).toHaveText('Now: direct calls; Video cards: performance counters');
+  await page.keyboard.press('Escape');
+  const tab = await openTab(page);
+  await expect(tab.getByTestId('md-item-cpu')).toContainText(/\d+%/, { timeout: 15_000 });
+  await expect(page.getByTestId('md-counters-down')).toBeHidden();
+  await openSettings();
+  await page.getByTestId('set-win-source').selectOption('pdh');
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('md-counters-down')).toHaveText('Windows counters do not respond. Choose "Automatic".', { timeout: 15_000 });
+  await expect(tab.getByTestId('md-item-cpu')).toContainText('No data');
+  await expect(tab.getByTestId('md-item-cpu')).toHaveAttribute('title', 'The performance counters answered 0xC0000BB8');
+  await expect(tab.getByTestId('md-item-none-disks')).toContainText('No data');
+  await expect(tab.getByTestId('md-item-none-net')).toContainText('No data');
+  await expect(tab.getByTestId('md-item-cpu')).not.toContainText('0%');
+  expect((await rpc(bridge.url, 'get_settings') as { monitor_windows_source: string }).monitor_windows_source).toBe('pdh');
+});

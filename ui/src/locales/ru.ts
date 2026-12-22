@@ -1013,6 +1013,18 @@ const catalog: Record<string, string> = {
   "More: {0} (does not fit)": "Ещё {0} (не поместились)",
   "No data": "Нет данных",
   "Network drive": "Сетевой",
-  "No data about used space": "Нет данных о занятом месте"
+  "No data about used space": "Нет данных о занятом месте",
+  "Windows data source": "Источник данных Windows",
+  "Direct calls": "Прямые вызовы",
+  "Performance counters": "Счётчики производительности",
+  "direct calls": "прямые вызовы",
+  "performance counters": "счётчики производительности",
+  "Now: {0}": "Сейчас: {0}",
+  "Video cards": "Видеокарты",
+  "Where the figures of “This computer” come from: CPU, frequency, processes, disks, network and video cards. Automatic asks Windows directly and uses the performance counters only for what that does not give.": "Откуда берутся показатели «Этого компьютера»: CPU, частота, процессы, диски, сеть и видеокарты. «Автоматически» спрашивает Windows напрямую и берёт счётчики производительности только для того, что так не получить.",
+  "Windows did not answer the direct call": "Windows не ответила на прямой вызов",
+  "The load of a video card is only given by the performance counters": "Загрузку видеокарты дают только счётчики производительности",
+  "The performance counters answered {0}": "Счётчики производительности ответили {0}",
+  "Windows counters do not respond. Choose \"Automatic\".": "Счётчики Windows не отвечают. Выберите «Автоматически»"
 };
 export default catalog;

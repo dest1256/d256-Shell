@@ -167,6 +167,74 @@ pub fn shown_adapter(flags: u8, status: i32, kind: u32) -> bool {
     flags & 0b11 == 0b01 && status == 1 && kind != 24
 }
 
+// ------------------------------------------------------------------ the source of the figures on Windows
+
+/// Where the figures of a Windows computer come from (the setting `monitor_windows_source`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WinSource {
+    /// Windows itself; the performance counters for what it does not give.
+    #[default]
+    Auto,
+    Direct,
+    Counters,
+}
+
+impl WinSource {
+    pub fn from_key(key: &str) -> Self {
+        match key {
+            "native" => Self::Direct,
+            "pdh" => Self::Counters,
+            _ => Self::Auto,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Direct => "native",
+            Self::Counters => "pdh",
+        }
+    }
+}
+
+/// One figure: its value, the source that gave it ("direct" / "counters"), or why there is none.
+#[derive(Debug, PartialEq)]
+pub struct Picked<T> {
+    pub value: Option<T>,
+    pub used: Option<&'static str>,
+    pub why: Option<String>,
+}
+
+/// Ask the sources the setting allows, in order; the other one is not touched.
+pub fn pick<T>(
+    source: WinSource,
+    direct: impl FnOnce() -> Option<T>,
+    counters: impl FnOnce() -> Result<T, String>,
+) -> Picked<T> {
+    let found = |value, used| Picked {
+        value: Some(value),
+        used: Some(used),
+        why: None,
+    };
+    let nothing = |why| Picked {
+        value: None,
+        used: None,
+        why: Some(why),
+    };
+    if source != WinSource::Counters {
+        if let Some(v) = direct() {
+            return found(v, "direct");
+        }
+        if source == WinSource::Direct {
+            return nothing("direct".to_string());
+        }
+    }
+    match counters() {
+        Ok(v) => found(v, "counters"),
+        Err(why) => nothing(why),
+    }
+}
+
 // ------------------------------------------------------------------ merging and ranking (platform independent)
 
 /// Engine counters of Windows ("GPU Engine(pid_12_luid_0x0_0x1_phys_0_eng_3_engtype_3D)", value %) -> per adapter
@@ -342,13 +410,19 @@ impl LocalMonitor {
     }
 
     /// One sample in the shape of the server monitor, plus `gpus`, `cpu_temp` and `procs`.
-    pub fn sample(&mut self, with_info: bool) -> Value {
+    pub fn sample(&mut self, with_info: bool, source: WinSource) -> Value {
+        #[cfg(not(windows))]
+        let _ = source; // the choice is one of Windows
         let (smi, apps) = self.nvidia();
         #[cfg(windows)]
         {
+            // another source: everything starts again
+            if self.win.as_ref().is_some_and(|w| w.source() != source) {
+                self.win = None;
+            }
             let w = self
                 .win
-                .get_or_insert_with(crate::localmon_win::WinCounters::new);
+                .get_or_insert_with(|| crate::localmon_win::WinCounters::new(source));
             let mut v = w.sample(with_info);
             let (adapters, procs_gpu) = w.gpu_state();
             let gpus = merge_gpus(&adapters, smi, |a| w.adapter_name(a));
@@ -627,6 +701,68 @@ pub(crate) mod linux {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_setting_decides_which_source_is_asked() {
+        use std::cell::Cell;
+        let asked = Cell::new((false, false));
+        let run = |source, direct: Option<u8>, counters: Result<u8, &str>| {
+            asked.set((false, false));
+            let p = pick(
+                source,
+                || {
+                    asked.set((true, asked.get().1));
+                    direct
+                },
+                || {
+                    asked.set((asked.get().0, true));
+                    counters.map_err(str::to_string)
+                },
+            );
+            (p.value, p.used, p.why, asked.get())
+        };
+        use WinSource::{Auto, Counters, Direct};
+        let none = |why: &str| Some(why.to_string());
+        // automatic: the counters are only asked when Windows itself gives nothing
+        assert_eq!(
+            run(Auto, Some(1), Ok(2)),
+            (Some(1), Some("direct"), None, (true, false))
+        );
+        assert_eq!(
+            run(Auto, None, Ok(2)),
+            (Some(2), Some("counters"), None, (true, true))
+        );
+        assert_eq!(
+            run(Auto, None, Err("counters:0xC0000BB8")),
+            (None, None, none("counters:0xC0000BB8"), (true, true))
+        );
+        // direct calls only, also when they fail
+        assert_eq!(
+            run(Direct, Some(1), Ok(2)),
+            (Some(1), Some("direct"), None, (true, false))
+        );
+        assert_eq!(
+            run(Direct, None, Ok(2)),
+            (None, None, none("direct"), (true, false))
+        );
+        // the counters only
+        assert_eq!(
+            run(Counters, Some(1), Ok(2)),
+            (Some(2), Some("counters"), None, (false, true))
+        );
+        assert_eq!(
+            run(Counters, Some(1), Err("x")),
+            (None, None, none("x"), (false, true))
+        );
+    }
+
+    #[test]
+    fn the_source_setting_is_read_back_as_written() {
+        for k in ["auto", "native", "pdh"] {
+            assert_eq!(WinSource::from_key(k).key(), k);
+        }
+        assert_eq!(WinSource::from_key("rubbish"), WinSource::Auto);
+    }
 
     #[test]
     fn windows_disks_are_named_by_number_and_letters() {

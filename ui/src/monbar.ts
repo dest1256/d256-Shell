@@ -5,6 +5,7 @@ import { clear, h, modal } from './dom';
 import { icon } from './icons';
 import { locale, t } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
+import { whyText } from './winsource';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { freeText, mountsOf, ofText, percentFull, stateText } from './space';
 
@@ -249,10 +250,10 @@ export class MonitorBar {
     const line = (color: string, f: (x: Point) => number | null): Series[] => [{ data: hist.map(f), color, fill: true }];
     const g = s.gpus?.[0];
     const gp = p?.gpus[0];
-    const make = (value: string, extra: HTMLElement | null, cls = '') => this.span(it.name, value, extra, cls, `mon-${it.id}`);
+    const make = (value: string, extra: HTMLElement | null, cls = '', tip = '') => this.span(it.name, value, extra, cls, `mon-${it.id}`, tip);
     switch (it.id) {
       case 'cpu':
-        return make(pct(p?.cpu), spark(line(COLORS.cpu, (x) => x.cpu), { max: 100 }), level(p?.cpu ?? null));
+        return make(pct(p?.cpu), spark(line(COLORS.cpu, (x) => x.cpu), { max: 100 }), level(p?.cpu ?? null), whyText(s.why?.cpu));
       case 'mem': {
         const m = s.mem;
         const used = m ? m.total - m.available : 0;
@@ -266,7 +267,7 @@ export class MonitorBar {
       case 'cputemp':
         return s.cpu_temp != null ? make(`${Math.round(s.cpu_temp)} °C`, spark(line(COLORS.temp, (x) => x.cpuTemp), { max: 100 }), level(s.cpu_temp, 70, 85)) : null;
       case 'gpu3d':
-        return make(pct(gp?.d3), spark([...line(COLORS.gpu3d, (x) => x.gpus[0]?.d3 ?? null), { data: hist.map((x) => x.gpus[0]?.compute ?? null), color: COLORS.cuda }], { max: 100 }), level(gp?.d3 ?? null));
+        return make(pct(gp?.d3), spark([...line(COLORS.gpu3d, (x) => x.gpus[0]?.d3 ?? null), { data: hist.map((x) => x.gpus[0]?.compute ?? null), color: COLORS.cuda }], { max: 100 }), level(gp?.d3 ?? null), whyText(s.why?.gpu));
       case 'cuda':
         return gp?.compute != null ? make(pct(gp.compute), spark(line(COLORS.cuda, (x) => x.gpus[0]?.compute ?? null), { max: 100 }), level(gp.compute)) : null;
       case 'vram':
@@ -274,7 +275,7 @@ export class MonitorBar {
       case 'gputemp':
         return g ? make([g.temp !== null ? `${Math.round(g.temp)} °C` : '', g.power !== null ? `${Math.round(g.power)} W` : ''].filter(Boolean).join(' · '), spark(line(COLORS.temp, (x) => x.gpus[0]?.temp ?? null), { max: 100 }), level(g.temp, 75, 88)) : null;
       case 'net':
-        return make(p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', spark([{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 }));
+        return make(s.why?.net ? t('No data') : p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', spark([{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 }), '', whyText(s.why?.net));
       default:
         return make(fmtUptime(s.uptime), null);
     }

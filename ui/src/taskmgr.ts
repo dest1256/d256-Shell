@@ -4,12 +4,13 @@ import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SP
 import { clear, h } from './dom';
 import { getSettings, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
+import { countersDown, whyText } from './winsource';
 import { t, locale } from './i18n';
 
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
 const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: COLORS.gpu3d, cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
 
-type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}`;
+type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}` | `none:${string}`;
 
 export const fmt1 = (v: number) => v.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 /** `undefined`: not measured yet; `null`: the computer does not say. */
@@ -97,7 +98,9 @@ function cpuView(onToggle: () => void, total: boolean): View {
       cap.textContent = t('% used over {0} s', Math.round((n - 1) * iv));
       one.peak.textContent = '100%';
       util.set(fmtPct(last?.cpu));
-      speed.set(fmtGhz(s.cpu_mhz));
+      speed.set(s.why?.mhz ? t('No data') : fmtGhz(s.cpu_mhz));
+      speed.el.title = whyText(s.why?.mhz);
+      util.el.title = whyText(s.why?.cpu);
       threads.set(s.load ? String(s.load.procs) : '—');
       up.set(fmtDuration(s.uptime));
       tb.set(0, String(s.cores.length || '—'));
@@ -258,6 +261,13 @@ function diskView(name: string, history: SpaceHistory): View {
       drawn = now;
     },
   };
+}
+
+/** A group the data source gives nothing about. */
+function noneView(title: string, group: 'disks' | 'net'): View {
+  const why = h('p', { class: 'muted' });
+  const el = h('div', { class: 'tm-pane' }, head(title, '').el, h('p', {}, t('No data')), why);
+  return { el, update: (s) => void (why.textContent = whyText(s.why?.[group])) };
 }
 
 // ------------------------------------------------------------------ network
@@ -472,12 +482,15 @@ export class MonitorDetail {
     });
   }
 
-  private items(s: Sample, hist: Point[], iv: number, info: Sample['info']): { key: Key; title: string; sub: string; color: string; data: (number | null)[]; max?: number; data2?: (number | null)[] }[] {
+  /** "The counters do not respond" above the details. */
+  private down = h('div', { class: 'error', 'data-testid': 'md-counters-down' });
+
+  private items(s: Sample, hist: Point[], iv: number, info: Sample['info']): { key: Key; title: string; sub: string; color: string; data: (number | null)[]; max?: number; data2?: (number | null)[]; tip?: string }[] {
     const { pts } = windowOf(hist, iv);
     const last = pts[pts.length - 1];
     const m = s.mem;
     const out: ReturnType<MonitorDetail['items']> = [
-      { key: 'cpu', title: 'CPU', sub: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: C.cpu, data: pts.map((p) => p.cpu), max: 100 },
+      { key: 'cpu', title: 'CPU', sub: `${fmtPct(last?.cpu)} ${fmtGhz(s.cpu_mhz)}`.trim(), tip: whyText(s.why?.cpu), color: C.cpu, data: pts.map((p) => p.cpu), max: 100 },
       { key: 'mem', title: t('Memory'), sub: m ? `${fmt1((m.total - m.available) / 1073741824)}/${fmt1(m.total / 1073741824)} GB (${fmtPct(last?.mem ?? null)})` : '', color: C.mem, data: pts.map((p) => p.mem), max: 100 },
     ];
     const full = fullest(this.src.space.cards ?? []);
@@ -487,15 +500,21 @@ export class MonitorDetail {
       const dp = last?.disks.find((x) => x.name === d.name);
       out.push({ key: `disk:${d.name}`, title: diskTitle(d.name, idx), sub: `${dev?.kind ? dev.kind + ' ' : ''}${fmtPct(dp?.util)}`, color: C.disk, data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), max: 100 });
     });
+    // the source gives nothing at all about a group: one line that says so
+    const none = (id: 'disks' | 'net', title: string, color: string) => {
+      if (s.why?.[id]) out.push({ key: `none:${id}`, title, sub: t('No data'), tip: whyText(s.why[id]), color, data: [], max: 100 });
+    };
+    none('disks', t('Disks'), C.disk);
     (s.ifaces ?? []).forEach((i) => {
       const ip = last?.ifaces.find((x) => x.name === i.name);
       out.push({ key: `net:${i.name}`, title: i.name, sub: ip ? `Tx: ${fmtBits(ip.tx)} Rx: ${fmtBits(ip.rx)}` : '…', color: C.net, data: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.rx ?? null), data2: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.tx ?? null) });
     });
+    none('net', t('Network'), C.net);
     (s.gpus ?? []).forEach((g) => {
       const gp = last?.gpus.find((x) => x.id === g.id);
-      out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', sub: `3D ${fmtPct(gp?.d3)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
+      out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', tip: whyText(s.why?.gpu), sub: `3D ${fmtPct(gp?.d3)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
     });
-    if (s.procs) out.push({ key: 'procs', title: t('Processes'), sub: s.procs[0] ? `${s.procs[0].name} ${fmtPct(s.procs[0].cpu)}` : '', color: C.proc, data: [], max: 100 });
+    if (s.procs) out.push({ key: 'procs', title: t('Processes'), sub: s.procs[0] ? `${s.procs[0].name} ${fmtPct(s.procs[0].cpu)}` : s.why?.procs ? t('No data') : '', tip: whyText(s.why?.procs), color: C.proc, data: [], max: 100 });
     return out;
   }
 
@@ -510,6 +529,7 @@ export class MonitorDetail {
         this.selected = `disk:${disk.name}`;
         this.schedule();
       });
+    if (key.startsWith('none:')) return noneView(key === 'none:net' ? t('Network') : t('Disks'), key.slice(5) as 'disks' | 'net');
     if (key.startsWith('gpu:')) return gpuView(key.slice(4));
     if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space);
     return netView(key.slice(4));
@@ -521,6 +541,7 @@ export class MonitorDetail {
       clear(this.side);
       clear(this.main);
       this.view = null;
+      this.down.hidden = true;
       this.main.append(h('div', { class: 'muted tm-wait', 'data-testid': 'md-wait' }, this.src.error ?? t('Collecting data… (a second sample is needed, it takes a couple of seconds)')));
       return;
     }
@@ -538,7 +559,7 @@ export class MonitorDetail {
       this.side.append(
         h(
           'button',
-          { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, onclick: () => ((this.selected = it.key), this.schedule()) },
+          { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, onclick: () => ((this.selected = it.key), this.schedule()) },
           th,
           h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub)),
         ),
@@ -548,10 +569,14 @@ export class MonitorDetail {
     }
 
     // right: details of the selected resource (built once per selection, then only updated)
+    const down = countersDown(s);
+    this.down.textContent = down;
+    this.down.hidden = !down;
+    if (this.down.parentElement !== this.main) this.view = null;
     if (!this.view || this.view.key !== this.selected) {
       this.view = { key: this.selected, v: this.viewFor(this.selected) };
       clear(this.main);
-      this.main.append(this.view.v.el);
+      this.main.append(this.down, this.view.v.el);
     }
     this.view.v.update(s, this.src.history, iv, this.src.info);
   }

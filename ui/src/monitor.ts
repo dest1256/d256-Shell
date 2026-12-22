@@ -8,7 +8,13 @@ import { icon } from './icons';
 import { getSettings } from './settings';
 import { t, locale } from './i18n';
 
+export type WinGroup = 'cpu' | 'mhz' | 'disks' | 'net' | 'procs' | 'gpu';
+
 export interface Sample {
+  /** This computer on Windows only: the chosen source, the one that gave each figure, and why one is missing. */
+  windows_source?: 'auto' | 'native' | 'pdh';
+  source?: Partial<Record<WinGroup, 'direct' | 'counters' | null>>;
+  why?: Partial<Record<WinGroup, string>>;
   cpu: [number, number] | null;
   cores: [number, number][];
   mem: { total: number; available: number; free: number; cached: number; swap_total: number; swap_free: number } | null;
@@ -258,6 +264,12 @@ export class MonitorSource {
       const wantInfo = !this.info || this.missingDevices();
       const s = (this.local ? await api.localMonitorSample(wantInfo) : await api.monitorSample(this.session(), wantInfo, this.wants()?.filter((p) => p !== 'space') ?? null)) as unknown as Sample;
       const at = performance.now();
+      // another data source: the figures cannot be compared, the graphs start again
+      if (this.last && s.windows_source !== this.last.windows_source) {
+        this.history = [];
+        this.prev = null;
+        this.info = undefined;
+      }
       if (s.info) this.info = s.info;
       this.last = s;
       this.error = null;

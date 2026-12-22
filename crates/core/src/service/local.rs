@@ -492,7 +492,10 @@ impl Service {
 
     pub(super) fn local_monitor_sample(&self, params: &Value) -> Value {
         let info = params.get("info").and_then(Value::as_bool).unwrap_or(false);
-        self.localmon.lock().expect("lock").sample(info)
+        let source = crate::localmon::WinSource::from_key(
+            &self.settings.lock().expect("lock").monitor_windows_source,
+        );
+        self.localmon.lock().expect("lock").sample(info, source)
     }
 
     // ------------------------------------------------------------ local explorer

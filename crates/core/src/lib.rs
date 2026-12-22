@@ -26,3 +26,5 @@ pub mod vault;
 mod webview_args;
 #[cfg(windows)]
 mod windisk;
+#[cfg(windows)]
+mod winpdh;

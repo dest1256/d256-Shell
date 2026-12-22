@@ -1013,6 +1013,18 @@ const catalog: Record<string, string> = {
   "More: {0} (does not fit)": "另有 {0} 项（放不下）",
   "No data": "无数据",
   "Network drive": "网络驱动器",
-  "No data about used space": "无已用空间数据"
+  "No data about used space": "无已用空间数据",
+  "Windows data source": "Windows 数据来源",
+  "Direct calls": "直接调用",
+  "Performance counters": "性能计数器",
+  "direct calls": "直接调用",
+  "performance counters": "性能计数器",
+  "Now: {0}": "当前：{0}",
+  "Video cards": "显卡",
+  "Where the figures of “This computer” come from: CPU, frequency, processes, disks, network and video cards. Automatic asks Windows directly and uses the performance counters only for what that does not give.": "“此计算机”数据的来源：CPU、频率、进程、磁盘、网络和显卡。“自动”直接向 Windows 查询，只有无法这样获得的数据才使用性能计数器。",
+  "Windows did not answer the direct call": "Windows 未响应直接调用",
+  "The load of a video card is only given by the performance counters": "显卡负载只能由性能计数器提供",
+  "The performance counters answered {0}": "性能计数器返回 {0}",
+  "Windows counters do not respond. Choose \"Automatic\".": "Windows 计数器没有响应。请选择“自动”。"
 };
 export default catalog;

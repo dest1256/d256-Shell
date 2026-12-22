@@ -516,6 +516,18 @@ pub static DEFS: &[Def] = &[
             Section::Monitor,
         )
     },
+    // shown by the settings form on Windows only
+    Def {
+        export: false,
+        visible: false,
+        ..row(
+            "monitor_windows_source",
+            Kind::Enum(&["auto", "native", "pdh"]),
+            Dv::Str("auto"),
+            "Windows data source",
+            Section::Monitor,
+        )
+    },
     // ---- Security
     Def {
         keywords: &["vault", "lock", "idle"],

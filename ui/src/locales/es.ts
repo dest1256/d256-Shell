@@ -1013,6 +1013,18 @@ const catalog: Record<string, string> = {
   "More: {0} (does not fit)": "{0} más (no caben)",
   "No data": "Sin datos",
   "Network drive": "Unidad de red",
-  "No data about used space": "Sin datos sobre el espacio usado"
+  "No data about used space": "Sin datos sobre el espacio usado",
+  "Windows data source": "Origen de datos de Windows",
+  "Direct calls": "Llamadas directas",
+  "Performance counters": "Contadores de rendimiento",
+  "direct calls": "llamadas directas",
+  "performance counters": "contadores de rendimiento",
+  "Now: {0}": "Ahora: {0}",
+  "Video cards": "Tarjetas gráficas",
+  "Where the figures of “This computer” come from: CPU, frequency, processes, disks, network and video cards. Automatic asks Windows directly and uses the performance counters only for what that does not give.": "De dónde salen los datos de «Este equipo»: CPU, frecuencia, procesos, discos, red y tarjetas gráficas. Automático pregunta directamente a Windows y usa los contadores de rendimiento solo para lo que así no se obtiene.",
+  "Windows did not answer the direct call": "Windows no respondió a la llamada directa",
+  "The load of a video card is only given by the performance counters": "La carga de una tarjeta gráfica solo la dan los contadores de rendimiento",
+  "The performance counters answered {0}": "Los contadores de rendimiento respondieron {0}",
+  "Windows counters do not respond. Choose \"Automatic\".": "Los contadores de Windows no responden. Elija «Automático»."
 };
 export default catalog;

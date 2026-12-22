@@ -116,6 +116,8 @@ export interface ServerInput {
 }
 
 export interface Settings {
+  /** Windows: where the figures of "This computer" come from. */
+  monitor_windows_source: 'auto' | 'native' | 'pdh';
   /** Which client runs the terminal (kept in settings.v2.json, unknown to 1.9.x). */
   terminal_engine: 'auto' | 'openssh' | 'builtin';
   /** Which client carries SFTP of the file panel / the monitor. */

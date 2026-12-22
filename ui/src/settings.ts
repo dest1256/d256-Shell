@@ -45,7 +45,7 @@ const DEFAULTS: Settings = {
   restore_scripts: false,
   saved_tabs: [],
   compress_uploads: true,
-  monitor_bar: [],
+  monitor_windows_source: 'auto', monitor_bar: [],
   paste_warn_lines: 2,
   paste_warn_bytes: 5 * 1024,
 };

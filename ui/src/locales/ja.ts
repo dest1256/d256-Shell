@@ -1013,6 +1013,18 @@ const catalog: Record<string, string> = {
   "More: {0} (does not fit)": "ほか {0} 件（収まりません）",
   "No data": "データなし",
   "Network drive": "ネットワークドライブ",
-  "No data about used space": "使用容量のデータがありません"
+  "No data about used space": "使用容量のデータがありません",
+  "Windows data source": "Windows のデータソース",
+  "Direct calls": "直接呼び出し",
+  "Performance counters": "パフォーマンス カウンター",
+  "direct calls": "直接呼び出し",
+  "performance counters": "パフォーマンス カウンター",
+  "Now: {0}": "現在: {0}",
+  "Video cards": "ビデオカード",
+  "Where the figures of “This computer” come from: CPU, frequency, processes, disks, network and video cards. Automatic asks Windows directly and uses the performance counters only for what that does not give.": "「このコンピューター」の数値の取得元: CPU、周波数、プロセス、ディスク、ネットワーク、ビデオカード。「自動」は Windows に直接問い合わせ、それで得られないものだけパフォーマンス カウンターを使います。",
+  "Windows did not answer the direct call": "Windows が直接呼び出しに応答しませんでした",
+  "The load of a video card is only given by the performance counters": "ビデオカードの負荷はパフォーマンス カウンターからのみ得られます",
+  "The performance counters answered {0}": "パフォーマンス カウンターの応答: {0}",
+  "Windows counters do not respond. Choose \"Automatic\".": "Windows のカウンターが応答しません。「自動」を選んでください。"
 };
 export default catalog;
