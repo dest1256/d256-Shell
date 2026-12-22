@@ -358,7 +358,7 @@ pub static DEFS: &[Def] = &[
             "ssh_args",
             text(1000),
             Dv::Str(""),
-            "Arbitrary OpenSSH arguments",
+            "Additional OpenSSH arguments (for all servers)",
             Section::Connection,
         )
     },

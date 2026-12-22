@@ -248,6 +248,8 @@ export const api = {
   replaceHostKey: (attempt: string) => call<object>('replace_host_key', { attempt }),
   listDir: (session_id: string, path?: string) => call<Listing>('list_dir', { session_id, path }),
   fs: <T = Record<string, never>>(session_id: string, op: string, params: Record<string, unknown> = {}) => call<T>('fs', { session_id, op, ...params }),
+  /** Checks the “additional OpenSSH arguments”: null = allowed, otherwise what is wrong. */
+  sshArgsCheck: (value: string) => call<{ error: string | null }>('ssh_args_check', { value }),
   disconnect: (session_id: string) => call<object>('disconnect', { session_id }),
   getSettings: () => call<Settings>('get_settings'),
   settingsRegistry: () => call<{ defs: SettingDef[] }>('registry').then((r) => r.defs),
@@ -264,7 +266,9 @@ export const api = {
   settingsImportApply: (doc: unknown, mode: 'merge' | 'replace') => call<{ applied: number }>('settings_import_apply', { doc, mode }),
   setSettings: (patch: Partial<Settings>) => call<Settings>('set_settings', { ...patch }),
   sshInfo: () => call<SshInfo>('ssh_info'),
-  termContext: (term_id: string) => call<TermContext>('term_context', { term_id }),
+  termContext: (term_id: string, token?: string) => call<TermContext>('term_context', { term_id, token }),
+  /** Give up a context lookup that is still waiting for a shell (the copy that asked was closed). */
+  termContextCancel: (token: string) => call<object>('term_context_cancel', { token }),
   monitorSample: (session_id: string, info = false, want: string[] | null = null) => call<Record<string, unknown>>('monitor_sample', want ? { session_id, info, want } : { session_id, info }),
   setServerPassword: (id: string, password: string) => call<object>('set_server_password', { id, password }),
   termOpen: (session_id: string, cols: number, rows: number) => call<TermOpened>('term_open', { session_id, cols, rows }),

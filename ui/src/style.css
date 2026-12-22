@@ -45,6 +45,7 @@ label { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; co
 .col { display: flex; flex-direction: column; gap: 8px; }
 .error { color: var(--danger); min-height: 1.2em; font-size: 13px; white-space: pre-wrap; user-select: text; }
 .warn { color: var(--warn) !important; font-size: 13px; }
+input.invalid { border-color: var(--danger) !important; }
 
 /* ---------- title bar with tabs ---------- */
 .titlebar { height: 40px; flex: none; display: flex; align-items: flex-end; background: var(--chrome); padding-left: 10px; }

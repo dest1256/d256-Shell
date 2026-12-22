@@ -213,6 +213,11 @@ pub struct ConnectArgs {
     /// A component needs the built-in client (terminal, files or monitor): only then a login with it is made at
     /// all. When every component runs through the system ssh, the session has no built-in connection.
     pub builtin_needed: bool,
+    /// Automatic chose the built-in client for the files and the monitor, and nothing else needs it: when it cannot
+    /// agree with the server, this system ssh (8.4+) carries both instead.
+    pub fallback: Option<OpenSshCtx>,
+    /// Set when that happened.
+    pub fallback_used: Arc<std::sync::atomic::AtomicBool>,
     /// Set when the login asked the user for something that is not a password (a 2FA code…).
     pub interactive: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -411,6 +416,8 @@ struct TermEntry {
     _askpass: Option<AskpassServer>,
     /// A folder with a decrypted copy of a script: removed when the terminal closes.
     cleanup: Option<PathBuf>,
+    /// When the terminal was opened: a shell that is not on the server yet is still being logged in.
+    started: std::time::Instant,
 }
 
 pub struct Hub {
@@ -420,6 +427,8 @@ pub struct Hub {
     attempts: Mutex<HashMap<String, Arc<Notify>>>,
     /// Host key info of the last "key changed" refusal per attempt (for the explicit replace action).
     changed: Mutex<HashMap<String, HostKeyInfo>>,
+    /// Tokens of context lookups that were given up (the copy was closed): see `term_context`.
+    ctx_cancelled: Mutex<std::collections::HashSet<String>>,
     sessions: Mutex<HashMap<String, Session>>,
     terms: Mutex<HashMap<String, Arc<TermEntry>>>,
     pub transfers: Arc<crate::transfers::Transfers>,
@@ -453,6 +462,7 @@ impl Hub {
             prompts: Arc::new(Prompts::default()),
             attempts: Mutex::new(HashMap::new()),
             changed: Mutex::new(HashMap::new()),
+            ctx_cancelled: Mutex::new(Default::default()),
             sessions: Mutex::new(HashMap::new()),
             terms: Mutex::new(HashMap::new()),
             transfers: Arc::new(crate::transfers::Transfers::new(handle)),
@@ -651,8 +661,30 @@ impl Hub {
         ConnectError,
     > {
         let Some(ctx) = &a.sftp_ssh else {
-            let (l, r) = SftpConnection::connect_link(params, interaction).await?;
-            return Ok((Some(l), r));
+            let tried = if std::env::var_os("D256_TEST_FAIL_BUILTIN").is_some() {
+                Err(ConnectError::Protocol(
+                    "no matching key exchange method (test)".into(),
+                ))
+            } else {
+                SftpConnection::connect_link(params, interaction).await
+            };
+            return match (tried, &a.fallback) {
+                (Ok((l, r)), _) => Ok((Some(l), r)),
+                // The built-in client could not agree with this server (algorithms, protocol): the system OpenSSH
+                // (8.4+, found) takes over the files and the monitor. A wrong password or key is not that.
+                (Err(ConnectError::Protocol(m)), Some(fb)) => {
+                    match self.ssh_login(a, fb, true).await {
+                        Ok(c) => {
+                            a.fallback_used
+                                .store(true, std::sync::atomic::Ordering::SeqCst);
+                            Ok((None, Ok(c)))
+                        }
+                        // the reason that mattered is the first one
+                        Err(_) => Err(ConnectError::Protocol(m)),
+                    }
+                }
+                (Err(e), _) => Err(e),
+            };
         };
         let mut ask_host_key = false;
         let link = if a.builtin_needed {
@@ -666,7 +698,27 @@ impl Hub {
                 skip || !SftpConnection::preflight_host_key(&params, &interaction).await?;
             None
         };
-        let t = ProcTarget {
+        let sftp = if link.is_none() {
+            // Without a built-in login the process IS the login: what it reports is a connection error.
+            self.ssh_login(a, ctx, ask_host_key).await
+        } else {
+            self.open_ssh_sftp(
+                Self::target(a),
+                ctx,
+                &a.attempt,
+                Some(&a.interactive),
+                ask_host_key,
+            )
+            .await
+        };
+        match (link, sftp) {
+            (None, Err(e)) if !matches!(e, ConnectError::SftpUnavailable(_)) => Err(e),
+            (l, r) => Ok((l, r)),
+        }
+    }
+
+    fn target(a: &ConnectArgs) -> ProcTarget<'_> {
+        ProcTarget {
             host: &a.host,
             port: a.port,
             username: &a.username,
@@ -675,22 +727,32 @@ impl Hub {
             key_data: a.key_data.as_deref(),
             password: a.password.clone().filter(|p| !p.is_empty()),
             passphrase: a.key_passphrase.clone().filter(|p| !p.is_empty()),
-        };
-        let sftp = self
-            .open_ssh_sftp(t, ctx, &a.attempt, Some(&a.interactive), ask_host_key)
-            .await;
-        // Without a built-in login the process IS the login: what it reports is a connection error.
-        let sftp = match (link.is_none(), sftp) {
-            (true, Err(ConnectError::SftpUnavailable(m))) => Err(classify_ssh_failure(
+        }
+    }
+
+    /// The login of a new session done by the system ssh alone (the file process): its failures are connection errors.
+    async fn ssh_login(
+        &self,
+        a: &ConnectArgs,
+        ctx: &OpenSshCtx,
+        ask_host_key: bool,
+    ) -> Result<SftpConnection, ConnectError> {
+        match self
+            .open_ssh_sftp(
+                Self::target(a),
+                ctx,
+                &a.attempt,
+                Some(&a.interactive),
+                ask_host_key,
+            )
+            .await
+        {
+            Err(ConnectError::SftpUnavailable(m)) => Err(classify_ssh_failure(
                 &m,
                 a.password.is_some(),
                 a.key_path.is_some() || a.key_data.is_some(),
             )),
-            (_, r) => r,
-        };
-        match (link, sftp) {
-            (None, Err(e)) if !matches!(e, ConnectError::SftpUnavailable(_)) => Err(e),
-            (l, r) => Ok((l, r)),
+            r => r,
         }
     }
 
@@ -797,8 +859,14 @@ impl Hub {
         link: Option<crate::sftp::Link>,
     ) -> Result<ConnectOk, ApiError> {
         let home = sftp.as_ref().map(|c| c.home.clone());
-        let sftp_engine = engine_name(a.sftp_ssh.is_some());
-        let monitor_ssh = a.monitor_via.is_some();
+        let fell_back = a.fallback_used.load(std::sync::atomic::Ordering::SeqCst);
+        let sftp_engine = engine_name(a.sftp_ssh.is_some() || fell_back);
+        let monitor_via = if fell_back {
+            a.fallback.clone().map(Ok)
+        } else {
+            a.monitor_via.clone()
+        };
+        let monitor_ssh = monitor_via.is_some();
         let id = new_id();
         let info = Arc::new(SessionInfo {
             server_id: a.server_id,
@@ -830,7 +898,7 @@ impl Hub {
         self.sessions.lock().expect("lock").insert(
             id.clone(),
             Session {
-                monitor_via: a.monitor_via.clone(),
+                monitor_via,
                 mon_slot: Arc::new(Mutex::new(None)),
                 sftp_engine,
                 sftp,
@@ -1406,6 +1474,7 @@ impl Hub {
                 ssh_session: session_id.to_string(),
                 _askpass: server,
                 cleanup: key_dir.0.take(),
+                started: std::time::Instant::now(),
             }),
         );
         Ok(term_id)
@@ -1453,6 +1522,7 @@ impl Hub {
                 ssh_session: session_id.to_string(),
                 _askpass: None,
                 cleanup: None,
+                started: std::time::Instant::now(),
             }),
         );
         Ok(term_id)
@@ -1486,6 +1556,7 @@ impl Hub {
                 ssh_session: String::new(),
                 _askpass: None,
                 cleanup,
+                started: std::time::Instant::now(),
             }),
         );
         Ok(term_id)
@@ -1618,7 +1689,52 @@ impl Hub {
     }
 
     /// What the terminal's shell is doing (folder, foreground program, virtualenv), read from `/proc` over SFTP.
-    pub fn term_context(&self, term_id: &str) -> Result<Value, ApiError> {
+    /// What the shell of a terminal is doing. A terminal that was opened a moment ago may still be logging in (the
+    /// shell is not on the server yet, or its port is not known yet): that is waited for, for a few seconds, instead
+    /// of answering “not found” to a user who pressed Duplicate right after opening the tab.
+    ///
+    /// `token` names the lookup: [`Hub::term_context_cancel`] with it ends the wait at once (the copy that asked for it
+    /// was closed). A source terminal that is closed ends it too (the terminal is gone: an error).
+    pub fn term_context(&self, term_id: &str, token: Option<&str>) -> Result<Value, ApiError> {
+        let t = self.term(term_id)?;
+        let begin = std::time::Instant::now();
+        loop {
+            if let Some(tok) = token {
+                if self.ctx_cancelled.lock().expect("lock").remove(tok) {
+                    return Ok(json!({ "found": false, "reason": "cancelled", "cancelled": true }));
+                }
+            }
+            let v = if std::env::var_os("D256_TEST_CONTEXT_NEVER").is_some() {
+                self.term(term_id)?; // a closed terminal ends the wait
+
+                json!({ "found": false, "reason": "The shell of this terminal was not found on the server (no SSH_CONNECTION/SSH_CLIENT or LC_D256_TERM in the process environment)." })
+            } else {
+                self.term_context_once(term_id)?
+            };
+            let waiting = v["found"] == false
+                && v["reason"].as_str().is_some_and(|r| {
+                    r.contains("was not found on the server") || r.contains("connection port")
+                });
+            if !waiting
+                || t.started.elapsed() > Duration::from_secs(30)
+                || begin.elapsed() > Duration::from_secs(10)
+            {
+                return Ok(v);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// Give up a lookup that is waiting (see `term_context`).
+    pub fn term_context_cancel(&self, token: &str) {
+        let mut g = self.ctx_cancelled.lock().expect("lock");
+        if g.len() > 64 {
+            g.clear();
+        }
+        g.insert(token.to_owned());
+    }
+
+    fn term_context_once(&self, term_id: &str) -> Result<Value, ApiError> {
         let t = self.term(term_id)?;
         if let Backend::Builtin(b) = &t.session {
             // the shell runs on the server: it is found by the variable that was sent before it started. Without SFTP,

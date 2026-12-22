@@ -968,7 +968,6 @@ const catalog: Record<string, string> = {
   "The monitor could not start ssh: {0}. Choose the built-in client for the monitor if the server asks for a code.": "监控无法启动 ssh：{0}。如果服务器要求验证码，请为监控选择内置客户端。",
   "Automatic: the built-in client. System OpenSSH starts its own ssh process for the files.": "自动：内置客户端。系统 OpenSSH 会为文件启动独立的 ssh 进程。",
   "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自动：内置客户端。系统 OpenSSH 为监控保持一个长期运行的 ssh 进程；它从不提问。",
-  "Arbitrary OpenSSH arguments": "任意 OpenSSH 参数",
   "One login for the system ssh of a session": "会话的系统 ssh 共用一次登录",
   "Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.": "Linux 和 macOS：会话的文件和监控共用系统 ssh 的一次登录（ControlMaster），因此密码或验证码只需输入一次。终端始终自行登录。",
   "Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).": "添加到程序的每个 ssh 进程中，位于服务器参数之前（检查规则相同：允许 -o、-J、-i、-L …；不允许 -F、-E、-S …）。",
@@ -980,5 +979,7 @@ const catalog: Record<string, string> = {
   "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH starts its own ssh process for the files.": "自动：如果找到系统 OpenSSH 8.4 或更高版本就使用它，否则使用内置客户端。OpenSSH 会为文件启动独立的 ssh 进程。",
   "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions.": "自动：如果找到系统 OpenSSH 8.4 或更高版本就使用它，否则使用内置客户端。OpenSSH 为监控保持一个长期运行的 ssh 进程；它从不提问。",
   "Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.": "文件与监控：“自动”在找到系统 OpenSSH 8.4 或更高版本时使用它（Git for Windows 的 ssh 不会被自动选用），否则使用内置客户端；曾要求验证码的服务器使用内置客户端。OpenSSH 会为文件启动独立的 ssh 进程，并为监控启动一个长期运行且从不提问的进程。当“自动”选择了内置客户端时，标签页徽章的提示会说明原因。",
+  "Additional OpenSSH arguments (for all servers)": "附加 OpenSSH 参数（适用于所有服务器）",
+  "Additional OpenSSH arguments (for all servers): {0}": "附加 OpenSSH 参数（适用于所有服务器）：{0}",
 };
 export default catalog;

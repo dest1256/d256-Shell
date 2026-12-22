@@ -284,6 +284,7 @@ impl Service {
                 .clamp(1, 1000) as u16
         };
         let plan = self.plan_engines(self.hub.session_server_id(sid).as_deref());
+        self.ensure_args_valid(&plan)?;
         let (engine, program, mode, version_raw) = match (plan.terminal, plan.ssh) {
             (Engine::Builtin, _) => (
                 Engine::Builtin,
@@ -609,6 +610,9 @@ impl Service {
             "settings_import_preview" => self.settings_import_preview(&params),
             "settings_import_apply" => self.settings_import_apply(&params),
             "ssh_info" => Ok(self.ssh_info()),
+            "ssh_args_check" => {
+                Ok(json!({ "error": engines::check_ssh_args(&p("value").unwrap_or_default()) }))
+            }
             "engines_for" => Ok(self.engines_json(params.get("server_id").and_then(Value::as_str))),
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
@@ -709,7 +713,13 @@ impl Service {
             }
             "list_dir" => self.hub.list_dir(&need("session_id")?, p("path")),
             "fs" => self.hub.fs_op(&need("session_id")?, &need("op")?, &params),
-            "term_context" => self.hub.term_context(&need("term_id")?),
+            "term_context" => self
+                .hub
+                .term_context(&need("term_id")?, p("token").as_deref()),
+            "term_context_cancel" => {
+                self.hub.term_context_cancel(&need("token")?);
+                Ok(json!({}))
+            }
             "monitor_sample" => {
                 let info = params.get("info").and_then(Value::as_bool).unwrap_or(false);
                 // the parts on screen (cpu, mem, load, uptime, net, disks); without the list: everything
@@ -1025,10 +1035,13 @@ impl Service {
                 _ => Vec::new(),
             };
         let plan = self.plan_engines(server_id.as_deref());
+        self.ensure_args_valid(&plan)?;
         let (sftp_ssh, monitor_via) = self.component_ctx(&plan)?;
         let interactive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ok = self.hub.connect(ConnectArgs {
             builtin_needed: plan.builtin_needed(),
+            fallback: self.fallback_ctx(&plan),
+            fallback_used: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             interactive: interactive.clone(),
             sftp_ssh,
             monitor_via,

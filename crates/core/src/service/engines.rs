@@ -15,6 +15,10 @@ pub(super) struct Plan {
     pub notes: Vec<String>,
     pub ssh: Result<(PathBuf, ssh::SshVersion), ApiError>,
     pub extra: String,
+    /// The saved “additional arguments” do not pass the check (a hand-edited file): connecting is refused with this.
+    pub extra_error: Option<String>,
+    /// The system ssh that takes over the files and the monitor when the built-in client cannot agree with the server.
+    pub fallback: Option<(PathBuf, ssh::SshVersion)>,
 }
 
 impl Plan {
@@ -30,6 +34,7 @@ pub(super) fn resolve(
     is_terminal: bool,
     ssh: &Result<(PathBuf, ssh::SshVersion), ApiError>,
     asks_for_code: bool,
+    shared_login: bool,
 ) -> (Engine, Option<String>) {
     match (want, ssh) {
         ("builtin", _) => (Engine::Builtin, None),
@@ -58,6 +63,12 @@ pub(super) fn resolve(
                     Some("This server asks for a code: one login is enough.".into()),
                 );
             }
+            // Separate ssh processes for the files and the monitor cost a login each; they are Automatic's choice only
+            // when they can share one (Linux and macOS, the setting is on). Otherwise the built-in client does both on
+            // the one login it has anyway (and the system ssh still takes over when it cannot agree with the server).
+            if !shared_login {
+                return (Engine::Builtin, None);
+            }
             (Engine::OpenSsh, None)
         }
     }
@@ -67,11 +78,12 @@ impl Service {
     pub(super) fn plan_engines(&self, server_id: Option<&str>) -> Plan {
         let ssh = self.resolve_ssh();
         let hinted = server_id.is_some_and(|id| self.asks_for_code(id));
+        let shared_login = self.multiplex_dir().is_some();
         let want = |k: &str| self.engine_for(k, server_id);
         let (w_files, w_mon) = (want("sftp_engine"), want("monitor_engine"));
-        let (terminal, n1) = resolve(&want("terminal_engine"), true, &ssh, false);
-        let (mut files, n2) = resolve(&w_files, false, &ssh, hinted);
-        let (mut monitor, n3) = resolve(&w_mon, false, &ssh, hinted);
+        let (terminal, n1) = resolve(&want("terminal_engine"), true, &ssh, false, shared_login);
+        let (mut files, n2) = resolve(&w_files, false, &ssh, hinted, shared_login);
+        let (mut monitor, n3) = resolve(&w_mon, false, &ssh, hinted, shared_login);
         // Automatic never makes a second login: when a part needs the built-in client anyway, the files and the
         // monitor ride on that connection.
         if [terminal, files, monitor].contains(&Engine::Builtin) {
@@ -82,6 +94,21 @@ impl Service {
                 monitor = Engine::Builtin;
             }
         }
+        let extra = self.global_ssh_args();
+        // the fallback exists only while Automatic alone chose the built-in client and nothing needs it otherwise
+        let fallback = match &ssh {
+            Ok((p, v))
+                if terminal == Engine::OpenSsh
+                    && w_files == "auto"
+                    && w_mon == "auto"
+                    && files == Engine::Builtin
+                    && v.supports_askpass_force()
+                    && !ssh::is_msys_ssh(p) =>
+            {
+                Some((p.clone(), v.clone()))
+            }
+            _ => None,
+        };
         let mut notes: Vec<String> = [n1, n2, n3].into_iter().flatten().collect();
         notes.sort();
         notes.dedup();
@@ -91,8 +118,17 @@ impl Service {
             monitor,
             notes,
             ssh,
-            extra: self.global_ssh_args(),
+            extra: extra.clone().unwrap_or_default(),
+            extra_error: extra.err(),
+            fallback,
         }
+    }
+
+    /// The system ssh that takes over when the built-in client cannot agree with a server.
+    pub(super) fn fallback_ctx(&self, plan: &Plan) -> Option<OpenSshCtx> {
+        plan.fallback
+            .as_ref()
+            .map(|(p, v)| self.openssh_ctx(p, v, &plan.extra))
     }
 
     /// The system ssh as the files and the monitor need it.
@@ -137,16 +173,16 @@ impl Service {
 
     /// The setting “arbitrary OpenSSH arguments” (general only); a value that does not pass the same check as the
     /// per-server arguments is ignored.
-    pub(super) fn global_ssh_args(&self) -> String {
+    pub(super) fn global_ssh_args(&self) -> Result<String, String> {
         let mut st = self.layers();
         st.reload();
         let v = st
             .get("ssh_args", &Ctx::default())
             .and_then(|r| r.value.as_str().map(str::to_owned))
             .unwrap_or_default();
-        match crate::terminal::args::validate_extra(&v) {
-            Ok(_) => v,
-            Err(_) => String::new(),
+        match check_ssh_args(&v) {
+            None => Ok(v),
+            Some(m) => Err(m),
         }
     }
 
@@ -194,6 +230,14 @@ impl Service {
         );
     }
 
+    /// The connection is refused while the saved general arguments are invalid.
+    pub(super) fn ensure_args_valid(&self, plan: &Plan) -> Result<(), ApiError> {
+        match &plan.extra_error {
+            Some(m) => Err(ApiError::new("invalid_args", m.clone())),
+            None => Ok(()),
+        }
+    }
+
     /// For tests and the Settings screen: what Automatic decides for a server.
     pub(super) fn engines_json(&self, server_id: Option<&str>) -> Value {
         let p = self.plan_engines(server_id);
@@ -202,6 +246,13 @@ impl Service {
             "notes": p.notes,
         })
     }
+}
+
+/// `None`: the arguments are allowed; otherwise what is wrong (the text of the field's error).
+pub(super) fn check_ssh_args(value: &str) -> Option<String> {
+    crate::terminal::args::validate_extra(value)
+        .err()
+        .map(|e| format!("Additional OpenSSH arguments (for all servers): {}", e.0))
 }
 
 fn read_hints(path: &std::path::Path) -> Vec<String> {
@@ -262,30 +313,36 @@ mod tests {
     #[test]
     fn automatic_takes_openssh_only_where_it_can_do_the_job() {
         let new = v("OpenSSH_9.6", 9, 6);
-        assert_eq!(resolve("auto", false, &new, false).0, Engine::OpenSsh);
-        assert_eq!(resolve("auto", true, &new, false).0, Engine::OpenSsh);
+        assert_eq!(resolve("auto", false, &new, false, true).0, Engine::OpenSsh);
+        assert_eq!(resolve("auto", true, &new, false, true).0, Engine::OpenSsh);
         // older than 8.4: files and monitor use the built-in client, with a reason; the terminal still works
         let old = v("OpenSSH_for_Windows_8.1p1", 8, 1);
-        let (e, note) = resolve("auto", false, &old, false);
+        let (e, note) = resolve("auto", false, &old, false, true);
         assert_eq!(e, Engine::Builtin);
         assert!(note.unwrap().contains("older than 8.4"));
-        assert_eq!(resolve("auto", true, &old, false).0, Engine::OpenSsh);
+        assert_eq!(resolve("auto", true, &old, false, true).0, Engine::OpenSsh);
         // a server that asks for a code
-        let (e, note) = resolve("auto", false, &new, true);
+        let (e, note) = resolve("auto", false, &new, true, true);
         assert_eq!(e, Engine::Builtin);
         assert!(note.is_some());
-        assert_eq!(resolve("auto", true, &new, true).0, Engine::OpenSsh);
+        assert_eq!(resolve("auto", true, &new, true, true).0, Engine::OpenSsh);
         // no ssh at all
         let none: Result<(PathBuf, ssh::SshVersion), ApiError> =
             Err(ApiError::new("ssh_not_found", "x"));
-        assert_eq!(resolve("auto", true, &none, false).0, Engine::Builtin);
+        assert_eq!(resolve("auto", true, &none, false, true).0, Engine::Builtin);
         assert_eq!(
-            resolve("auto", false, &none, false),
+            resolve("auto", false, &none, false, true),
             (Engine::Builtin, None)
         );
         // what the user names is used as it is
-        assert_eq!(resolve("openssh", false, &old, true).0, Engine::OpenSsh);
-        assert_eq!(resolve("builtin", true, &new, false).0, Engine::Builtin);
+        assert_eq!(
+            resolve("openssh", false, &old, true, true).0,
+            Engine::OpenSsh
+        );
+        assert_eq!(
+            resolve("builtin", true, &new, false, true).0,
+            Engine::Builtin
+        );
     }
 
     #[test]
@@ -299,11 +356,14 @@ mod tests {
             },
         ));
         for terminal in [true, false] {
-            let (e, note) = resolve("auto", terminal, &git, false);
+            let (e, note) = resolve("auto", terminal, &git, false, true);
             assert_eq!(e, Engine::Builtin);
             assert!(note.unwrap().contains("Git"));
         }
-        assert_eq!(resolve("openssh", true, &git, false).0, Engine::OpenSsh);
+        assert_eq!(
+            resolve("openssh", true, &git, false, true).0,
+            Engine::OpenSsh
+        );
         assert!(ssh::is_msys_ssh(std::path::Path::new(
             "C:\\msys64\\usr\\bin\\ssh.exe"
         )));
@@ -313,5 +373,37 @@ mod tests {
         assert!(!ssh::is_msys_ssh(std::path::Path::new(
             "D:\\app\\data\\OpenSSH\\ssh.exe"
         )));
+    }
+
+    #[test]
+    fn files_and_monitor_use_openssh_only_when_the_processes_can_share_one_login() {
+        let new = v("OpenSSH_9.6", 9, 6);
+        // Linux / macOS with “One login” on: the system ssh (shared login)
+        assert_eq!(resolve("auto", false, &new, false, true).0, Engine::OpenSsh);
+        // Windows (no connection sharing) or the setting off: the built-in client, one login, no note needed
+        assert_eq!(
+            resolve("auto", false, &new, false, false),
+            (Engine::Builtin, None)
+        );
+        // the terminal is not affected: it has its own login either way
+        assert_eq!(resolve("auto", true, &new, false, false).0, Engine::OpenSsh);
+        // what the user names is used as it is
+        assert_eq!(
+            resolve("openssh", false, &new, false, false).0,
+            Engine::OpenSsh
+        );
+    }
+
+    #[test]
+    fn the_general_arguments_are_checked_like_the_ones_of_a_server_and_the_reason_is_named() {
+        assert_eq!(check_ssh_args(""), None);
+        assert_eq!(check_ssh_args("-o Compression=yes -J jump.example"), None);
+        for bad in ["-F /etc/x", "-E log", "-o", "-o ProxyCommand=x -F y"] {
+            let m = check_ssh_args(bad).unwrap_or_else(|| panic!("{bad} must be refused"));
+            assert!(
+                m.starts_with("Additional OpenSSH arguments (for all servers): "),
+                "{m}"
+            );
+        }
     }
 }

@@ -337,6 +337,12 @@ impl Service {
         let reg = Registry::standard();
         let mut rest = Map::new();
         let mut v2: Vec<(&str, Value)> = Vec::new();
+        // the arguments for every ssh process are checked at once and refused with the reason, never dropped silently
+        if let Some(v) = patch.get("ssh_args").and_then(Value::as_str) {
+            if let Some(m) = super::engines::check_ssh_args(v) {
+                return Err(ApiError::new("invalid", m));
+            }
+        }
         for (k, val) in patch.as_object().into_iter().flatten() {
             match reg.get(k) {
                 Some(d) if d.store == Store::V2 => v2.push((d.key, val.clone())),

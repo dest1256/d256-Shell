@@ -100,6 +100,8 @@ export class TerminalView {
   private startedAt = 0;
   private lastOutput = 0;
   private typedByUser = false;
+  /** The last line the user submitted (to tell a full-screen program before the server says anything). */
+  private lastCmd = '';
   /** Time of the last real key press or paste (see `onInput`). */
   private lastUserInput = -1000;
   /** Last virtualenv activation typed in this terminal (heuristic for an idle shell, see `track`). */
@@ -392,6 +394,7 @@ export class TerminalView {
     }
     for (const ch of d) {
       if (ch === '\r' || ch === '\n') {
+        if (this.line.trim()) this.lastCmd = this.line.trim();
         if (!this.lineDirty) this.noteEnvCommands(this.line.trim());
         this.line = '';
         this.lineDirty = false;
@@ -416,6 +419,40 @@ export class TerminalView {
         this.envCommands = lastCd && !seg.startsWith('conda') ? [lastCd, seg] : [seg];
       } else if (/^(deactivate|(conda|mamba|micromamba)\s+deactivate)\s*$/.test(seg)) this.envCommands = [];
     }
+  }
+
+  get lastCommand(): string {
+    return this.lastCmd;
+  }
+  /** A full-screen program (an alternate screen) is showing. */
+  get inAltScreen(): boolean {
+    return this.term.buffer.active.type === 'alternate';
+  }
+  /** The user typed in this terminal (as opposed to answers of the terminal to the shell's queries). */
+  get typedSomething(): boolean {
+    return this.typedByUser;
+  }
+  get isDisposed(): boolean {
+    return this.disposed;
+  }
+
+  /** Wait until the shell of this terminal has shown its first output and then been quiet for a moment (what the user
+   * typed while it was starting has run by then). Never longer than `maxMs`. */
+  async settled(maxMs = 12_000): Promise<void> {
+    const t0 = Date.now();
+    while (!this.disposed && Date.now() - t0 < maxMs && (this.lastOutput === 0 || Date.now() - this.lastOutput < 500)) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  /** Commands for the new shell of a copy, found later than the copy was opened. Ignored (false) when the user already
+   * typed in it, it closed or ended: what the user does wins. */
+  setStartup(lines: string[], env: string[]): boolean {
+    if (this.typedByUser || this.exited || this.disposed) return false;
+    this.envCommands = env;
+    this.startup = lines;
+    if (lines.length && this.termId) this.armStartup();
+    return true;
   }
 
   /** Type the startup lines once the new shell has finished printing its banner and prompt. */

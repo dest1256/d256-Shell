@@ -1686,7 +1686,7 @@ fn a_server_that_asked_for_a_code_gets_the_built_in_client_for_files_and_monitor
     // Automatic everywhere
     svc.call(
         "set_settings",
-        json!({"sftp_engine": "auto", "monitor_engine": "auto"}),
+        json!({"sftp_engine": "auto", "monitor_engine": "auto", "ssh_multiplex": true}),
     )
     .unwrap();
     let sid = add_server(&svc, "sshd-2fa", PASS);
@@ -1737,21 +1737,39 @@ fn the_general_ssh_arguments_reach_every_process_and_bad_ones_are_ignored() {
     );
     svc.call("disconnect", json!({"session_id": session}))
         .unwrap();
-    // an option the per-server check refuses (-F: another config file) is refused here too
-    svc.call(
-        "set_settings",
-        json!({"ssh_args": "-F /etc/d256-test-config"}),
-    )
-    .unwrap();
-    let sid2 = add_server(&svc, "sshd-password", PASS);
-    let session2 = connect(&svc, &sid2, |_| None);
-    let out = std::process::Command::new("sh")
-        .args(["-c", "ps -eo args | grep 'ssh .*-s .*sftp' | grep -v grep"])
-        .output()
+    // an option the per-server check refuses (-F: another config file) is refused here too, with the reason: not
+    // saved, not dropped silently
+    let e = svc
+        .call(
+            "set_settings",
+            json!({"ssh_args": "-F /etc/d256-test-config"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "invalid", "{e:?}");
+    assert!(
+        e.message
+            .starts_with("Additional OpenSSH arguments (for all servers): "),
+        "{e:?}"
+    );
+    let chk = svc
+        .call("ssh_args_check", json!({"value": "-F /etc/x"}))
         .unwrap();
-    assert!(!String::from_utf8_lossy(&out.stdout).contains("d256-test-config"));
-    svc.call("disconnect", json!({"session_id": session2}))
-        .unwrap();
+    assert!(
+        chk["error"]
+            .as_str()
+            .unwrap()
+            .contains("Additional OpenSSH arguments"),
+        "{chk}"
+    );
+    assert!(svc
+        .call("ssh_args_check", json!({"value": "-o Compression=yes"}))
+        .unwrap()["error"]
+        .is_null());
+    // what was saved before stays
+    assert_eq!(
+        svc.call("get_settings", json!({})).unwrap()["ssh_args"],
+        "-o Compression=yes -o ServerAliveInterval=7"
+    );
 }
 
 #[test]
@@ -1869,4 +1887,122 @@ fn someone_elses_key_is_a_key_rejected_error_when_everything_runs_on_openssh() {
     }
     let e = h.join().unwrap().unwrap_err();
     assert_eq!(e.code, "key_rejected", "{e:?}");
+}
+
+#[test]
+fn automatic_gives_files_and_monitor_to_openssh_only_with_a_shared_login() {
+    need_servers!();
+    let svc = osh_service(
+        "td13",
+        json!({"sftp_engine": "auto", "monitor_engine": "auto"}),
+    );
+    let sid = add_server(&svc, "sshd-password", PASS);
+    // “One login” off (the case of Windows, where connection sharing does not exist): the built-in client
+    svc.call("set_settings", json!({"ssh_multiplex": false}))
+        .unwrap();
+    let e = svc.call("engines_for", json!({"server_id": sid})).unwrap();
+    assert_eq!(
+        (
+            e["terminal"].as_str(),
+            e["files"].as_str(),
+            e["monitor"].as_str()
+        ),
+        (Some("openssh"), Some("builtin"), Some("builtin")),
+        "{e}"
+    );
+    let r = connect_full(&svc, &sid, |_| None);
+    assert_eq!(
+        (r["sftp_engine"].as_str(), r["monitor_engine"].as_str()),
+        (Some("builtin"), Some("builtin")),
+        "{r}"
+    );
+    // on (Linux, macOS): the system ssh
+    svc.call("set_settings", json!({"ssh_multiplex": true}))
+        .unwrap();
+    let e = svc.call("engines_for", json!({"server_id": sid})).unwrap();
+    assert_eq!(
+        (e["files"].as_str(), e["monitor"].as_str()),
+        (Some("openssh"), Some("openssh")),
+        "{e}"
+    );
+}
+
+#[test]
+fn the_system_ssh_takes_over_when_the_built_in_client_cannot_agree_with_the_server() {
+    need_servers!();
+    std::env::set_var("D256_TEST_FAIL_BUILTIN", "1");
+    // Automatic everywhere, no shared login: the built-in client is tried first (and “fails” by the test switch)
+    let svc = osh_service(
+        "td14",
+        json!({"sftp_engine": "auto", "monitor_engine": "auto", "terminal_engine": "auto", "ssh_multiplex": false}),
+    );
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let r = connect_full(&svc, &sid, |p| panic!("unexpected question: {p}"));
+    let session = r["session_id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (r["sftp_engine"].as_str(), r["monitor_engine"].as_str()),
+        (Some("openssh"), Some("openssh")),
+        "{r}"
+    );
+    svc.call(
+        "list_dir",
+        json!({"session_id": session, "path": r["home"]}),
+    )
+    .unwrap();
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+    // a terminal the user named built-in needs the connection that failed: no fallback, the first error is reported
+    let svc2 = osh_service(
+        "td14b",
+        json!({"sftp_engine": "auto", "monitor_engine": "auto", "terminal_engine": "builtin"}),
+    );
+    let sid2 = add_server(&svc2, "sshd-password", PASS);
+    let e = svc2
+        .call(
+            "connect",
+            json!({"server_id": sid2, "attempt": "att-td14b"}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "protocol", "{e:?}");
+    std::env::remove_var("D256_TEST_FAIL_BUILTIN");
+}
+
+#[test]
+fn the_wait_for_the_context_ends_at_once_when_the_copy_is_closed_or_the_source_terminal_is_gone() {
+    need_servers!();
+    std::env::set_var("D256_TEST_CONTEXT_NEVER", "1");
+    let svc = builtin_service("tb-wait");
+    let t = builtin_login(&svc, "sshd-password", PASS);
+    // nobody cancels: the lookup waits (here: the whole 10 s of the limit are not needed to see that it does wait)
+    let (svc2, id) = (svc.clone(), t.id.clone());
+    let start = std::time::Instant::now();
+    let h = std::thread::spawn(move || {
+        svc2.call("term_context", json!({"term_id": id, "token": "tok-1"}))
+    });
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(
+        !h.is_finished(),
+        "the lookup must wait while the shell is not found"
+    );
+    // the copy was closed: the wait ends promptly and quietly
+    svc.call("term_context_cancel", json!({"token": "tok-1"}))
+        .unwrap();
+    let r = h.join().unwrap().unwrap();
+    assert_eq!(r["found"], false, "{r}");
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "ended in {:?}",
+        start.elapsed()
+    );
+    // the source terminal is closed: an error, not a long wait
+    let (svc3, id3) = (svc.clone(), t.id.clone());
+    let h = std::thread::spawn(move || {
+        svc3.call("term_context", json!({"term_id": id3, "token": "tok-2"}))
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    svc.call("term_close", json!({"term_id": t.id})).unwrap();
+    let t1 = std::time::Instant::now();
+    assert!(h.join().unwrap().is_err());
+    assert!(t1.elapsed() < Duration::from_secs(3));
+    std::env::remove_var("D256_TEST_CONTEXT_NEVER");
 }

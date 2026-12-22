@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { Bridge, startBridge } from '../fixtures';
-import { acceptHostKey, addServer, connectFirst, createVault, PASS, row } from '../helpers';
+import { acceptHostKey, addServer, connectFirst, createVault, PASS, row, serverFile } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -126,31 +126,37 @@ test('duplication: view only and the remembered do not ask again choice', async 
   await page.getByTestId('terminal').click();
   await page.keyboard.press('Control+Shift+d');
   await expect(page.getByTestId('clone-dialog')).toHaveCount(0);
-  await expect(page.getByTestId('terminal-copy-3')).toBeAttached({ timeout: 15_000 }); // the context is read first, then the copy opens
+  await expect(page.getByTestId('terminal-copy-3')).toBeAttached({ timeout: 15_000 }); // the copy opens at once, the commands arrive later
   await expect.poll(() => text(page, 'terminal-copy-3'), { timeout: 30_000 }).toMatch(/cd \/usr/);
   await expect(page.locator('[data-testid^="pane-dup"]')).toHaveCount(3);
 });
 
+const PROFILE = '/home/tester/.profile';
+const cleanProfile = async () => {
+  const cur = (await serverFile(bridge.url, PROFILE)).text;
+  const clean = cur.split('\n').filter((l) => !l.includes('6n')).join('\n');
+  if (clean !== cur) await serverFile(bridge.url, PROFILE, clean);
+};
+
 test('duplication: the terminal answers to shell queries (as with BusyBox ash) do not cancel running the commands', async ({ page }) => {
   await open(page);
-  const term = page.getByTestId('terminal');
-  await term.click();
-  // the login shell asks the terminal for the cursor position (ESC[6n), xterm answers through onData
-  await page.keyboard.type('cp ~/.profile /tmp/.profile.bak && cd /usr');
-  await page.keyboard.press('Enter');
-  await page.keyboard.type(String.raw`echo "printf '\033[6n'" >> ~/.profile`);
-  await page.keyboard.press('Enter');
+  await cleanProfile(); // runs do not influence each other
   try {
+    const term = page.getByTestId('terminal');
+    await term.click();
+    // the login shell asks the terminal for the cursor position (ESC[6n), xterm answers through onData
+    await page.keyboard.type('cd /usr');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(String.raw`echo "printf '\033[6n'" >> ~/.profile`);
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(300);
     await page.keyboard.press('Control+Shift+d');
     await expect(page.getByTestId('clone-dialog')).toBeVisible();
     await page.getByTestId('clone-ok').click();
     // the commands are typed in the copy anyway (not lost because the user typed something)
     await expect.poll(() => text(page, 'terminal-copy'), { timeout: 30_000 }).toMatch(/new shell[\s\S]*cd \/usr/);
   } finally {
-    await term.click();
-    await page.keyboard.type('cp /tmp/.profile.bak ~/.profile');
-    await page.keyboard.press('Enter');
-    await page.waitForTimeout(300);
+    await cleanProfile();
   }
 });
 
@@ -161,7 +167,9 @@ test('duplication: the earlier output is not shown on top for full-screen progra
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   await page.keyboard.press('Control+Shift+d');
-  await expect(page.getByTestId('clone-prefill')).toBeChecked(); // sleep: an ordinary program, we show the output
+  // sleep: an ordinary program, the copy shows the earlier output (it opens before the dialog)
+  await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 15_000 });
+  await expect.poll(() => text(page, 'terminal-copy')).toContain('OLD-OUTPUT-MARK');
   await page.getByTestId('clone-cancel').click();
   // a full-screen program (imitated by its name): top
   await page.getByTestId('terminal').click();
@@ -170,11 +178,55 @@ test('duplication: the earlier output is not shown on top for full-screen progra
   await page.keyboard.press('Enter');
   await page.waitForTimeout(500);
   await page.keyboard.press('Control+Shift+d');
-  await expect(page.getByTestId('clone-prefill')).not.toBeChecked();
+  await expect(page.getByTestId('terminal-copy-2')).toBeAttached({ timeout: 15_000 });
   await page.getByTestId('clone-ok').click();
-  await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 15_000 });
   await page.waitForTimeout(1500);
-  expect(await text(page, 'terminal-copy')).not.toContain('OLD-OUTPUT-MARK');
+  expect(await text(page, 'terminal-copy-2')).not.toContain('OLD-OUTPUT-MARK');
+});
+
+test('duplication right after opening the terminal: the copy opens at once, the commands come later', async ({ page }) => {
+  await open(page);
+  const t0 = Date.now();
+  await page.keyboard.press('Control+Shift+d');
+  await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 5_000 });
+  expect(Date.now() - t0).toBeLessThan(5_000);
+  // no errors, the copy is a working shell
+  await page.getByTestId('terminal-copy').click();
+  await page.keyboard.type('echo COPY-ALIVE-$((20+22))');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => text(page, 'terminal-copy'), { timeout: 30_000 }).toContain('COPY-ALIVE-42');
+});
+
+test('duplication: the commands are not inserted when the user already typed in the copy', async ({ page }) => {
+  await open(page);
+  await page.getByTestId('terminal').click();
+  await page.keyboard.type('cd /usr');
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Control+Shift+d');
+  await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 5_000 });
+  await page.getByTestId('terminal-copy').click();
+  await page.keyboard.type('echo MINE-$((1+1))');
+  await page.keyboard.press('Enter');
+  const dlg = page.getByTestId('clone-dialog');
+  if (await dlg.isVisible().catch(() => false)) await page.getByTestId('clone-ok').click();
+  await expect.poll(() => text(page, 'terminal-copy'), { timeout: 30_000 }).toContain('MINE-2');
+  await page.waitForTimeout(3000);
+  expect(await text(page, 'terminal-copy')).not.toMatch(/new shell[\s\S]*cd \/usr/);
+});
+
+test('duplication: closing the copy while the context is awaited ends quietly', async ({ page }) => {
+  await open(page);
+  await page.keyboard.press('Control+Shift+d');
+  await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 5_000 });
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.getByTestId('terminal-copy').click();
+  await page.getByTestId('pane-close-dup:1').click();
+  await page.getByTestId('confirm-ok').click();
+  await page.waitForTimeout(2500);
+  await expect(page.getByTestId('clone-dialog')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });
 
 test('duplication after su: the copy logs in as the same user and repeats the environment', async ({ page }) => {

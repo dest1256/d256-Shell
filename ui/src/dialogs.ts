@@ -245,6 +245,19 @@ export async function settingsDialog(): Promise<void> {
   muxOn.checked = cur.ssh_multiplex;
   const sshArgs = text('set-ssh-args', cur.ssh_args);
   sshArgs.placeholder = '-o Compression=yes';
+  // the check is the backend's (the same as for the arguments of a server); the error stays at the field and Save waits
+  const sshArgsErr = h('p', { class: 'warn', 'data-testid': 'set-ssh-args-error', hidden: true });
+  let sshArgsBad = false;
+  const checkArgs = async (): Promise<boolean> => {
+    const r = await api.sshArgsCheck(sshArgs.value.trim()).catch(() => ({ error: null }));
+    sshArgsBad = !!r.error;
+    sshArgsErr.textContent = r.error ? tm(r.error) : '';
+    sshArgsErr.hidden = !r.error;
+    sshArgs.classList.toggle('invalid', !!r.error);
+    sshArgs.setAttribute('aria-invalid', r.error ? 'true' : 'false');
+    return !r.error;
+  };
+  sshArgs.addEventListener('input', () => void checkArgs());
   // appearance: the cards set these (the program theme is previewed at once, a cancel puts the saved one back)
   let pickedScheme = cur.scheme;
   let pickedTheme = cur.app_theme;
@@ -399,6 +412,12 @@ export async function settingsDialog(): Promise<void> {
         'data-testid': 'settings-dialog',
         onsubmit: async (e) => {
           e.preventDefault();
+          // an argument that is not allowed is shown at its field; nothing is saved until it is fixed
+          if (!(await checkArgs())) {
+            show('security');
+            sshArgs.focus();
+            return;
+          }
           try {
             const patch: Partial<Settings> = {
               ssh_path: sshPath.value.trim(),
@@ -523,7 +542,8 @@ export async function settingsDialog(): Promise<void> {
         h('p', { class: 'muted small' }, t('Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
         h('label', { class: 'check' }, muxOn, ' ' + t('One login for the system ssh of a session')),
         h('p', { class: 'muted small' }, t('Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
-        field(t('Arbitrary OpenSSH arguments'), sshArgs),
+        field(t('Additional OpenSSH arguments (for all servers)'), sshArgs),
+        sshArgsErr,
         h('p', { class: 'muted small' }, t('Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).')),
         h('h4', {}, t('System ssh')),
         h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),

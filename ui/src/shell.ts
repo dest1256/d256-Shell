@@ -1,5 +1,5 @@
 // Main window layout (MobaXterm-like): toolbar, left rail + sessions sidebar, tabbed work area, status bar.
-import { prepareClone } from './clone';
+import { watchClone, wantsPrefill } from './clone';
 import { PaneSet } from './panes';
 import { api, ApiError, Connected, inTauri, ScriptItem, ServerView, ShellProfile } from './api';
 import { iconFor, iconKey, pickIcon } from './iconkit';
@@ -604,16 +604,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       sideSplit.style.display = on ? '' : 'none';
     }
     tab.duplicate = async () => {
+      // The copy opens at once. What to type into it is found out in the background (`watchClone`) and typed when
+      // known, unless the user has started typing in the copy by then.
       const src = source;
-      let plan: Awaited<ReturnType<typeof prepareClone>>;
-      try {
-        plan = await prepareClone(src);
-      } catch (e) {
-        // never fail silently: open the copy without commands and say why
-        toast(t('Copy without commands: {0}', e instanceof Error ? e.message : String(e)));
-        plan = { prefill: src.snapshot(), startup: [], env: src.envCommands };
-      }
-      if (!plan) return;
+      const prefill = wantsPrefill(src) ? src.snapshot() : '';
       const hhmm = new Date().toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' });
       const note = `\r\n\x1b[2m──── ${t('copy of the terminal from {0}: below is a new shell on the same server', hhmm)} ────\x1b[0m\r\n`;
       const pid = `dup:${++copies}`;
@@ -621,9 +615,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         sessionNow(),
         s.serverId,
         { onClose: () => void side.close(pid), onState: () => undefined },
-        { over: await overridesFor(s.serverId), prefill: plan.prefill ? plan.prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: plan.startup, env: plan.env },
+        { over: await overridesFor(s.serverId), prefill: prefill ? prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: [], env: src.envCommands },
       );
       copy.el.addEventListener('focusin', () => (source = copy));
+      const watch = watchClone(src, copy);
       side.add({
         id: pid,
         title: t('Copy {0}', hhmm),
@@ -635,6 +630,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         },
         dispose: () => {
           if (source === copy) source = terminal;
+          watch.cancel();
           copy.dispose();
         },
         beforeClose: () => confirmDialog(t('Close the terminal copy?'), t('The connection of this copy will be closed and the programs running in it will be interrupted.'), t('Close'), true),

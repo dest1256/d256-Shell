@@ -31,6 +31,7 @@ test('built-in engine from Settings: the terminal works, the tab says which clie
   await expect(page.getByTestId('set-engine')).toHaveValue('auto');
   await page.getByTestId('set-engine').selectOption('builtin');
   await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0); // saving is asynchronous (the arguments are checked first)
   expect(((await rpc(bridge.url, 'get_settings')) as { terminal_engine: string }).terminal_engine).toBe('builtin');
 
   await connectFirst(page);
@@ -84,6 +85,7 @@ test('built-in engine with a 2FA server: the code is asked once, when connecting
   await page.getByTestId('settings-tab-security').click();
   await page.getByTestId('set-engine').selectOption('builtin');
   await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0); // saving is asynchronous (the arguments are checked first)
   await connectFirst(page);
   await acceptHostKey(page);
   await expect(page.getByTestId('prompt-input')).toBeVisible();
@@ -135,6 +137,7 @@ test('files and monitor engines: chosen in Settings, the file panel works throug
   await page.getByTestId('set-sftp-engine').selectOption('openssh');
   await page.getByTestId('set-monitor-engine').selectOption('openssh');
   await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0); // saving is asynchronous (the arguments are checked first)
   const s = (await rpc(bridge.url, 'get_settings')) as { sftp_engine: string; monitor_engine: string };
   expect([s.sftp_engine, s.monitor_engine]).toEqual(['openssh', 'openssh']);
 
@@ -169,18 +172,38 @@ test('a server can choose its own files engine in its Settings tab', async ({ pa
   await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /OpenSSH.*Built-in|Files: OpenSSH/);
 });
 
-test('Settings → Security: one login for the system ssh and arbitrary OpenSSH arguments are saved, bad arguments are ignored', async ({ page }) => {
+test('Settings → Security: one login for the system ssh and additional OpenSSH arguments are saved; a bad argument is shown at its field and not saved', async ({ page }) => {
   await start(page);
   await page.getByTestId('settings').click();
   await page.getByTestId('settings-tab-security').click();
   await expect(page.getByTestId('set-ssh-multiplex')).toBeChecked();
+  await expect(page.getByText('Additional OpenSSH arguments (for all servers)')).toBeVisible();
   await page.getByTestId('set-ssh-multiplex').uncheck();
   await page.getByTestId('set-ssh-args').fill('-o Compression=yes');
+  await expect(page.getByTestId('set-ssh-args-error')).toBeHidden();
   await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0); // saving is asynchronous (the arguments are checked first)
   const s = (await rpc(bridge.url, 'get_settings')) as { ssh_multiplex: boolean; ssh_args: string };
   expect([s.ssh_multiplex, s.ssh_args]).toEqual([false, '-o Compression=yes']);
-  // the session still opens (an argument that is not allowed would be ignored, not break the connection)
-  await rpc(bridge.url, 'set_settings', { ssh_args: '-F /etc/passwd' });
+
+  // a value that is not allowed: the error is at the field as soon as it is typed, Save does not close the dialog
+  await page.getByTestId('settings').click();
+  await page.getByTestId('settings-tab-security').click();
+  await page.getByTestId('set-ssh-args').fill('-F /etc/passwd');
+  await expect(page.getByTestId('set-ssh-args-error')).toBeVisible();
+  await expect(page.getByTestId('set-ssh-args-error')).toContainText('Additional OpenSSH arguments (for all servers)');
+  await expect(page.getByTestId('set-ssh-args')).toHaveAttribute('aria-invalid', 'true');
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toBeVisible();
+  expect(((await rpc(bridge.url, 'get_settings')) as { ssh_args: string }).ssh_args).toBe('-o Compression=yes');
+  // fixed: the error goes away and the dialog saves
+  await page.getByTestId('set-ssh-args').fill('-o ServerAliveInterval=9');
+  await expect(page.getByTestId('set-ssh-args-error')).toBeHidden();
+  await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0);
+  expect(((await rpc(bridge.url, 'get_settings')) as { ssh_args: string }).ssh_args).toBe('-o ServerAliveInterval=9');
+
+  // the session opens with the valid arguments
   await connectFirst(page);
   await acceptHostKey(page);
   await waitFor(page, /\$ $/m);

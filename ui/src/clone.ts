@@ -69,17 +69,15 @@ export function buildPlan(ctx: TermContext, typedEnv: string[]): ClonePlan {
 }
 
 /** Ask the user what to type into the copy. Resolves to the lines, or null for "cancel". */
-function confirmPlan(ctx: TermContext, plan: ClonePlan): Promise<{ lines: string[]; prefill: boolean } | null> {
-  return modal<{ lines: string[]; prefill: boolean } | null>((close) => {
+function confirmPlan(ctx: TermContext, plan: ClonePlan): Promise<{ lines: string[] } | null> {
+  return modal<{ lines: string[] } | null>((close) => {
     const ta = h('textarea', { rows: '5', spellcheck: 'false', 'data-testid': 'clone-lines' }) as HTMLTextAreaElement;
     ta.value = plan.lines.join('\n');
     const remember = h('input', { type: 'checkbox', 'data-testid': 'clone-remember' }) as HTMLInputElement;
-    const showOld = h('input', { type: 'checkbox', 'data-testid': 'clone-prefill' }) as HTMLInputElement;
-    showOld.checked = plan.prefill;
     const done = async (lines: string[] | null) => {
       // saved before the dialog closes: the next Ctrl+Shift+D must already see the new mode
       if (remember.checked && lines) await updateSettings({ clone_mode: lines.length ? 'auto' : 'view' }).catch(() => undefined);
-      close(lines ? { lines, prefill: showOld.checked } : null);
+      close(lines ? { lines } : null);
     };
     const found = ctx.found
       ? plan.summary.length
@@ -93,7 +91,6 @@ function confirmPlan(ctx: TermContext, plan: ClonePlan): Promise<{ lines: string
       h('p', {}, found),
       h('p', { class: 'muted' }, t('These commands will be typed into the copy, one per line. You can change or remove them. The state of the running program (its internal data) is not copied: it will start again.')),
       ta,
-      h('label', { class: 'check' }, showOld, ' ' + t('Show the earlier terminal output on top')),
       h('label', { class: 'check' }, remember, ' ' + t('Do not ask again (can be restored in Settings)')),
       h(
         'div',
@@ -106,34 +103,58 @@ function confirmPlan(ctx: TermContext, plan: ClonePlan): Promise<{ lines: string
   });
 }
 
-export interface CloneResult {
-  /** Screen and scrollback of the source, shown first in the copy. */
-  /** Screen and scrollback of the source to show first, or empty. */
-  prefill: string;
-  startup: string[];
-  env: string[];
+/** Should the copy show the output of the source above its new shell? Not for a full-screen program: its screen is a
+ * picture of one moment. Known at once, from the screen and from the last command typed (the server is asked later). */
+export function wantsPrefill(src: TerminalView): boolean {
+  const prog = (src.lastCommand.split(/\s+/)[0] ?? '').split('/').pop() ?? '';
+  return !src.inAltScreen && !FULLSCREEN.has(prog);
 }
 
-/** Everything needed to open a copy of `src`, or null when the user cancelled. */
-export async function prepareClone(src: TerminalView): Promise<CloneResult | null> {
-  const mode = getSettings().clone_mode;
-  const prefill = src.snapshot();
-  if (mode === 'view' || !src.id) return { prefill, startup: [], env: src.envCommands };
-  let ctx: TermContext;
-  try {
-    // a busy server (hundreds of processes) takes a moment: say so, and never wait forever
-    toast(t('Finding out what is going on in the terminal…'));
-    ctx = await Promise.race([
-      api.termContext(src.id),
-      new Promise<never>((_, rej) => setTimeout(() => rej(new Error(t('the server takes too long to respond'))), 25_000)),
-    ]);
-  } catch (e) {
-    ctx = { found: false, reason: e instanceof ApiError ? e.message : String(e) };
-    if (mode === 'auto') toast(t('Copy without commands: {0}', ctx.reason));
-  }
-  const plan = buildPlan(ctx, src.envCommands);
-  if (mode === 'auto' || (!plan.lines.length && ctx.found)) return { prefill: plan.prefill ? prefill : '', startup: plan.lines, env: plan.env };
-  const r = await confirmPlan(ctx, plan);
-  if (r === null) return null;
-  return { prefill: r.prefill ? prefill : '', startup: r.lines, env: plan.env };
+export interface CloneWatch {
+  /** The copy was closed (or is not needed): stop waiting and ask for nothing more. */
+  cancel(): void;
+}
+
+/**
+ * The copy is already open. Here the commands for it are found out in the background and typed in when they are
+ * known: the source is given a moment to finish what the user typed into it (`settled`), the server is asked (it
+ * waits itself for a shell that is still logging in), and then the commands are typed or, in the “ask” mode, shown.
+ * Nothing is typed when the user already typed in the copy, when the copy or the source is closed.
+ */
+export function watchClone(src: TerminalView, copy: TerminalView): CloneWatch {
+  const token = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  let cancelled = false;
+  const gone = () => cancelled || copy.isDisposed || src.isDisposed || copy.typedSomething;
+  void (async () => {
+    const mode = getSettings().clone_mode;
+    if (mode === 'view' || !src.id) return;
+    await src.settled();
+    if (gone()) return;
+    let ctx: TermContext;
+    try {
+      ctx = await Promise.race([
+        api.termContext(src.id, token),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error(t('the server takes too long to respond'))), 25_000)),
+      ]);
+    } catch (e) {
+      if (gone()) return;
+      ctx = { found: false, reason: e instanceof ApiError ? e.message : String(e) };
+      if (mode === 'auto') toast(t('Copy without commands: {0}', ctx.reason));
+    }
+    if (gone() || (ctx as TermContext & { cancelled?: boolean }).cancelled) return;
+    const plan = buildPlan(ctx, src.envCommands);
+    if (mode === 'auto' || (!plan.lines.length && ctx.found)) {
+      copy.setStartup(plan.lines, plan.env);
+      return;
+    }
+    const r = await confirmPlan(ctx, plan);
+    if (r === null || gone()) return;
+    copy.setStartup(r.lines, plan.env);
+  })();
+  return {
+    cancel: () => {
+      cancelled = true;
+      void api.termContextCancel(token).catch(() => undefined);
+    },
+  };
 }

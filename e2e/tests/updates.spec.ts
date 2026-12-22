@@ -84,6 +84,7 @@ test('updates: no network is not an error at start; "Check now" explains; switch
   // switched off in Settings: nothing is requested at the next start
   await page.getByTestId('set-updates').uncheck();
   await page.getByTestId('settings-save').click();
+  await expect(page.getByTestId('settings-dialog')).toHaveCount(0); // saving is asynchronous (the arguments are checked first)
   await page.evaluate(() => localStorage.removeItem('d256shell.update-checked'));
   const before = hits.n;
   await page.reload();
