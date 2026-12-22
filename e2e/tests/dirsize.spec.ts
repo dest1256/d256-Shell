@@ -122,6 +122,13 @@ for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as 
     const home = ((await rpc(bridge.url, 'list_dir', { session_id: session })) as { path: string }).path;
     const base = `${home}/size-${du ? 'du' : 'walk'}-${Date.now()}`;
     const mk = (parent: string, name: string) => rpc(bridge.url, 'fs', { session_id: session, op: 'mkdir', parent, name });
+    // the work folders are removed afterwards (those of an interrupted run too): they push real files out of view
+    const sweep = async () => {
+      const { entries } = (await rpc(bridge.url, 'list_dir', { session_id: session, path: home })) as { entries: { name: string }[] };
+      const paths = entries.filter((e) => /^size-(du|walk)-\d+$/.test(e.name)).map((e) => `${home}/${e.name}`);
+      if (paths.length) await rpc(bridge.url, 'fs', { session_id: session, op: 'delete', paths });
+    };
+    await sweep();
     await mk(home, base.slice(home.length + 1));
     const names = ['with space', `it's "quoted"`, '-dash', '$(id);`x`'];
     for (const n of names) await mk(base, n);
@@ -160,5 +167,6 @@ for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as 
     expect(closed.done && (du ? closed.partial : closed.failed)).toBe(true);
     expect([gone.done, gone.failed]).toEqual([true, true]);
     await rpc(bridge.url, 'fs', { session_id: session, op: 'chmod', path: `${base}/part/locked`, mode: 0o755 });
+    await sweep();
   });
 }
