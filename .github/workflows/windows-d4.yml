@@ -30,9 +30,11 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force ci-logs | Out-Null
-          ssh -V 2>&1 | Tee-Object ci-logs/ssh-version.txt
+          $v = & ssh -V 2>&1 | ForEach-Object { "$_" }
+          $v | Tee-Object ci-logs/ssh-version.txt
           (Get-Command ssh).Source | Tee-Object -Append ci-logs/ssh-version.txt
           [Environment]::OSVersion.VersionString | Tee-Object -Append ci-logs/ssh-version.txt
+          $PSVersionTable.PSVersion.ToString() | Tee-Object -Append ci-logs/ssh-version.txt
 
       - name: Lint (format and clippy of the crates that run on Windows)
         shell: bash # bash stops at the first failing command
@@ -47,12 +49,14 @@ jobs:
           set -o pipefail
           cargo test --locked --no-fail-fast -p d256shell-core --lib 2>&1 | tee ci-logs/unit.log
 
+      # runs even when the unit tests failed; ends with a control login by a real ssh.exe, and stops the job if it fails
       - name: Test sshd (OpenSSH Server, throw-away user, key and password login, /proc copies for the monitor)
-        shell: pwsh
+        if: ${{ !cancelled() }}
+        shell: powershell # Windows PowerShell 5.1: it has the local accounts module (New-LocalUser) natively
         run: ./scripts/ci/setup-win-sshd.ps1
 
       - name: Windows tests (ConPTY, askpass, both engines, key file ACL, data\OpenSSH, windows)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.D256_WIN_SSH_USER != '' }}
         shell: bash
         run: |
           set -o pipefail
@@ -60,6 +64,7 @@ jobs:
 
       - name: Screenshot of the desktop (evidence for “no extra console windows”)
         if: ${{ always() }}
+        continue-on-error: true # a missing desktop must not fail the job
         shell: pwsh
         run: ./scripts/ci/screenshot.ps1 -Path ci-logs/desktop.png
 

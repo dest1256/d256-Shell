@@ -266,6 +266,14 @@ fn a_wrong_saved_password_is_an_error_not_a_hang_on_both_engines() {
             &format!("w-wrong-{engine}"),
             json!({"terminal_engine": engine}),
         );
+        // first the RIGHT password must work, otherwise a failure below proves nothing (a broken test server also
+        // answers "authentication failed")
+        let good = password_server(&svc, &e);
+        let session = connect(&svc, &good, |p| {
+            panic!("{engine}: unexpected question with the right password: {p}")
+        });
+        svc.call("disconnect", json!({"session_id": session}))
+            .unwrap();
         let sid = svc
             .call(
                 "save_server",
