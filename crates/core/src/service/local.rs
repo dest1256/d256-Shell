@@ -498,6 +498,41 @@ impl Service {
         self.localmon.lock().expect("lock").sample(info, source)
     }
 
+    /// Folders of a server (`session_id`) or of this computer: counted in the background, asked about with the id.
+    pub(super) fn dirsize_start(&self, params: &Value) -> Result<Value, ApiError> {
+        let paths: Vec<String> = params
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|p| p.as_str().filter(|p| !p.is_empty()))
+                    .map(str::to_owned)
+                    .take(10_000)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if paths.is_empty() {
+            return Err(ApiError::new("invalid", "Missing parameter paths"));
+        }
+        let (id, job) = self.dirsizes.add(paths);
+        match params.get("session_id").and_then(Value::as_str) {
+            Some(session) => {
+                if let Err(e) = self.hub.dir_sizes(session, job) {
+                    self.dirsizes.cancel(id);
+                    return Err(e);
+                }
+            }
+            None => {
+                std::thread::spawn(move || {
+                    for i in 0..job.paths.len() {
+                        crate::dirsize::walk_local(&job, i);
+                    }
+                });
+            }
+        }
+        Ok(json!({ "id": id }))
+    }
+
     // ------------------------------------------------------------ local explorer
 
     pub(super) fn lfs_list(&self, params: &Value) -> Result<Value, ApiError> {

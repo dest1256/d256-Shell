@@ -1025,6 +1025,10 @@ const catalog: Record<string, string> = {
   "Windows did not answer the direct call": "Windows が直接呼び出しに応答しませんでした",
   "The load of a video card is only given by the performance counters": "ビデオカードの負荷はパフォーマンス カウンターからのみ得られます",
   "The performance counters answered {0}": "パフォーマンス カウンターの応答: {0}",
-  "Windows counters do not respond. Choose \"Automatic\".": "Windows のカウンターが応答しません。「自動」を選んでください。"
+  "Windows counters do not respond. Choose \"Automatic\".": "Windows のカウンターが応答しません。「自動」を選んでください。",
+  "Calculate size": "サイズを計算",
+  "at least {0}": "{0} 以上",
+  "total size: {0}": "合計サイズ: {0}",
+  "Missing parameter paths": "パラメーター paths がありません",
 };
 export default catalog;

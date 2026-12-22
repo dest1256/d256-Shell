@@ -1025,6 +1025,10 @@ const catalog: Record<string, string> = {
   "Windows did not answer the direct call": "Windows hat den direkten Aufruf nicht beantwortet",
   "The load of a video card is only given by the performance counters": "Die Auslastung einer Grafikkarte liefern nur die Leistungsindikatoren",
   "The performance counters answered {0}": "Die Leistungsindikatoren antworteten {0}",
-  "Windows counters do not respond. Choose \"Automatic\".": "Die Windows-Indikatoren antworten nicht. Wählen Sie „Automatisch“."
+  "Windows counters do not respond. Choose \"Automatic\".": "Die Windows-Indikatoren antworten nicht. Wählen Sie „Automatisch“.",
+  "Calculate size": "Größe berechnen",
+  "at least {0}": "mindestens {0}",
+  "total size: {0}": "Gesamtgröße: {0}",
+  "Missing parameter paths": "Der Parameter paths fehlt",
 };
 export default catalog;

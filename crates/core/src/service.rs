@@ -124,6 +124,7 @@ pub struct Service {
     askpass_exe: std::path::PathBuf,
     /// Counters of this computer (the local monitor keeps state between samples).
     localmon: Mutex<crate::localmon::LocalMonitor>,
+    dirsizes: crate::dirsize::Jobs,
     localspace: Mutex<crate::space::LocalSpace>,
 }
 
@@ -203,6 +204,7 @@ impl Service {
             settings: Mutex::new(settings),
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
+            dirsizes: Default::default(),
             localspace: Default::default(),
         }
     }
@@ -631,6 +633,21 @@ impl Service {
                 Ok(json!({ "disks": v }))
             }
             "disk_space" => self.hub.disk_space(&need("session_id")?),
+            "dirsize_start" => self.dirsize_start(&params),
+            "dirsize_poll" => {
+                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
+                Ok(match self.dirsizes.poll(id) {
+                    Some((folders, finished)) => {
+                        json!({ "folders": folders, "finished": finished })
+                    }
+                    None => json!({ "folders": [], "finished": true }),
+                })
+            }
+            "dirsize_cancel" => {
+                let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);
+                self.dirsizes.cancel(id);
+                Ok(json!({}))
+            }
             "lfs_list" => self.lfs_list(&params),
             "lfs" => self.lfs(&params),
             "local_term_open" => self.local_term_open(&params),

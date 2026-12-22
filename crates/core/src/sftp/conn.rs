@@ -4,6 +4,7 @@
 //! A wrong password is never retried automatically (fail2ban / account lockout); any further or unusual
 //! prompt (2FA, second password request) goes to the user through [`Interaction::prompt`].
 use super::model::{DirEntry, EntryKind};
+use crate::dirsize::Job;
 use crate::known_hosts::{self, Verdict};
 use crate::prompt::{classify, PromptKind};
 use crate::remote_path;
@@ -412,6 +413,158 @@ impl Link {
 
     pub fn is_closed(&self) -> bool {
         self.handle.is_closed()
+    }
+}
+
+/// How long a server may take to accept a command.
+const COMMAND_WAIT: Duration = Duration::from_secs(15);
+/// Folders read at once while walking over SFTP.
+const WALK_READS: usize = 8;
+
+impl SftpConnection {
+    /// Count the folders of a request one after the other: `du` where a command can be run over this login, else by
+    /// walking them over SFTP.
+    pub async fn dir_sizes(self: Arc<Self>, job: Arc<Job>) {
+        let mut commands = true;
+        for i in 0..job.paths.len() {
+            if job.cancelled() {
+                return;
+            }
+            let counted = if commands {
+                tokio::select! {
+                    r = self.du(&job.paths[i]) => r,
+                    _ = job.stop.notified() => return,
+                }
+            } else {
+                None
+            };
+            match counted {
+                Some((bytes, partial)) => {
+                    job.update(i, |f| (f.bytes, f.partial, f.done) = (bytes, partial, true))
+                }
+                None => {
+                    // no commands here: do not ask again for the next folder
+                    commands = false;
+                    self.walk(&job, i).await;
+                }
+            }
+        }
+    }
+
+    /// `du -skx` over a channel of this login (no new one). `None`: no command can be run, or there is no `du`.
+    async fn du(&self, path: &str) -> Option<(u64, bool)> {
+        let handle = self.handle.as_ref()?;
+        let ch = handle.channel_open_session().await.ok()?;
+        let (mut answers, channel) = ch.split();
+        // given up (the future is dropped): the command is told to end and the channel is closed
+        let mut running = Running(Some(channel));
+        let channel = running.0.as_ref()?;
+        channel
+            .exec(true, crate::dirsize::du_command(path))
+            .await
+            .ok()?;
+        // a server that answers every command with SFTP (ForceCommand) waits for input: there is none
+        channel.eof().await.ok()?;
+        let (mut out, mut code) = (Vec::new(), None);
+        let mut accepted = false;
+        loop {
+            let message = if accepted {
+                answers.wait().await
+            } else {
+                tokio::time::timeout(COMMAND_WAIT, answers.wait())
+                    .await
+                    .ok()?
+            };
+            match message {
+                Some(russh::ChannelMsg::Success) => accepted = true,
+                Some(russh::ChannelMsg::Failure) => return None,
+                Some(russh::ChannelMsg::Data { data }) if out.len() < 64 * 1024 => {
+                    out.extend_from_slice(&data);
+                }
+                Some(russh::ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
+                Some(_) => {}
+                None => break,
+            }
+        }
+        running.0 = None; // it ended by itself
+        let bytes = crate::dirsize::parse_du(&String::from_utf8_lossy(&out))?;
+        Some((bytes, code != Some(0)))
+    }
+
+    async fn walk(self: &Arc<Self>, job: &Arc<Job>, i: usize) {
+        let mut todo = vec![job.paths[i].clone()];
+        let mut reads = tokio::task::JoinSet::new();
+        let (mut bytes, mut partial, mut first) = (0u64, false, true);
+        loop {
+            while reads.len() < WALK_READS {
+                let Some(dir) = todo.pop() else {
+                    break;
+                };
+                let conn = self.clone();
+                reads.spawn(async move {
+                    let r = conn.sftp.read_dir(dir.clone()).await.map(|rd| {
+                        rd.map(|e| {
+                            let m = e.metadata();
+                            (e.file_name(), m.file_type(), m.size.unwrap_or(0))
+                        })
+                        .collect::<Vec<_>>()
+                    });
+                    (dir, r)
+                });
+            }
+            let next = tokio::select! {
+                r = reads.join_next() => r,
+                // dropping the set gives up the reads in flight
+                _ = job.stop.notified() => return,
+            };
+            if job.cancelled() {
+                return;
+            }
+            let Some(Ok((dir, entries))) = next else {
+                break;
+            };
+            match entries {
+                Ok(entries) => {
+                    for (name, kind, size) in entries {
+                        if name == "." || name == ".." {
+                            continue;
+                        }
+                        if kind.is_dir() {
+                            todo.push(remote_path::join(&dir, &name));
+                        } else if kind.is_file() {
+                            bytes = bytes.saturating_add(size);
+                        }
+                    }
+                }
+                Err(_) if first => {
+                    job.update(i, |f| (f.failed, f.done) = (true, true));
+                    return;
+                }
+                Err(_) if self.is_closed() => {
+                    return job.update(i, |f| (f.failed, f.done) = (true, true))
+                }
+                Err(_) => partial = true,
+            }
+            first = false;
+            job.update(i, |f| (f.bytes, f.partial) = (bytes, partial));
+        }
+        job.update(i, |f| (f.bytes, f.partial, f.done) = (bytes, partial, true));
+    }
+}
+
+/// The channel of a running command; dropped before the end, the command is stopped.
+struct Running(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Some(channel) = self.0.take() {
+            if let Ok(rt) = tokio::runtime::Handle::try_current() {
+                rt.spawn(async move {
+                    let _ = channel.signal(russh::Sig::TERM).await;
+                    let _ = channel.close().await;
+                });
+            }
+        }
     }
 }
 

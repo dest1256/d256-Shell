@@ -1363,6 +1363,17 @@ impl Hub {
     }
 
     /// The disks of the server; `volumes: null` when it cannot say (no `/proc` or no `statvfs` over SFTP).
+    /// Count folders of the server in the background (see `dirsize`).
+    pub fn dir_sizes(
+        &self,
+        session_id: &str,
+        job: Arc<crate::dirsize::Job>,
+    ) -> Result<(), ApiError> {
+        let conn = self.sftp(session_id)?;
+        self.rt.spawn(conn.dir_sizes(job));
+        Ok(())
+    }
+
     pub fn disk_space(&self, session_id: &str) -> Result<Value, ApiError> {
         let conn = self.monitor_conn(session_id)?;
         Ok(json!({ "disks": self.rt.block_on(conn.disk_space()) }))

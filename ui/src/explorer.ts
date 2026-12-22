@@ -1,12 +1,12 @@
 // Remote file explorer (SFTP): browse, create, rename, copy/move, delete, chmod. The list is virtualized: only visible rows exist in the DOM,
 // so folders with 10 000+ entries stay responsive.
-import { api, ApiError, DirEntry, transfers } from './api';
+import { api, ApiError, DirEntry, DirSize, transfers } from './api';
 import { chmodDialog, ownerDialog, propertiesDialog } from './explorer-extra';
 import { native } from './native';
 import { startTransfer, TransferPanel } from './transfers';
 import { clear, confirmDialog, h, modal, promptDialog, toast } from './dom';
 import { icon } from './icons';
-import { pref } from './util';
+import { errText, pref } from './util';
 import { t, tm, locale } from './i18n';
 
 const ROW = 26;
@@ -88,6 +88,14 @@ export interface ExplorerHooks {
 /** How the row of a compared folder is marked: only on this side, newer here, different size. */
 export type Mark = 'only' | 'newer' | 'diff';
 
+/** The size of a folder as the column shows it; nothing while it was not asked for. */
+const sizeText = (d: DirSize | undefined): string => {
+  if (!d) return '';
+  if (d.failed) return '—';
+  if (!d.done) return d.bytes ? `${formatSize(d.bytes)}…` : '…';
+  return d.partial ? t('at least {0}', formatSize(d.bytes)) : formatSize(d.bytes);
+};
+
 export class Explorer {
   /** Copy/cut buffer shared by all explorers (paste works inside one server session). */
   static clipboard: { session: string; cut: boolean; dir: string; names: string[] } | null = null;
@@ -106,6 +114,9 @@ export class Explorer {
   private marks = new Map<string, Mark>();
   private typed = '';
   private typedAt = 0;
+  /** Folder sizes counted on request, by name (of the folder shown). */
+  private dirSizes = new Map<string, DirSize>();
+  private sizeJobs = new Set<{ id: number | null; names: string[]; timer: number }>();
 
   private pathInput = h('input', { class: 'path-input', 'data-testid': 'path-input', spellcheck: 'false', 'aria-label': t('Path') }) as HTMLInputElement;
   private body = h('div', { class: 'vbody', tabindex: '0', 'data-testid': 'explorer-list' });
@@ -284,6 +295,8 @@ export class Explorer {
     try {
       const l = await this.retrying(() => (this.local ? api.lfsList(path) : api.listDir(this.sessionId, path)));
       if (my !== this.seq) return;
+      // leaving the folder gives up the counting in it
+      if (l.path !== this.path) this.forgetSizes();
       this.path = l.path;
       this.entries = l.entries;
       this.pathInput.value = l.path;
@@ -359,7 +372,7 @@ export class Explorer {
       const sel = rows.filter((e) => this.selected.has(e.name));
       const bytes = (l: DirEntry[]) => l.filter((e) => !isDir(e)).reduce((a, e) => a + e.size, 0);
       const n = (v: number) => v.toLocaleString(locale());
-      this.status.textContent = t('Selected: {0} of {1} bytes · files: {2} of {3} · folders: {4} of {5}', n(bytes(sel)), n(bytes(rows)), n(sel.filter((e) => !isDir(e)).length), n(rows.filter((e) => !isDir(e)).length), n(sel.filter(isDir).length), n(rows.filter(isDir).length));
+      this.status.textContent = t('Selected: {0} of {1} bytes · files: {2} of {3} · folders: {4} of {5}', n(bytes(sel)), n(bytes(rows)), n(sel.filter((e) => !isDir(e)).length), n(rows.filter((e) => !isDir(e)).length), n(sel.filter(isDir).length), n(rows.filter(isDir).length)) + this.totalText();
       return;
     }
     const real = this.view.filter((e) => e.name !== UP).length;
@@ -368,7 +381,7 @@ export class Explorer {
     if (!this.showHidden && hidden > 0) txt += t(' (hidden: {0})', hidden);
     const sel = [...this.selected].filter((n) => n !== UP).length;
     if (sel) txt += t(' · selected: {0}', sel);
-    this.status.textContent = txt;
+    this.status.textContent = txt + this.totalText();
   }
 
   private scheduleRender(): void {
@@ -425,7 +438,7 @@ export class Explorer {
       },
       h('div', { class: 'c-name' }, h('span', { class: 'fi ' + (dirLike ? 'dir' : '') }, icon(ico, 15)), h('span', { class: 'nm' }, e.name), e.kind === 'symlink' ? h('span', { class: 'tag' }, '→') : null, e.name_lossy ? h('span', { class: 'tag warn', title: t('non-UTF-8 name') }, '⚠') : null),
       this.local ? null : h('div', { class: 'c-owner', title: [e.owner ?? e.uid, e.group ?? e.gid].filter((x) => x !== null && x !== undefined).join(':') }, ownerText(e)),
-      h('div', { class: 'c-size' }, e.kind === 'file' ? formatSize(e.size) : ''),
+      h('div', { class: 'c-size', 'data-testid': 'row-size' }, e.kind === 'file' ? formatSize(e.size) : sizeText(this.dirSizes.get(e.name))),
       h('div', { class: 'c-time' }, formatTime(e.mtime)),
       h('div', { class: 'c-mode' }, modeString(e.mode, e.kind)),
     );
@@ -527,6 +540,13 @@ export class Explorer {
       case 'Enter':
         if (this.cursor >= 0) this.open(this.view[this.cursor]);
         break;
+      case ' ':
+        this.countSizes();
+        break;
+      case 'Escape':
+        if (!this.sizeJobs.size) return;
+        this.cancelSizes();
+        break;
       case 'Backspace':
         void this.load(this.path + '/..');
         break;
@@ -554,6 +574,97 @@ export class Explorer {
       }
     }
     e.preventDefault();
+  }
+
+  // ------------------------------------------------------------ folder sizes
+
+  /** The selected folders, else the one under the cursor. Links to folders are not followed. */
+  private sizeTargets(): DirEntry[] {
+    const selected = this.selectedEntries();
+    const at = this.cursor >= 0 ? this.view[this.cursor] : null;
+    const from = selected.length ? selected : at && at.name !== UP ? [at] : [];
+    return from.filter((e) => e.kind === 'dir' && !e.name_lossy);
+  }
+
+  countSizes(): void {
+    const names = this.sizeTargets()
+      .map((e) => e.name)
+      .filter((n) => this.dirSizes.get(n)?.done !== false);
+    if (!names.length) return;
+    for (const n of names) this.dirSizes.set(n, { bytes: 0, partial: false, done: false, failed: false });
+    const job = { id: null as number | null, names, timer: 0 };
+    this.sizeJobs.add(job);
+    this.render();
+    this.updateStatus();
+    const stop = (failed: boolean) => {
+      this.sizeJobs.delete(job);
+      for (const n of names) {
+        const d = this.dirSizes.get(n);
+        if (d && !d.done) this.dirSizes.set(n, { ...d, done: true, failed });
+      }
+    };
+    const poll = async () => {
+      if (!this.sizeJobs.has(job)) return;
+      if (!this.el.isConnected) return this.cancelSizes(); // the tab is closed
+      try {
+        const r = await api.dirsizePoll(job.id!);
+        if (!this.sizeJobs.has(job)) return; // cancelled meanwhile
+        r.folders.forEach((f, i) => this.dirSizes.set(names[i], f));
+        if (r.finished) stop(true);
+        else job.timer = window.setTimeout(() => void poll(), 300);
+      } catch {
+        stop(true);
+      }
+      this.render();
+      this.updateStatus();
+    };
+    api.dirsizeStart(this.local ? null : this.sessionId, names.map((n) => this.join(n))).then(
+      (r) => {
+        job.id = r.id;
+        if (!this.sizeJobs.has(job)) return void api.dirsizeCancel(r.id);
+        job.timer = window.setTimeout(() => void poll(), 100);
+      },
+      (e) => {
+        stop(true);
+        this.render();
+        this.updateStatus();
+        toast(errText(e));
+      },
+    );
+  }
+
+  /** Esc, or the folder is left: what is not counted yet is given up. */
+  cancelSizes(): void {
+    for (const job of this.sizeJobs) {
+      clearTimeout(job.timer);
+      if (job.id !== null) void api.dirsizeCancel(job.id).catch(() => {});
+    }
+    this.sizeJobs.clear();
+    for (const [n, d] of this.dirSizes) if (!d.done) this.dirSizes.delete(n);
+    this.render();
+    this.updateStatus();
+  }
+
+  private forgetSizes(): void {
+    this.cancelSizes();
+    this.dirSizes.clear();
+  }
+
+  /** The total of a selection with counted folders: they and the selected files. */
+  private totalText(): string {
+    const sel = this.selectedEntries();
+    if (sel.length < 2 || !sel.some((e) => this.dirSizes.has(e.name))) return '';
+    const total: DirSize = { bytes: 0, partial: false, done: true, failed: false };
+    for (const e of sel) {
+      if (e.kind === 'file') total.bytes += e.size;
+      if (e.kind !== 'dir') continue;
+      const d = this.dirSizes.get(e.name);
+      total.bytes += d?.bytes ?? 0;
+      if (d && !d.done) total.done = false;
+      // a folder that is not counted: the total is only a lower bound
+      else if (!d || d.partial || d.failed) total.partial = true;
+    }
+    return ' · ' + t('total size: {0}', sizeText(total));
   }
 
   // ------------------------------------------------------------ file operations
@@ -757,6 +868,7 @@ export class Explorer {
         if (!this.local) items.push([t('Download…'), '', 'download', true, () => void this.downloadSelected()]);
         if (dirOne && !this.local) items.push([t('Upload here…'), '', 'upload', true, () => void this.uploadHere('files', this.join(sel[0].name))]);
       }
+      if (sel.some((e) => e.kind === 'dir')) items.push([t('Calculate size'), 'Space', 'info', true, () => this.countSizes()]);
       items.push(null);
       items.push([t('Copy'), 'Ctrl+C', 'copy', true, () => this.copySelected(false)]);
       items.push([t('Cut'), 'Ctrl+X', 'cut', true, () => this.copySelected(true)]);

@@ -182,6 +182,15 @@ export interface Part {
   free?: number;
 }
 
+/** The size of a folder being counted. */
+export interface DirSize {
+  bytes: number;
+  /** Something inside could not be read. */
+  partial: boolean;
+  done: boolean;
+  failed: boolean;
+}
+
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */
 export interface Card {
   id: string;
@@ -314,6 +323,10 @@ export const api = {
   lfs: <T = Record<string, never>>(op: string, params: Record<string, unknown> = {}) => call<T>('lfs', { op, ...params }),
   /** `disks: null`: the server cannot say (no `/proc` or no `statvfs` over SFTP). */
   diskSpace: (session_id: string) => call<{ disks: Card[] | null }>('disk_space', { session_id }),
+  /** `session_id: null`: folders of this computer. */
+  dirsizeStart: (session_id: string | null, paths: string[]) => call<{ id: number }>('dirsize_start', { session_id, paths }),
+  dirsizePoll: (id: number) => call<{ folders: DirSize[]; finished: boolean }>('dirsize_poll', { id }),
+  dirsizeCancel: (id: number) => call<unknown>('dirsize_cancel', { id }),
   localDiskSpace: () => call<{ disks: Card[] | null }>('local_disk_space'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),
   shellProfiles: () => call<{ profiles: ShellProfile[]; startup: string }>('shell_profiles'),

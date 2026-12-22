@@ -1025,6 +1025,10 @@ const catalog: Record<string, string> = {
   "Windows did not answer the direct call": "Windows 未响应直接调用",
   "The load of a video card is only given by the performance counters": "显卡负载只能由性能计数器提供",
   "The performance counters answered {0}": "性能计数器返回 {0}",
-  "Windows counters do not respond. Choose \"Automatic\".": "Windows 计数器没有响应。请选择“自动”。"
+  "Windows counters do not respond. Choose \"Automatic\".": "Windows 计数器没有响应。请选择“自动”。",
+  "Calculate size": "计算大小",
+  "at least {0}": "至少 {0}",
+  "total size: {0}": "总大小：{0}",
+  "Missing parameter paths": "缺少参数 paths",
 };
 export default catalog;

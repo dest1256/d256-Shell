@@ -1,5 +1,6 @@
 //! d256 Shell core: all logic lives here, independent of Tauri.
 pub mod archive;
+pub mod dirsize;
 pub mod filelock;
 pub mod hub;
 pub mod keyfile;
