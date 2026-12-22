@@ -2,13 +2,14 @@ import { test, expect, Page } from '@playwright/test';
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { Bridge, startBridge } from '../fixtures';
 import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
 
-type Folder = { bytes: number; partial: boolean; done: boolean; failed: boolean };
+type Folder = { bytes: number; partial: boolean; done: boolean; failed: boolean; disk: boolean };
 
 /** A local explorer on a folder made for the test (devbridge runs on the machine of the test). */
 async function openLocal(page: Page, dir: string) {
@@ -40,6 +41,7 @@ test('folder size: Space, the menu, the total, "at least", links, leaving the fo
     await row('a dir').click();
     await page.keyboard.press('Space');
     await expect(size('a dir')).toHaveText('2.9 KB');
+    await expect(size('a dir')).toHaveAttribute('title', 'Sum of file sizes');
     // the menu, several folders: each and the total
     await row('b').click({ modifiers: ['Control'] });
     await row('file.bin').click({ modifiers: ['Control'] });
@@ -104,8 +106,12 @@ async function count(session: string, paths: string[]): Promise<Folder[]> {
 }
 
 // `du` with a shell (OpenSSH), and the walk where only SFTP is allowed
-for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as const) {
-  test(`folder size on a server: ${du ? 'du over the open login' : 'SFTP only, the folder is walked'}, awkward names, no rights`, async ({ page }) => {
+for (const [what, host, du, user] of [
+  ['du over the open login', 'sshd-password', true, 'tester'],
+  ['BusyBox du', 'sshd-password', true, 'busybox'],
+  ['SFTP only, the folder is walked', 'sshd-sftponly', false, 'tester'],
+] as const) {
+  test(`folder size on a server: ${what}, awkward names, no rights`, async ({ page }) => {
     let session = '';
     page.on('response', async (r) => {
       if (r.url().endsWith('/rpc') && r.request().postData()?.includes('"connect"')) session = ((await r.json()) as { result?: { session_id?: string } }).result?.session_id ?? session;
@@ -115,7 +121,7 @@ for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as 
     await createVault(page);
     // `du` is run over the login of the built-in client (the system ssh of this container would be walked)
     if (du) await rpc(bridge.url, 'set_settings', { sftp_engine: 'builtin' });
-    await addServer(page, { name: 'Size', host, password: PASS });
+    await addServer(page, { name: 'Size', host, password: PASS, user });
     await connectFirst(page);
     await acceptHostKey(page);
     await expect.poll(() => session).not.toBe('');
@@ -155,6 +161,7 @@ for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as 
     for (const f of got) {
       if (du) expect([f.bytes > 0, f.bytes % 1024]).toEqual([true, 0]);
       else expect(f.bytes).toBe(0);
+      expect(f.disk).toBe(du);
     }
     // a tree with a part that may not be read: at least the rest
     await mk(base, 'part');
@@ -164,9 +171,88 @@ for (const [host, du] of [['sshd-password', true], ['sshd-sftponly', false]] as 
     const [part, closed, gone] = await count(session, [`${base}/part`, `${base}/part/locked`, `${base}/no such folder`]);
     expect([part.done, part.failed, part.partial]).toEqual([true, false, true]);
     // nothing at all of it may be read, or it is not there
-    expect(closed.done && (du ? closed.partial : closed.failed)).toBe(true);
+    expect(closed.done && (closed.partial || closed.failed)).toBe(true);
     expect([gone.done, gone.failed]).toEqual([true, true]);
     await rpc(bridge.url, 'fs', { session_id: session, op: 'chmod', path: `${base}/part/locked`, mode: 0o755 });
     await sweep();
   });
 }
+
+/** A command on the test server through the ssh of this container: what is left running there. */
+function onServer(user: string, command: string): string {
+  const ask = join(tmpdir(), 'd256-askpass.sh');
+  writeFileSync(ask, `#!/bin/sh\necho ${PASS}\n`, { mode: 0o700 });
+  const args = ['-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'LogLevel=ERROR', `${user}@sshd-password`, command];
+  return execFileSync('ssh', args, { encoding: 'utf8', env: { ...process.env, SSH_ASKPASS: ask, SSH_ASKPASS_REQUIRE: 'force' } });
+}
+
+// cancelled, nothing of the count goes on reading the disk of the server
+for (const user of ['tester', 'busybox'] as const) {
+  test(`folder size on a server (${user}): Esc, leaving the folder and closing the tab end du on the server`, async ({ page }) => {
+    const name = `slow-du-${Date.now()}`;
+    onServer(user, `mkdir ${name} && cd ${name} && seq 1 2000 | xargs touch`);
+    /** Processes of a count: the shell and du (they name the folder), du itself, and the watcher of the input. */
+    const left = () => onServer(user, '/bin/busybox ps -o args').split('\n').map((l) => l.trim()).filter((l) => l.includes(name) || /(^|[ /])du /.test(l) || l === 'cat');
+    try {
+      bridge = await startBridge();
+      await page.goto(bridge.url);
+      await createVault(page);
+      await rpc(bridge.url, 'set_settings', { sftp_engine: 'builtin' });
+      await addServer(page, { name: 'Size', host: 'sshd-password', password: PASS, user });
+      await connectFirst(page);
+      await acceptHostKey(page);
+      const folder = page.locator(`[data-testid="explorer-row"][data-name="${name}"]`);
+      const start = async () => {
+        await folder.click();
+        await page.keyboard.press('Space');
+        await expect.poll(() => left().some((l) => l.includes(`du -skx -- /home/${user}/${name}`)), { timeout: 10000 }).toBe(true);
+      };
+      const gone = async () => {
+        await page.waitForTimeout(2000);
+        expect(left()).toEqual([]);
+      };
+      await start();
+      await page.keyboard.press('Escape');
+      await gone();
+      await start();
+      await page.getByTestId('path-input').fill('/tmp');
+      await page.getByTestId('path-input').press('Enter');
+      await gone();
+      await page.getByTestId('path-input').fill(`/home/${user}`);
+      await page.getByTestId('path-input').press('Enter');
+      await start();
+      await page.getByTestId('tab-close-s1').click();
+      const confirm = page.getByTestId('confirm-ok');
+      if (await confirm.isVisible()) await confirm.click();
+      await gone();
+    } finally {
+      onServer(user, `rm -rf ${name}`);
+    }
+  });
+}
+
+// the walk (here: the system ssh, so SFTP) does not go into other file systems, as `du -x`
+test('folder size on a server: the walk of / stays out of other file systems', async ({ page }) => {
+  onServer('tester', 'truncate -s 1T /dev/shm/d256-big');
+  try {
+    let session = '';
+    page.on('response', async (r) => {
+      if (r.url().endsWith('/rpc') && r.request().postData()?.includes('"connect"')) session = ((await r.json()) as { result?: { session_id?: string } }).result?.session_id ?? session;
+    });
+    bridge = await startBridge();
+    await page.goto(bridge.url);
+    await createVault(page);
+    await addServer(page, { name: 'Size', host: 'sshd-password', password: PASS });
+    await connectFirst(page);
+    await acceptHostKey(page);
+    await expect.poll(() => session).not.toBe('');
+    const [all, shm] = await count(session, ['/', '/dev/shm']);
+    // 1 TiB lies in /dev/shm (a file system of its own) and /proc/kcore is far larger still
+    expect(shm.bytes).toBeGreaterThanOrEqual(2 ** 40);
+    expect([all.done, all.failed, all.disk]).toEqual([true, false, false]);
+    expect(all.bytes).toBeGreaterThan(1e6);
+    expect(all.bytes).toBeLessThan(100 * 2 ** 30);
+  } finally {
+    onServer('tester', 'rm -f /dev/shm/d256-big');
+  }
+});

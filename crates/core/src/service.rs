@@ -767,6 +767,7 @@ impl Service {
             m if m.starts_with("transfer_") || m == "stage_clear" => self.transfer_call(m, &params),
             m if m.starts_with("edit_") => self.edit_call(m, &params),
             "disconnect" => {
+                self.dirsizes.cancel_session(&need("session_id")?);
                 self.hub.disconnect(&need("session_id")?);
                 Ok(json!({}))
             }

@@ -165,6 +165,8 @@ Versions follow `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semver.org)):
 - The monitor and terminal duplication require a Linux server with SFTP; on OpenWrt the `openssh-sftp-server` package is needed.
 - Copying between different servers is not available yet; no SSH agent or hardware key support.
 - Notes are stored in `vault.bin`: older versions (before 1.1) ignore them and would drop them when they save the vault, so use 1.1 or newer everywhere the same `data` folder is used.
+- The size of a folder is counted with `du` on the server only by the built-in client. With the system OpenSSH the folder is walked over SFTP: slower, and the figure is the sum of the file sizes, not the space on the disk.
+- “This computer” on Windows: a video adapter whose name cannot be obtained is shown as “GPU 1”.
 - Executables are not code-signed, so Windows SmartScreen may show a warning.
 
 ## License

@@ -439,9 +439,11 @@ impl SftpConnection {
                 None
             };
             match counted {
-                Some((bytes, partial)) => {
-                    job.update(i, |f| (f.bytes, f.partial, f.done) = (bytes, partial, true))
-                }
+                Some(Some((bytes, partial))) => job.update(i, |f| {
+                    (f.bytes, f.partial, f.done, f.disk) = (bytes, partial, true, true)
+                }),
+                // `du` gave no total for this one (BusyBox prints none for a folder it may not open): walk it
+                Some(None) => self.walk(&job, i).await,
                 None => {
                     // no commands here: do not ask again for the next folder
                     commands = false;
@@ -451,24 +453,26 @@ impl SftpConnection {
         }
     }
 
-    /// `du -skx` over a channel of this login (no new one). `None`: no command can be run, or there is no `du`.
-    async fn du(&self, path: &str) -> Option<(u64, bool)> {
+    /// `du -skx` over a channel of this login (no new one). `None`: no command can be run, or there is no `du`;
+    /// `Some(None)`: `du` ran and gave no total for this folder.
+    /// The command ends when its input is closed: on cancel, and on a lost connection (see `dirsize::du_command`).
+    async fn du(&self, path: &str) -> Option<Option<(u64, bool)>> {
         let handle = self.handle.as_ref()?;
         let ch = handle.channel_open_session().await.ok()?;
         let (mut answers, channel) = ch.split();
-        // given up (the future is dropped): the command is told to end and the channel is closed
-        let mut running = Running(Some(channel));
+        // however this function is left (the future may be dropped), the input is closed and the channel with it
+        let running = Running(Some(channel));
         let channel = running.0.as_ref()?;
         channel
             .exec(true, crate::dirsize::du_command(path))
             .await
             .ok()?;
-        // a server that answers every command with SFTP (ForceCommand) waits for input: there is none
-        channel.eof().await.ok()?;
-        let (mut out, mut code) = (Vec::new(), None);
-        let mut accepted = false;
-        loop {
-            let message = if accepted {
+        // a server that answers every command with SFTP (ForceCommand) takes these for a broken packet and ends;
+        // the command of `du` reads and drops them
+        channel.data(&b"\n\n\n\n\n\n\n\n"[..]).await.ok()?;
+        let (mut out, mut code, mut ended, mut started) = (Vec::new(), None, false, false);
+        while !(ended && code.is_some()) {
+            let message = if started {
                 answers.wait().await
             } else {
                 tokio::time::timeout(COMMAND_WAIT, answers.wait())
@@ -476,23 +480,41 @@ impl SftpConnection {
                     .ok()?
             };
             match message {
-                Some(russh::ChannelMsg::Success) => accepted = true,
                 Some(russh::ChannelMsg::Failure) => return None,
                 Some(russh::ChannelMsg::Data { data }) if out.len() < 64 * 1024 => {
                     out.extend_from_slice(&data);
+                    started = started || crate::dirsize::du_started(&out);
                 }
+                Some(russh::ChannelMsg::Eof) => ended = true,
                 Some(russh::ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
                 Some(_) => {}
                 None => break,
             }
         }
-        running.0 = None; // it ended by itself
-        let bytes = crate::dirsize::parse_du(&String::from_utf8_lossy(&out))?;
-        Some((bytes, code != Some(0)))
+        // 126 and 127: the shell found no `du` it could run
+        if !started || matches!(code, Some(126 | 127)) {
+            return None;
+        }
+        let bytes = crate::dirsize::parse_du(&String::from_utf8_lossy(&out));
+        Some(bytes.map(|b| (b, code != Some(0))))
+    }
+
+    /// Where the walk of a folder does not go, as `du -x`: the mount points of the server.
+    async fn skipped_points(&self) -> std::collections::HashSet<String> {
+        let mounts = self.read_small("/proc/mounts", 1 << 20).await;
+        crate::dirsize::skip_points(mounts.as_deref())
     }
 
     async fn walk(self: &Arc<Self>, job: &Arc<Job>, i: usize) {
-        let mut todo = vec![job.paths[i].clone()];
+        // the real path: the mount points are compared as the server writes them
+        let root = &job.paths[i];
+        let root = self
+            .sftp
+            .canonicalize(root.clone())
+            .await
+            .unwrap_or_else(|_| root.clone());
+        let skip = self.skipped_points().await;
+        let mut todo = vec![root];
         let mut reads = tokio::task::JoinSet::new();
         let (mut bytes, mut partial, mut first) = (0u64, false, true);
         loop {
@@ -529,8 +551,12 @@ impl SftpConnection {
                         if name == "." || name == ".." {
                             continue;
                         }
+                        let path = remote_path::join(&dir, &name);
+                        if skip.contains(&path) {
+                            continue; // another file system
+                        }
                         if kind.is_dir() {
-                            todo.push(remote_path::join(&dir, &name));
+                            todo.push(path);
                         } else if kind.is_file() {
                             bytes = bytes.saturating_add(size);
                         }
@@ -552,7 +578,7 @@ impl SftpConnection {
     }
 }
 
-/// The channel of a running command; dropped before the end, the command is stopped.
+/// The channel of a running command: dropped, its input is closed, which ends the command.
 struct Running(Option<russh::ChannelWriteHalf<russh::client::Msg>>);
 
 impl Drop for Running {
@@ -560,7 +586,7 @@ impl Drop for Running {
         if let Some(channel) = self.0.take() {
             if let Ok(rt) = tokio::runtime::Handle::try_current() {
                 rt.spawn(async move {
-                    let _ = channel.signal(russh::Sig::TERM).await;
+                    let _ = channel.eof().await;
                     let _ = channel.close().await;
                 });
             }

@@ -1030,5 +1030,7 @@ const catalog: Record<string, string> = {
   "at least {0}": "至少 {0}",
   "total size: {0}": "总大小：{0}",
   "Missing parameter paths": "缺少参数 paths",
+  "Space used on disk": "占用磁盘空间",
+  "Sum of file sizes": "文件大小之和",
 };
 export default catalog;

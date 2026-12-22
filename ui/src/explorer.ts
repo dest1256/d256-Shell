@@ -96,6 +96,9 @@ const sizeText = (d: DirSize | undefined): string => {
   return d.partial ? t('at least {0}', formatSize(d.bytes)) : formatSize(d.bytes);
 };
 
+/** What the figure of a counted folder is (`du` and a walk do not count the same). */
+const sizeKind = (d: DirSize | undefined): string => (!d || d.failed || !(d.done || d.bytes) ? '' : d.disk ? t('Space used on disk') : t('Sum of file sizes'));
+
 export class Explorer {
   /** Copy/cut buffer shared by all explorers (paste works inside one server session). */
   static clipboard: { session: string; cut: boolean; dir: string; names: string[] } | null = null;
@@ -372,6 +375,7 @@ export class Explorer {
       const sel = rows.filter((e) => this.selected.has(e.name));
       const bytes = (l: DirEntry[]) => l.filter((e) => !isDir(e)).reduce((a, e) => a + e.size, 0);
       const n = (v: number) => v.toLocaleString(locale());
+      this.status.title = this.totalKind();
       this.status.textContent = t('Selected: {0} of {1} bytes · files: {2} of {3} · folders: {4} of {5}', n(bytes(sel)), n(bytes(rows)), n(sel.filter((e) => !isDir(e)).length), n(rows.filter((e) => !isDir(e)).length), n(sel.filter(isDir).length), n(rows.filter(isDir).length)) + this.totalText();
       return;
     }
@@ -381,6 +385,7 @@ export class Explorer {
     if (!this.showHidden && hidden > 0) txt += t(' (hidden: {0})', hidden);
     const sel = [...this.selected].filter((n) => n !== UP).length;
     if (sel) txt += t(' · selected: {0}', sel);
+    this.status.title = this.totalKind();
     this.status.textContent = txt + this.totalText();
   }
 
@@ -438,7 +443,7 @@ export class Explorer {
       },
       h('div', { class: 'c-name' }, h('span', { class: 'fi ' + (dirLike ? 'dir' : '') }, icon(ico, 15)), h('span', { class: 'nm' }, e.name), e.kind === 'symlink' ? h('span', { class: 'tag' }, '→') : null, e.name_lossy ? h('span', { class: 'tag warn', title: t('non-UTF-8 name') }, '⚠') : null),
       this.local ? null : h('div', { class: 'c-owner', title: [e.owner ?? e.uid, e.group ?? e.gid].filter((x) => x !== null && x !== undefined).join(':') }, ownerText(e)),
-      h('div', { class: 'c-size', 'data-testid': 'row-size' }, e.kind === 'file' ? formatSize(e.size) : sizeText(this.dirSizes.get(e.name))),
+      h('div', { class: 'c-size', 'data-testid': 'row-size', title: e.kind === 'file' ? '' : sizeKind(this.dirSizes.get(e.name)) }, e.kind === 'file' ? formatSize(e.size) : sizeText(this.dirSizes.get(e.name))),
       h('div', { class: 'c-time' }, formatTime(e.mtime)),
       h('div', { class: 'c-mode' }, modeString(e.mode, e.kind)),
     );
@@ -591,7 +596,7 @@ export class Explorer {
       .map((e) => e.name)
       .filter((n) => this.dirSizes.get(n)?.done !== false);
     if (!names.length) return;
-    for (const n of names) this.dirSizes.set(n, { bytes: 0, partial: false, done: false, failed: false });
+    for (const n of names) this.dirSizes.set(n, { bytes: 0, partial: false, done: false, failed: false, disk: false });
     const job = { id: null as number | null, names, timer: 0 };
     this.sizeJobs.add(job);
     this.render();
@@ -650,11 +655,18 @@ export class Explorer {
     this.dirSizes.clear();
   }
 
+  /** What the total is added up from: the kinds of its folders, and the sizes of the selected files. */
+  private totalKind(): string {
+    if (!this.totalText()) return '';
+    const kinds = this.selectedEntries().map((e) => (e.kind === 'file' ? t('Sum of file sizes') : sizeKind(this.dirSizes.get(e.name))));
+    return [...new Set(kinds.filter(Boolean))].join(' + ');
+  }
+
   /** The total of a selection with counted folders: they and the selected files. */
   private totalText(): string {
     const sel = this.selectedEntries();
     if (sel.length < 2 || !sel.some((e) => this.dirSizes.has(e.name))) return '';
-    const total: DirSize = { bytes: 0, partial: false, done: true, failed: false };
+    const total: DirSize = { bytes: 0, partial: false, done: true, failed: false, disk: false };
     for (const e of sel) {
       if (e.kind === 'file') total.bytes += e.size;
       if (e.kind !== 'dir') continue;

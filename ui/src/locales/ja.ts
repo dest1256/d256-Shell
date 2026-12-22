@@ -1030,5 +1030,7 @@ const catalog: Record<string, string> = {
   "at least {0}": "{0} 以上",
   "total size: {0}": "合計サイズ: {0}",
   "Missing parameter paths": "パラメーター paths がありません",
+  "Space used on disk": "ディスク上の使用量",
+  "Sum of file sizes": "ファイルサイズの合計",
 };
 export default catalog;

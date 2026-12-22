@@ -2,7 +2,7 @@
 
 | Port (127.0.0.1) | Service         | Mode |
 |------|-----------------|-------|
-| 2221 | sshd-password   | password only |
+| 2221 | sshd-password   | password only; also the user `busybox` (same password) whose shell, `du` and `ps` are BusyBox, and a `du` that never finishes on a folder named `slow-du-*` |
 | 2222 | sshd-kbdint     | keyboard-interactive only (`Password:`) |
 | 2223 | sshd-2fa        | password + `Verification code:` (TOTP, secret `JBSWY3DPEHPK3PXP`) |
 | 2224 | sshd-otherkey   | like 2221 but with a different host key (the "key changed" test) |

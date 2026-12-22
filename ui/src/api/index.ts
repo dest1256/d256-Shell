@@ -189,6 +189,8 @@ export interface DirSize {
   partial: boolean;
   done: boolean;
   failed: boolean;
+  /** `bytes` is the space used on the disk (`du`); else the sizes of the files added up. */
+  disk: boolean;
 }
 
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */

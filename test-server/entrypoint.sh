@@ -33,6 +33,37 @@ chown otheruser "$H/zone/other_owner.txt"
 # 10 000 files for listing/virtualization tests
 mkdir -p "$H/zone/many" && (cd "$H/zone/many" && seq 1 10000 | sed 's/^/f/' | xargs touch) && chown -R tester:tester "$H/zone/many"
 
+# For the folder size tests (password mode):
+# - a user whose shell and commands (du, ps, cat) are those of BusyBox;
+# - a du that never finishes on a folder named slow-du-*: it runs the real du over and over, as on a tree that takes
+#   minutes to read (a tree of that size cannot be made at every start of the container).
+slow_du() { # $1: where the wrapper goes, $2: the real du
+  printf '%s\n' '#!/bin/sh' 'for last; do :; done' \
+    "case \"\$last\" in */slow-du-*) while :; do $2 -skx -- \"\$last\" >/dev/null 2>&1; done ;; esac" \
+    "exec $2 \"\$@\"" > "$1"
+  chmod 755 "$1"
+}
+if [ "$MODE" = password ]; then
+  mkdir -p /opt/busybox/bin && /bin/busybox --install -s /opt/busybox/bin
+  rm -f /opt/busybox/bin/du
+  slow_du /opt/busybox/bin/du '/bin/busybox du'
+  slow_du /usr/local/bin/du /usr/bin/du
+  # BusyBox ash runs its own du whatever PATH says: for the slow folders the wrapper is put into the script itself
+  cat > /usr/local/bin/busybox-shell <<'SH'
+#!/bin/sh
+export PATH=/opt/busybox/bin:$PATH
+if [ "$1" = -c ]; then
+  case "$2" in
+    "sh -c '"*slow-du-*) set -- -c "sh -c 'du() { exec /opt/busybox/bin/du \"\$@\"; }; ${2#sh -c \'}" ;;
+  esac
+fi
+exec /bin/busybox sh "$@"
+SH
+  chmod 755 /usr/local/bin/busybox-shell
+  useradd -m -s /usr/local/bin/busybox-shell busybox 2>/dev/null || true
+  echo "busybox:testpass" | chpasswd
+fi
+
 C=/etc/ssh/sshd_config.d/test.conf
 { echo "PubkeyAuthentication no"; echo "PermitRootLogin no"; echo "LogLevel VERBOSE"; echo "MaxAuthTries 6"; } > $C
 case "$MODE" in

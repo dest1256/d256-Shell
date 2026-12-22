@@ -131,7 +131,7 @@ const PSEUDO: [&str; 30] = [
 const MAX_VOLUMES: usize = 64;
 
 /// `\040` and the like in `/proc/mounts`.
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

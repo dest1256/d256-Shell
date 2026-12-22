@@ -2,7 +2,7 @@
 //! is already logged in (the built-in client); where no command can be run (SFTP only, the system `ssh`, no `du`)
 //! the folder is walked over SFTP. Folders of this computer are walked directly. Symbolic links are not followed.
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -16,22 +16,27 @@ pub struct Folder {
     pub done: bool,
     /// Nothing at all could be read.
     pub failed: bool,
+    /// `bytes` is the space used on the disk (`du`); else the sizes of the files added up.
+    pub disk: bool,
 }
 
 /// One request: the folders are counted one after the other.
 #[derive(Debug)]
 pub struct Job {
     pub paths: Vec<String>,
+    /// The connected server; `None`: this computer.
+    session: Option<String>,
     cancelled: AtomicBool,
     pub stop: tokio::sync::Notify,
     folders: Mutex<Vec<Folder>>,
 }
 
 impl Job {
-    fn new(paths: Vec<String>) -> Self {
+    fn new(paths: Vec<String>, session: Option<&str>) -> Self {
         Self {
             folders: Mutex::new(vec![Folder::default(); paths.len()]),
             paths,
+            session: session.map(str::to_owned),
             cancelled: AtomicBool::new(false),
             stop: tokio::sync::Notify::new(),
         }
@@ -68,9 +73,9 @@ pub struct Jobs {
 const MAX_JOBS: usize = 32;
 
 impl Jobs {
-    pub fn add(&self, paths: Vec<String>) -> (u64, Arc<Job>) {
+    pub fn add(&self, paths: Vec<String>, session: Option<&str>) -> (u64, Arc<Job>) {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let job = Arc::new(Job::new(paths));
+        let job = Arc::new(Job::new(paths, session));
         let mut jobs = self.jobs.lock().expect("lock");
         while jobs.len() >= MAX_JOBS {
             let Some(old) = jobs.keys().min().copied() else {
@@ -95,6 +100,17 @@ impl Jobs {
         Some((folders, finished))
     }
 
+    /// The server is being disconnected: nothing goes on counting on it.
+    pub fn cancel_session(&self, session: &str) {
+        self.jobs.lock().expect("lock").retain(|_, j| {
+            let its = j.session.as_deref() == Some(session);
+            if its {
+                j.cancel();
+            }
+            !its
+        });
+    }
+
     pub fn cancel(&self, id: u64) {
         if let Some(j) = self.jobs.lock().expect("lock").remove(&id) {
             j.cancel();
@@ -107,9 +123,36 @@ pub fn quote(path: &str) -> String {
     format!("'{}'", path.replace('\'', "'\\''"))
 }
 
+/// First line of the answer: the command is really run (and not swallowed by a server that only speaks SFTP).
+const DU_MARK: &str = "d256-du";
+
+/// `du` with a watcher that kills it when the input of the command is closed. A server may not support signals,
+/// but it closes the input when the channel or the connection ends.
+const DU_SCRIPT: &str = "exec 3<&0; echo d256-du; du -skx -- \"$1\" 3<&- & d=$!; \
+                         { cat <&3 >/dev/null; kill $d; } >/dev/null 2>&1 & wait $d";
+
 /// The command for one folder.
 pub fn du_command(path: &str) -> String {
-    format!("du -skx -- {}", quote(path))
+    format!("sh -c '{DU_SCRIPT}' {DU_MARK} {}", quote(path))
+}
+
+pub fn du_started(out: &[u8]) -> bool {
+    out.windows(DU_MARK.len()).any(|w| w == DU_MARK.as_bytes())
+}
+
+/// The folders a walk over SFTP stays out of, from `/proc/mounts`; without it at least the ones that are no disk.
+pub fn skip_points(mounts: Option<&str>) -> HashSet<String> {
+    let found: HashSet<String> = mounts
+        .into_iter()
+        .flat_map(str::lines)
+        .filter_map(|l| l.split(' ').nth(1))
+        .filter(|p| *p != "/")
+        .map(crate::space::unescape)
+        .collect();
+    if mounts.is_some_and(|m| !m.trim().is_empty()) {
+        return found;
+    }
+    ["/proc", "/sys", "/dev", "/run"].map(str::to_owned).into()
 }
 
 /// The total of `du -sk` ("<KiB>\t<path>"), in bytes. Lines before it (a greeting of the shell) are passed over.
@@ -201,9 +244,25 @@ mod tests {
 
     #[test]
     fn a_name_is_one_word_of_the_shell() {
-        assert_eq!(du_command("/a b"), "du -skx -- '/a b'");
-        assert_eq!(du_command("/it's"), "du -skx -- '/it'\\''s'");
-        assert_eq!(du_command("-x\n$(id)"), "du -skx -- '-x\n$(id)'");
+        assert_eq!(quote("/a b"), "'/a b'");
+        assert_eq!(quote("/it's"), "'/it'\\''s'");
+        assert_eq!(quote("-x\n$(id)"), "'-x\n$(id)'");
+    }
+
+    #[test]
+    fn a_walk_stays_out_of_other_file_systems() {
+        let mounts = "overlay / overlay rw 0 0\nproc /proc proc rw 0 0\n\
+                      //nas/x /mnt/a\\040share cifs rw 0 0\n";
+        let skip = skip_points(Some(mounts));
+        assert_eq!(skip.len(), 2);
+        assert!(skip.contains("/proc") && skip.contains("/mnt/a share"));
+        // the list cannot be read: at least what is no disk
+        for none in [None, Some("")] {
+            let skip = skip_points(none);
+            assert!(["/proc", "/sys", "/dev", "/run"]
+                .iter()
+                .all(|p| skip.contains(*p)));
+        }
     }
 
     /// The command through a real shell and `du`, with names made to break it.
@@ -226,7 +285,17 @@ mod tests {
                 .arg("-c")
                 .arg(du_command(d.to_str().unwrap()))
                 .current_dir(base.path())
-                .output()
+                // the input stays open, as that of a channel: closed, it ends the command
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()
+                .and_then(|mut c| {
+                    let input = c.stdin.take();
+                    let out = c.wait_with_output();
+                    drop(input);
+                    out
+                })
                 .unwrap();
             let bytes = parse_du(&String::from_utf8_lossy(&out.stdout));
             assert!(
@@ -259,7 +328,7 @@ mod tests {
         let jobs = Jobs::default();
         let path = d.to_str().unwrap().to_string();
         let count = || {
-            let (id, job) = jobs.add(vec![path.clone()]);
+            let (id, job) = jobs.add(vec![path.clone()], None);
             walk_local(&job, 0);
             let (f, finished) = jobs.poll(id).unwrap();
             assert!(finished && jobs.poll(id).is_none());
@@ -280,7 +349,12 @@ mod tests {
     #[test]
     fn a_cancelled_request_is_forgotten() {
         let jobs = Jobs::default();
-        let (id, job) = jobs.add(vec!["/".into()]);
+        let (id, job) = jobs.add(vec!["/".into()], None);
+        let (other, kept) = jobs.add(vec!["/".into()], Some("s2"));
+        let (gone, dropped) = jobs.add(vec!["/".into()], Some("s1"));
+        jobs.cancel_session("s1");
+        assert!(dropped.cancelled() && jobs.poll(gone).is_none());
+        assert!(!kept.cancelled() && jobs.poll(other).is_some());
         jobs.cancel(id);
         assert!(job.cancelled() && jobs.poll(id).is_none());
         walk_local(&job, 0);

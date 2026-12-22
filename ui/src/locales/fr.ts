@@ -1030,5 +1030,7 @@ const catalog: Record<string, string> = {
   "at least {0}": "au moins {0}",
   "total size: {0}": "taille totale : {0}",
   "Missing parameter paths": "Le paramètre paths est manquant",
+  "Space used on disk": "Espace occupé sur le disque",
+  "Sum of file sizes": "Somme des tailles des fichiers",
 };
 export default catalog;

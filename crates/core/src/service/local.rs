@@ -514,8 +514,9 @@ impl Service {
         if paths.is_empty() {
             return Err(ApiError::new("invalid", "Missing parameter paths"));
         }
-        let (id, job) = self.dirsizes.add(paths);
-        match params.get("session_id").and_then(Value::as_str) {
+        let session = params.get("session_id").and_then(Value::as_str);
+        let (id, job) = self.dirsizes.add(paths, session);
+        match session {
             Some(session) => {
                 if let Err(e) = self.hub.dir_sizes(session, job) {
                     self.dirsizes.cancel(id);
