@@ -82,6 +82,34 @@ KbdInteractiveAuthentication no
 UsePAM no
 StrictModes no
 AuthorizedKeysFile /testkeys/id_ed25519.pub /testkeys/id_rsa.pub" >> $C ;;
+  sftponly)
+    # SFTP only (no shell, no commands), and without the statvfs extension: the monitor has no disk block there and a
+    # folder size is counted by walking over SFTP
+    sed -i "/^Subsystem/d" /etc/ssh/sshd_config
+    echo "PasswordAuthentication yes
+KbdInteractiveAuthentication no
+UsePAM no
+Subsystem sftp internal-sftp
+ForceCommand internal-sftp -P statvfs
+Match User otheruser
+    ForceCommand /usr/local/bin/hang-sftp" >> $C
+    # a disk that hangs: the statvfs of every mount point but / gets no answer, and (as the real sftp-server, which
+    # does one request after the other) nothing that comes after it on the same channel is answered either
+    cat > /usr/local/bin/hang-sftp <<'PERL'
+#!/usr/bin/perl
+open(my $s, '|-', '/usr/lib/openssh/sftp-server') or die; binmode $s; binmode STDIN;
+sub full { my $n = shift; my $b = ''; while (length($b) < $n) { sysread(STDIN, $b, $n - length($b), length($b)) or exit 0 } $b }
+while (1) {
+    my $h = full(4); my $p = full(unpack('N', $h));
+    if (ord($p) == 200) {
+        # only statvfs carries a path here; other extended requests end after the name
+        my (undef, undef, $name, $rest) = unpack('C N N/a a*', $p);
+        sleep 3600 if $name eq 'statvfs@openssh.com' && unpack('N/a', $rest) ne '/';
+    }
+    syswrite($s, $h . $p);
+}
+PERL
+    chmod 755 /usr/local/bin/hang-sftp ;;
   kbdint) echo "PasswordAuthentication no
 KbdInteractiveAuthentication yes
 UsePAM yes" >> $C ;;

@@ -2044,3 +2044,125 @@ fn builtin_a_lost_connection_is_not_a_normal_exit() {
     t.send("kill -9 $PPID\r");
     assert_eq!(t.wait_exit(T), 255, "{}", t.text());
 }
+
+// ---------------------------------------------------------------- the monitor: space on the disks
+
+fn volumes(svc: &Arc<Service>, session: &str) -> Value {
+    svc.call("disk_space", json!({"session_id": session}))
+        .unwrap()["volumes"]
+        .clone()
+}
+
+fn assert_disks(v: &Value) {
+    let list = v.as_array().expect("volumes");
+    let root = list.iter().find(|d| d["mount"] == "/").expect("root");
+    let n = |k: &str| root[k].as_u64().unwrap_or_else(|| panic!("{k}: {root}"));
+    assert!(n("total") > 0 && n("used") <= n("total") && n("free") <= n("total"));
+    for d in list {
+        let m = d["mount"].as_str().unwrap();
+        assert!(
+            !["/proc", "/sys", "/dev"].contains(&m) && !m.starts_with("/proc/"),
+            "a service file system: {v}"
+        );
+    }
+}
+
+#[test]
+fn the_disks_of_a_server_are_read_over_sftp_without_a_new_login() {
+    need_servers!();
+    let svc = builtin_service("tb-space");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    assert_disks(&volumes(&svc, &session));
+    assert_disks(&volumes(&svc, &session));
+    assert_eq!(log_count("sshd-password", &["Accepted password"]), before);
+}
+
+#[test]
+fn the_disks_are_read_through_the_system_ssh_monitor_too() {
+    need_servers!();
+    let svc = osh_service(
+        "to-space",
+        json!({"monitor_engine": "openssh", "terminal_engine": "builtin"}),
+    );
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let before = log_count("sshd-password", &["Accepted password"]);
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+    assert_disks(&volumes(&svc, &session));
+    assert_eq!(
+        log_count("sshd-password", &["Accepted password"]),
+        before + 1,
+        "the process of the monitor asks for the disks too"
+    );
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn a_server_without_statvfs_has_no_disks_and_no_error() {
+    need_servers!();
+    let svc = builtin_service("tb-nospace");
+    let sid = add_server(&svc, "sshd-sftponly", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    assert_eq!(volumes(&svc, &session), Value::Null);
+    // the rest of the monitor works
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+}
+
+#[test]
+fn a_disk_that_hangs_on_the_server_does_not_hang_the_monitor() {
+    need_servers!();
+    let svc = builtin_service("tb-hung");
+    // the user whose sftp never answers for any mount point but "/" (see the test server)
+    let sid = svc
+        .call(
+            "save_server",
+            json!({"name": "hung", "host": "sshd-sftponly", "port": 22, "username": "otheruser", "password": "otherpass"}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let session = connect(&svc, &sid, |_| None);
+    let asked = std::time::Instant::now();
+    let v = volumes(&svc, &session);
+    assert!(
+        asked.elapsed() < Duration::from_secs(20),
+        "{:?}",
+        asked.elapsed()
+    );
+    let list = v.as_array().expect("volumes");
+    assert!(
+        list.iter()
+            .any(|d| d["mount"] == "/" && d["total"].is_u64()),
+        "{v}"
+    );
+    assert!(
+        list.iter()
+            .any(|d| d["mount"] != "/" && d.get("total").is_none()),
+        "{v}"
+    );
+    // the graphs and the files go on, and the silent disk is not asked again
+    svc.call("monitor_sample", json!({"session_id": session}))
+        .unwrap();
+    svc.call("list_dir", json!({"session_id": session, "path": "/"}))
+        .unwrap();
+    let again = std::time::Instant::now();
+    // free space moves between two looks: compare which disks answered
+    let answered = |v: &Value| -> Vec<(Value, bool)> {
+        let list = v.as_array().expect("volumes");
+        list.iter()
+            .map(|d| (d["mount"].clone(), d.get("total").is_some()))
+            .collect()
+    };
+    assert_eq!(answered(&volumes(&svc, &session)), answered(&v));
+    assert!(
+        again.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        again.elapsed()
+    );
+}

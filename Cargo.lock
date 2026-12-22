@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell"
-version = "1.10.0"
+version = "1.10.1"
 dependencies = [
  "d256shell-core",
  "drag",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell-core"
-version = "1.10.0"
+version = "1.10.1"
 dependencies = [
  "argon2",
  "base64ct",
@@ -981,6 +981,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.3",
  "hmac",
+ "libc",
  "portable-pty",
  "russh",
  "russh-sftp",
@@ -996,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell-devbridge"
-version = "1.10.0"
+version = "1.10.1"
 dependencies = [
  "base64ct",
  "d256shell-core",

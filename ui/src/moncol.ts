@@ -5,10 +5,11 @@ import { t } from './i18n';
 import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
 import { getSettings, onSettings, updateSettings } from './settings';
+import { renderSpace, SpaceHistory } from './space';
 import { fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
 
 /** Every indicator, in the order they are shown. */
-const ORDER = ['cpu', 'mem', 'gpu3d', 'cuda', 'vram', 'gputemp', 'cputemp', 'disk', 'net', 'procs'] as const;
+const ORDER = ['cpu', 'mem', 'gpu3d', 'cuda', 'vram', 'gputemp', 'cputemp', 'disk', 'space', 'net', 'procs'] as const;
 type Ind = (typeof ORDER)[number];
 
 const DEFAULTS: Record<'local' | 'server', Ind[]> = {
@@ -27,11 +28,12 @@ const gpuHas = (k: Ind, g: GpuSample): boolean => (k === 'cuda' ? Object.keys(g.
 const sorted = (set: Set<string>): string[] => [...set].sort((a, b) => ORDER.indexOf(a.split(':')[0] as Ind) - ORDER.indexOf(b.split(':')[0] as Ind) || a.localeCompare(b));
 
 const label = (k: Ind): string =>
-  ({ cpu: 'CPU', mem: t('Memory'), gpu3d: t('GPU 3D'), cuda: 'CUDA (Compute)', vram: t('Video memory'), gputemp: t('GPU temperature'), cputemp: t('CPU temp.'), disk: t('Disks'), net: t('Network'), procs: t('Processes') })[k];
+  ({ cpu: 'CPU', mem: t('Memory'), gpu3d: t('GPU 3D'), cuda: 'CUDA (Compute)', vram: t('Video memory'), gputemp: t('GPU temperature'), cputemp: t('CPU temp.'), disk: t('Disks'), space: t('Disk space'), net: t('Network'), procs: t('Processes') })[k];
 
 /** Which indicators this target can show (a server has no video card and no process list). */
-function available(s: Sample | null): Set<Ind> {
+function available(s: Sample | null, space: SpaceHistory | undefined): Set<Ind> {
   const out = new Set<Ind>(['cpu', 'mem', 'disk', 'net']);
+  if (space?.volumes !== null) out.add('space'); // not offered where the computer cannot say
   if (!s) return out;
   for (const k of GPU_KINDS) if (s.gpus?.some((g) => gpuHas(k, g))) out.add(k); // CUDA: only the Windows counters tell it
   if (s.cpu_temp != null) out.add('cputemp');
@@ -49,9 +51,11 @@ interface Spec {
   max?: number;
   min?: number;
   rows?: string[][];
+  /** The list of disks and their free space instead of a graph. */
+  space?: SpaceHistory;
 }
 
-function specs(chosen: Set<string>, s: Sample, pts: Point[]): Spec[] {
+function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory): Spec[] {
   const last = pts[pts.length - 1];
   const out: Spec[] = [];
   const multi = (s.gpus?.length ?? 0) > 1;
@@ -66,6 +70,8 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[]): Spec[] {
         const dp = last?.disks.find((x) => x.name === d.name);
         out.push({ id: `disk:${d.name}`, title: t('Disk {0} ({1})', i, d.name), value: fmtPct(dp?.util ?? null), color: '#5cc258', series: [{ data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), color: '#5cc258', fill: true }], max: 100 });
       });
+    } else if (k === 'space') {
+      if (space.volumes?.length) out.push({ id: 'space', title: t('Disk space'), value: '', color: '#5cc258', series: [], space });
     } else if (k === 'net') {
       out.push({
         id: 'net',
@@ -108,6 +114,7 @@ interface Tile {
   value: HTMLElement;
   canvas: HTMLCanvasElement | null;
   table: HTMLElement | null;
+  space: HTMLElement | null;
 }
 
 export class MonitorColumn {
@@ -156,7 +163,7 @@ export class MonitorColumn {
 
   /** What a server has to read for the ticked indicators (the video card and the processes exist only on this computer). */
   private parts(): Part[] {
-    const map: Partial<Record<string, Part>> = { cpu: 'cpu', mem: 'mem', disk: 'disks', net: 'net' };
+    const map: Partial<Record<string, Part>> = { cpu: 'cpu', mem: 'mem', disk: 'disks', space: 'space', net: 'net' };
     return [...this.chosen()].flatMap((k) => (map[k] ? [map[k]!] : []));
   }
 
@@ -197,7 +204,7 @@ export class MonitorColumn {
 
   private fillPop(): void {
     const sample = this.watch?.src.last ?? null;
-    const have = available(sample);
+    const have = available(sample, this.watch?.src.space);
     const on = this.chosen();
     const gpus = sample?.gpus ?? [];
     const first = gpus[0];
@@ -254,10 +261,11 @@ export class MonitorColumn {
     if (tl) return tl;
     const title = h('span', { class: 'mt-t' });
     const value = h('span', { class: 'mt-v' });
-    const canvas = sp.rows ? null : (h('canvas', { class: 'mt-chart' }) as HTMLCanvasElement);
+    const canvas = sp.rows || sp.space ? null : (h('canvas', { class: 'mt-chart' }) as HTMLCanvasElement);
     const table = sp.rows ? h('table', { class: 'tm-procs', 'data-testid': 'mon-procs' }) : null;
-    const el = h('div', { class: 'mt', 'data-testid': 'mon-tile', 'data-tile': sp.id }, h('div', { class: 'mt-head' }, title, value), canvas ?? table);
-    tl = { el, title, value, canvas, table };
+    const space = sp.space ? h('div', { class: 'sp-list', 'data-testid': 'mon-space' }) : null;
+    const el = h('div', { class: 'mt', 'data-testid': 'mon-tile', 'data-tile': sp.id }, h('div', { class: 'mt-head' }, title, value), canvas ?? table ?? space);
+    tl = { el, title, value, canvas, table, space };
     this.tiles.set(sp.id, tl);
     return tl;
   }
@@ -276,7 +284,7 @@ export class MonitorColumn {
     }
     this.body.querySelector('.mt-wait')?.remove();
     const { pts, n } = windowOf(src.history, src.intervalSec);
-    const list = specs(this.chosen(), s, pts);
+    const list = specs(this.chosen(), s, pts, src.space);
     const keep = new Set(list.map((x) => x.id));
     for (const [id, tl] of this.tiles) {
       if (!keep.has(id)) {
@@ -293,6 +301,7 @@ export class MonitorColumn {
       tl.value.textContent = sp.value;
       tl.el.style.borderLeftColor = sp.color;
       if (tl.canvas) drawChart(tl.canvas, sp.series, { max: sp.max, min: sp.min, frame: sp.color, points: n, grid: true });
+      if (tl.space && sp.space) renderSpace(tl.space, sp.space);
       if (tl.table && sp.rows) {
         clear(tl.table);
         tl.table.append(h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'CPU'), h('th', {}, 'GPU'), h('th', {}, t('VRAM'))));

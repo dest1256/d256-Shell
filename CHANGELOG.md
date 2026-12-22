@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.1 — 2026-12-22
+**Added**
+- **Disk space in the monitor.** For every disk: mount point, used of total, free, percent and a bar that changes colour at 80% and at 95%; after a few minutes of watching, how fast it fills up (for example +120 MB/h). On a server the list comes from `/proc/mounts` (without system file systems and repeats) and the sizes from the SFTP extension `statvfs@openssh.com`; no commands are run and no new login is made. A server without the extension shows no block. A network disk that does not answer is marked “No answer” and does not stop the monitor. Tick “Disk space” in the monitor column, or open the “Monitor” tab.
+
 ## 1.10.0 — 2026-12-22
 A security fix for jump hosts, settings per folder and server, a built-in terminal as an alternative to the system `ssh`, `-J` for files and the monitor, lower memory use and many bug fixes. **Please update if you use jump hosts.**
 

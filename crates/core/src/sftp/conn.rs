@@ -7,6 +7,7 @@ use super::model::{DirEntry, EntryKind};
 use crate::known_hosts::{self, Verdict};
 use crate::prompt::{classify, PromptKind};
 use crate::remote_path;
+use crate::space::{self, Volume};
 use russh::client::{self, Handle, Handler, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PublicKey};
 use russh::MethodKind;
@@ -414,6 +415,16 @@ impl Link {
     }
 }
 
+/// How long one disk may take to answer.
+const SPACE_WAIT: Duration = Duration::from_secs(3);
+
+#[derive(Default)]
+struct SpaceState {
+    channel: Option<SftpSession>,
+    /// Mount points that did not answer in this connection.
+    silent: std::collections::HashSet<String>,
+}
+
 pub struct SftpConnection {
     /// The russh connection; `None` when SFTP runs through a system `ssh` process (`proc`).
     handle: Option<Arc<Handle<Client>>>,
@@ -431,6 +442,8 @@ pub struct SftpConnection {
     light: tokio::sync::OnceCell<Option<SftpSession>>,
     /// User and group names of the server (`/etc/passwd`, `/etc/group`), for the owner column.
     names: tokio::sync::Mutex<Names>,
+    /// The disk space questions of the monitor (see `disk_space`).
+    space: tokio::sync::Mutex<SpaceState>,
     /// Open `/proc` files of the monitor (kept between samples).
     pub(crate) mon: tokio::sync::Mutex<crate::monitor::MonState>,
 }
@@ -635,6 +648,7 @@ impl SftpConnection {
             light: tokio::sync::OnceCell::new(),
             mon: Default::default(),
             names: Default::default(),
+            space: Default::default(),
         })
     }
 
@@ -649,29 +663,88 @@ impl SftpConnection {
     /// bytes: every small file used to cost about twenty requests. Falls back to the main channel when the server
     /// refuses a second one.
     pub async fn light(&self) -> &SftpSession {
-        let l = self
-            .light
-            .get_or_init(|| async {
-                let handle = self.handle.as_ref()?;
-                let mut ch = handle.channel_open_session().await.ok()?;
-                ch.request_subsystem(true, "sftp").await.ok()?;
-                loop {
-                    match tokio::time::timeout(Duration::from_secs(5), ch.wait()).await {
-                        Ok(Some(russh::ChannelMsg::Success)) => break,
-                        Ok(Some(russh::ChannelMsg::Failure)) | Ok(None) | Err(_) => return None,
-                        Ok(Some(_)) => continue,
+        let l = self.light.get_or_init(|| self.extra_channel()).await;
+        l.as_ref().unwrap_or(&self.sftp)
+    }
+
+    /// One more SFTP channel on the same connection (no new login): `None` through a system `ssh` process, and when
+    /// the server refuses it.
+    async fn extra_channel(&self) -> Option<SftpSession> {
+        let handle = self.handle.as_ref()?;
+        let mut ch = handle.channel_open_session().await.ok()?;
+        ch.request_subsystem(true, "sftp").await.ok()?;
+        loop {
+            match tokio::time::timeout(Duration::from_secs(5), ch.wait()).await {
+                Ok(Some(russh::ChannelMsg::Success)) => break,
+                Ok(Some(russh::ChannelMsg::Failure)) | Ok(None) | Err(_) => return None,
+                Ok(Some(_)) => continue,
+            }
+        }
+        let cfg = russh_sftp::client::Config {
+            max_concurrent_reads: 1,
+            ..Default::default()
+        };
+        SftpSession::new_with_config(ch.into_stream(), cfg)
+            .await
+            .ok()
+    }
+
+    /// The disks of the server: the mount points of `/proc/mounts`, sized with `statvfs@openssh.com`. `None` when the
+    /// server has no `/proc` or not that extension (the screen then has no such block). No command is run.
+    ///
+    /// `sftp-server` answers one request after the other, so a hung network disk stops the channel that asked. The
+    /// questions therefore go over a channel of their own, which is given up (and the disk never asked again) when
+    /// there is no answer. Without such a channel (system `ssh`) network disks are not asked at all.
+    pub async fn disk_space(&self) -> Option<Vec<Volume>> {
+        let text = self.read_small("/proc/mounts", 1 << 20).await?;
+        let mut st = self.space.lock().await;
+        let mut out = Vec::new();
+        for m in space::parse_mounts(&text) {
+            let unknown = |m: space::Mount| Volume {
+                mount: m.path,
+                size: None,
+            };
+            if st.silent.contains(&m.path) {
+                out.push(unknown(m));
+                continue;
+            }
+            if st.channel.is_none() {
+                st.channel = self.extra_channel().await;
+            }
+            if st.channel.is_none() && m.is_network() {
+                out.push(unknown(m));
+                continue;
+            }
+            let sftp = st.channel.as_ref().unwrap_or(&self.sftp);
+            match tokio::time::timeout(SPACE_WAIT, sftp.fs_info(m.path.clone())).await {
+                Ok(Ok(Some(s))) => {
+                    let unit = if s.fragment_size > 0 {
+                        s.fragment_size
+                    } else {
+                        s.block_size
+                    };
+                    if let Some(size) =
+                        space::size_of(unit, s.blocks, s.blocks_free, s.blocks_avail)
+                    {
+                        out.push(Volume {
+                            mount: m.path,
+                            size: Some(size),
+                        });
                     }
                 }
-                let cfg = russh_sftp::client::Config {
-                    max_concurrent_reads: 1,
-                    ..Default::default()
-                };
-                SftpSession::new_with_config(ch.into_stream(), cfg)
-                    .await
-                    .ok()
-            })
-            .await;
-        l.as_ref().unwrap_or(&self.sftp)
+                Ok(Ok(None)) => return None,
+                // not for this user (another user's FUSE mount ...): leave it out
+                Ok(Err(_)) => {}
+                Err(_) => {
+                    if let Some(c) = st.channel.take() {
+                        let _ = c.close().await;
+                    }
+                    st.silent.insert(m.path.clone());
+                    out.push(unknown(m));
+                }
+            }
+        }
+        Some(out)
     }
 
     /// Drop the link without consuming the connection (used when the user cancels everything, and in tests).

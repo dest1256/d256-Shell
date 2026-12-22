@@ -989,5 +989,10 @@ const catalog: Record<string, string> = {
   "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "Ein Sprungserver verlangt ein Passwort, und der Monitor kann es nicht erfragen: Er startet einen eigenen ssh-Prozess ohne Rückfragen. Wählen Sie für den Monitor den integrierten Client (Einstellungen → Sicherheit oder die Registerkarte „Einstellungen“ des Servers).",
   "Could not create a private folder for the key: {0}": "Der private Ordner für den Schlüssel konnte nicht erstellt werden: {0}",
   "Could not get random numbers: {0}": "Es konnten keine Zufallszahlen erzeugt werden: {0}",
+  "Disk space": "Speicherplatz",
+  "No answer": "Keine Antwort",
+  "{0} of {1}": "{0} von {1}",
+  "{0} free": "{0} frei",
+  "{0}/h": "{0}/h",
 };
 export default catalog;

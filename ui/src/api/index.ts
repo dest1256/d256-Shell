@@ -169,6 +169,14 @@ export interface Settings {
   paste_warn_bytes: number;
 }
 
+/** A disk of the monitor; no sizes: it was not asked or did not answer. */
+export interface Volume {
+  mount: string;
+  total?: number;
+  used?: number;
+  free?: number;
+}
+
 export interface SshInfo {
   found: boolean;
   error?: string;
@@ -281,6 +289,9 @@ export const api = {
   archiveCreate: (paths: string[], name: string) => call<{ path: string; dir: string; files: number; dirs: number; skipped: number; bytes_in: number; bytes_out: number }>('archive_create', { paths, name }),
   lfsList: (path?: string) => call<Listing>('lfs_list', { path }),
   lfs: <T = Record<string, never>>(op: string, params: Record<string, unknown> = {}) => call<T>('lfs', { op, ...params }),
+  /** `volumes: null`: the server cannot say (no `/proc` or no `statvfs` over SFTP). */
+  diskSpace: (session_id: string) => call<{ volumes: Volume[] | null }>('disk_space', { session_id }),
+  localDiskSpace: () => call<{ volumes: Volume[] | null }>('local_disk_space'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),
   shellProfiles: () => call<{ profiles: ShellProfile[]; startup: string }>('shell_profiles'),
   localOpen: (profile_id: string, cols: number, rows: number) => call<{ term_id: string }>('local_term_open', { profile_id, cols, rows }),

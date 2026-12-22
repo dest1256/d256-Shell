@@ -1,5 +1,6 @@
 // The t("Monitor") tab: a resource list on the left and the details of the selected resource on the right, laid out
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
+import { fullest, percentFull, renderSpace, SpaceHistory } from './space';
 import { clear, h } from './dom';
 import { getSettings, updateSettings } from './settings';
 import { drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
@@ -8,7 +9,7 @@ import { t, locale } from './i18n';
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
 const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: '#4ade80', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8' };
 
-type Key = 'cpu' | 'mem' | 'procs' | `gpu:${string}` | `disk:${string}` | `net:${string}`;
+type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}`;
 
 export const fmt1 = (v: number) => v.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 export const fmtPct = (v: number | null) => (v === null ? '…' : `${Math.round(v)}%`);
@@ -160,6 +161,17 @@ function memView(): View {
       tb.set(1, m.swap_total ? fmtBytes(m.swap_total - m.swap_free) : 'none');
       tb.set(2, m.swap_total ? fmtBytes(m.swap_total) : 'none');
     },
+  };
+}
+
+// ------------------------------------------------------------------ disk space
+
+function spaceView(history: SpaceHistory): View {
+  const hd = head(t('Disk space'), '');
+  const list = h('div', { class: 'sp-list sp-wide', 'data-testid': 'md-space' });
+  return {
+    el: h('div', { class: 'tm-pane' }, hd.el, list),
+    update: () => renderSpace(list, history),
   };
 }
 
@@ -434,6 +446,8 @@ export class MonitorDetail {
       const dp = last?.disks.find((x) => x.name === d.name);
       out.push({ key: `disk:${d.name}`, title: t('Disk {0} ({1})', idx, d.name), sub: `${dev?.kind ? dev.kind + ' ' : ''}${fmtPct(dp?.util ?? null)}`, color: C.disk, data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), max: 100 });
     });
+    const full = fullest(this.src.space.volumes ?? []);
+    if (this.src.space.volumes?.length) out.push({ key: 'space', title: t('Disk space'), sub: full ? `${full.mount} ${percentFull(full)}%` : '', color: C.disk, data: [], max: 100 });
     (s.gpus ?? []).forEach((g) => {
       const gp = last?.gpus.find((x) => x.id === g.id);
       out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', sub: `3D ${fmtPct(gp?.d3 ?? null)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
@@ -450,6 +464,7 @@ export class MonitorDetail {
     if (key === 'cpu') return cpuView(() => ((this.cpuTotal = !this.cpuTotal), (this.view = null), this.schedule()), this.cpuTotal);
     if (key === 'mem') return memView();
     if (key === 'procs') return procsView();
+    if (key === 'space') return spaceView(this.src.space);
     if (key.startsWith('gpu:')) return gpuView(key.slice(4));
     if (key.startsWith('disk:')) return diskView(key.slice(5));
     return netView(key.slice(4));

@@ -124,6 +124,7 @@ pub struct Service {
     askpass_exe: std::path::PathBuf,
     /// Counters of this computer (the local monitor keeps state between samples).
     localmon: Mutex<crate::localmon::LocalMonitor>,
+    localspace: Mutex<crate::space::LocalSpace>,
 }
 
 /// A line in the log of the data folder (never put secrets in `msg`).
@@ -202,6 +203,7 @@ impl Service {
             settings: Mutex::new(settings),
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
+            localspace: Default::default(),
         }
     }
 
@@ -624,6 +626,11 @@ impl Service {
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
             "local_monitor_sample" => Ok(self.local_monitor_sample(&params)),
+            "local_disk_space" => {
+                let v = self.localspace.lock().expect("lock").sample();
+                Ok(json!({ "volumes": v }))
+            }
+            "disk_space" => self.hub.disk_space(&need("session_id")?),
             "lfs_list" => self.lfs_list(&params),
             "lfs" => self.lfs(&params),
             "local_term_open" => self.local_term_open(&params),

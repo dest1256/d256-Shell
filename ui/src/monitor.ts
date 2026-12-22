@@ -1,6 +1,7 @@
 // Mini task manager under the terminal: numbers first, then (after a gap) small graphs; a click opens a
 // detailed pane with big graphs and the same numbers. The data is read from /proc over SFTP (nothing is
 // executed on the server), so it needs SFTP and a Linux server.
+import { SPACE_EVERY, SpaceHistory } from './space';
 import { api, ApiError } from './api';
 import { clear, h } from './dom';
 import { icon } from './icons';
@@ -172,6 +173,10 @@ export class MonitorSource {
   private prev: { s: Sample; at: number } | null = null;
   private running = false;
   private stopped = true;
+  /** The space on the disks: asked rarely and on its own, so a disk that hangs holds no graph up. */
+  readonly space = new SpaceHistory();
+  private spaceAt = -Infinity;
+  private spaceBusy = false;
   /** The user paused the graphs (no polling until resumed). */
   paused = false;
   /** Interval set for the server or its folders (ms); `undefined`: the general one. */
@@ -255,6 +260,7 @@ export class MonitorSource {
       if (s.info) this.info = s.info;
       this.last = s;
       this.error = null;
+      void this.pollSpace();
       if (this.prev) this.history.push(this.toPoint(this.prev, { s, at }));
       if (this.history.length > MAX_POINTS) this.history.shift();
       this.prev = { s, at };
@@ -271,6 +277,23 @@ export class MonitorSource {
       this.running = false;
     }
     this.schedule();
+  }
+
+  private async pollSpace(): Promise<void> {
+    const wanted = this.wants()?.includes('space') ?? true;
+    const now = performance.now();
+    if (!wanted || this.spaceBusy || now - this.spaceAt < SPACE_EVERY) return;
+    this.spaceBusy = true;
+    this.spaceAt = now;
+    try {
+      const r = this.local ? await api.localDiskSpace() : await api.diskSpace(this.session());
+      this.space.take(r.volumes, performance.now());
+      this.emit();
+    } catch {
+      // the monitor itself reports what is wrong with the connection
+    } finally {
+      this.spaceBusy = false;
+    }
   }
 
   private toPoint(a: { s: Sample; at: number }, b: { s: Sample; at: number }): Point {
@@ -323,7 +346,7 @@ export class MonitorSource {
 // ------------------------------------------------------------------ monitors shared by the tabs
 
 /** Parts of a server sample (each is one or two files of /proc): processor, memory, load average, uptime, network, disks. */
-export type Part = 'cpu' | 'mem' | 'load' | 'uptime' | 'net' | 'disks';
+export type Part = 'cpu' | 'mem' | 'load' | 'uptime' | 'net' | 'disks' | 'space';
 /** What the bars of a tab show; the full "Monitor" pane needs everything (null). */
 export const BAR_PARTS: Part[] = ['cpu', 'mem', 'load', 'uptime', 'net'];
 

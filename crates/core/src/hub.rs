@@ -1362,6 +1362,12 @@ impl Hub {
         Ok(c)
     }
 
+    /// The disks of the server; `volumes: null` when it cannot say (no `/proc` or no `statvfs` over SFTP).
+    pub fn disk_space(&self, session_id: &str) -> Result<Value, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(json!({ "volumes": self.rt.block_on(conn.disk_space()) }))
+    }
+
     /// Server load sample, read from `/proc` over SFTP (no command is run on the server).
     pub fn monitor_sample(
         &self,

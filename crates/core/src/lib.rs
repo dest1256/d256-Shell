@@ -18,6 +18,7 @@ pub mod remote_path;
 pub mod service;
 pub mod settings;
 pub mod sftp;
+pub mod space;
 pub mod terminal;
 pub mod transfers;
 pub mod vault;

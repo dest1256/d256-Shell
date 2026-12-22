@@ -989,5 +989,10 @@ const catalog: Record<string, string> = {
   "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).": "跳板主机要求输入密码，而监控无法询问：它启动自己的 ssh 进程且从不提问。请为监控选择内置客户端（设置 → 安全，或服务器的“设置”选项卡）。",
   "Could not create a private folder for the key: {0}": "无法为密钥创建私有文件夹：{0}",
   "Could not get random numbers: {0}": "无法获取随机数：{0}",
+  "Disk space": "磁盘空间",
+  "No answer": "无响应",
+  "{0} of {1}": "{0} / {1}",
+  "{0} free": "可用 {0}",
+  "{0}/h": "{0}/小时",
 };
 export default catalog;
