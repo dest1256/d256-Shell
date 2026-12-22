@@ -2049,16 +2049,25 @@ fn builtin_a_lost_connection_is_not_a_normal_exit() {
 
 fn volumes(svc: &Arc<Service>, session: &str) -> Value {
     svc.call("disk_space", json!({"session_id": session}))
-        .unwrap()["volumes"]
+        .unwrap()["disks"]
         .clone()
 }
 
+/// The file systems of all the cards.
+fn parts(v: &Value) -> Vec<Value> {
+    let cards = v.as_array().expect("disks");
+    cards
+        .iter()
+        .flat_map(|c| c["parts"].as_array().expect("parts").clone())
+        .collect()
+}
+
 fn assert_disks(v: &Value) {
-    let list = v.as_array().expect("volumes");
+    let list = parts(v);
     let root = list.iter().find(|d| d["mount"] == "/").expect("root");
     let n = |k: &str| root[k].as_u64().unwrap_or_else(|| panic!("{k}: {root}"));
     assert!(n("total") > 0 && n("used") <= n("total") && n("free") <= n("total"));
-    for d in list {
+    for d in &list {
         let m = d["mount"].as_str().unwrap();
         assert!(
             !["/proc", "/sys", "/dev"].contains(&m) && !m.starts_with("/proc/"),
@@ -2135,7 +2144,7 @@ fn a_disk_that_hangs_on_the_server_does_not_hang_the_monitor() {
         "{:?}",
         asked.elapsed()
     );
-    let list = v.as_array().expect("volumes");
+    let list = parts(&v);
     assert!(
         list.iter()
             .any(|d| d["mount"] == "/" && d["total"].is_u64()),
@@ -2154,8 +2163,8 @@ fn a_disk_that_hangs_on_the_server_does_not_hang_the_monitor() {
     let again = std::time::Instant::now();
     // free space moves between two looks: compare which disks answered
     let answered = |v: &Value| -> Vec<(Value, bool)> {
-        let list = v.as_array().expect("volumes");
-        list.iter()
+        parts(v)
+            .iter()
             .map(|d| (d["mount"].clone(), d.get("total").is_some()))
             .collect()
     };

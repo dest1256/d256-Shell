@@ -502,6 +502,20 @@ pub static DEFS: &[Def] = &[
             Section::Monitor,
         )
     },
+    Def {
+        export: false,
+        visible: false,
+        ..row(
+            "monitor_bar",
+            Kind::ObjList {
+                max_items: 300,
+                required: &["id"],
+            },
+            Dv::Empty,
+            "Bottom bar",
+            Section::Monitor,
+        )
+    },
     // ---- Security
     Def {
         keywords: &["vault", "lock", "idle"],

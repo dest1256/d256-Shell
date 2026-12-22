@@ -994,5 +994,22 @@ const catalog: Record<string, string> = {
   "{0} of {1}": "{0} de {1}",
   "{0} free": "{0} libres",
   "{0}/h": "{0}/h",
+  "Not mounted": "No montado",
+  "Part of {0}": "Parte de {0}",
+  "full in about {0} days": "lleno en unos {0} días",
+  "Total on all disks": "Total en todos los discos",
+  "Space": "Espacio",
+  "Growth": "Crecimiento",
+  "Device": "Dispositivo",
+  "Bottom bar": "Barra inferior",
+  "Drag to reorder (or Alt+↑ / Alt+↓). Tick what to show.": "Arrastre para cambiar el orden (o Alt+↑ / Alt+↓). Marque lo que se muestra.",
+  "Number": "Número",
+  "Number and graph": "Número y gráfico",
+  "Percent": "Porcentaje",
+  "Free space": "Espacio libre",
+  "Used of total": "Usado del total",
+  "Bar and percent": "Barra y porcentaje",
+  "Configure the bar": "Configurar la barra",
+  "More: {0} (does not fit)": "{0} más (no caben)"
 };
 export default catalog;

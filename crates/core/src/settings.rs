@@ -93,6 +93,8 @@ pub struct Settings {
     pub saved_tabs: Vec<serde_json::Value>,
     /// Offer to pack folders and many files into one tar.gz before sending them to a server.
     pub compress_uploads: bool,
+    /// The items of the bar under the terminal (`id`, `on`, `view`); empty = the default set and order.
+    pub monitor_bar: Vec<serde_json::Value>,
 }
 
 impl Default for Settings {
@@ -138,6 +140,7 @@ impl Default for Settings {
             restore_scripts: false,
             saved_tabs: Vec::new(),
             compress_uploads: true,
+            monitor_bar: Vec::new(),
         }
     }
 }
@@ -182,6 +185,9 @@ impl Settings {
         }
         self.saved_tabs.retain(serde_json::Value::is_object);
         self.saved_tabs.truncate(100);
+        self.monitor_bar
+            .retain(|x| x.get("id").and_then(serde_json::Value::as_str).is_some());
+        self.monitor_bar.truncate(300);
         if self.monitor_col_target.is_empty() {
             self.monitor_col_target = "auto".into();
         }

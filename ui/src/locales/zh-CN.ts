@@ -994,5 +994,22 @@ const catalog: Record<string, string> = {
   "{0} of {1}": "{0} / {1}",
   "{0} free": "可用 {0}",
   "{0}/h": "{0}/小时",
+  "Not mounted": "未挂载",
+  "Part of {0}": "属于 {0}",
+  "full in about {0} days": "约 {0} 天后写满",
+  "Total on all disks": "所有磁盘总计",
+  "Space": "空间",
+  "Growth": "增长",
+  "Device": "设备",
+  "Bottom bar": "底部栏",
+  "Drag to reorder (or Alt+↑ / Alt+↓). Tick what to show.": "拖动可调整顺序（或 Alt+↑ / Alt+↓）。勾选要显示的项目。",
+  "Number": "数值",
+  "Number and graph": "数值和图表",
+  "Percent": "百分比",
+  "Free space": "可用空间",
+  "Used of total": "已用/总量",
+  "Bar and percent": "进度条和百分比",
+  "Configure the bar": "配置底部栏",
+  "More: {0} (does not fit)": "另有 {0} 项（放不下）"
 };
 export default catalog;

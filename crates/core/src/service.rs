@@ -628,7 +628,7 @@ impl Service {
             "local_monitor_sample" => Ok(self.local_monitor_sample(&params)),
             "local_disk_space" => {
                 let v = self.localspace.lock().expect("lock").sample();
-                Ok(json!({ "volumes": v }))
+                Ok(json!({ "disks": v }))
             }
             "disk_space" => self.hub.disk_space(&need("session_id")?),
             "lfs_list" => self.lfs_list(&params),

@@ -7,7 +7,7 @@ use super::model::{DirEntry, EntryKind};
 use crate::known_hosts::{self, Verdict};
 use crate::prompt::{classify, PromptKind};
 use crate::remote_path;
-use crate::space::{self, Volume};
+use crate::space::{self, Card};
 use russh::client::{self, Handle, Handler, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PublicKey};
 use russh::MethodKind;
@@ -423,6 +423,7 @@ struct SpaceState {
     channel: Option<SftpSession>,
     /// Mount points that did not answer in this connection.
     silent: std::collections::HashSet<String>,
+    devices: Option<(String, space::Devices)>,
 }
 
 pub struct SftpConnection {
@@ -689,30 +690,26 @@ impl SftpConnection {
             .ok()
     }
 
-    /// The disks of the server: the mount points of `/proc/mounts`, sized with `statvfs@openssh.com`. `None` when the
+    /// The disks of the server as cards (see `space`): `/proc`, `/sys` and `statvfs@openssh.com`. `None` when the
     /// server has no `/proc` or not that extension (the screen then has no such block). No command is run.
     ///
     /// `sftp-server` answers one request after the other, so a hung network disk stops the channel that asked. The
     /// questions therefore go over a channel of their own, which is given up (and the disk never asked again) when
     /// there is no answer. Without such a channel (system `ssh`) network disks are not asked at all.
-    pub async fn disk_space(&self) -> Option<Vec<Volume>> {
-        let text = self.read_small("/proc/mounts", 1 << 20).await?;
+    pub async fn disk_space(&self) -> Option<Vec<Card>> {
+        let text = self.read_small("/proc/self/mountinfo", 1 << 20).await?;
         let mut st = self.space.lock().await;
-        let mut out = Vec::new();
-        for m in space::parse_mounts(&text) {
-            let unknown = |m: space::Mount| Volume {
-                mount: m.path,
-                size: None,
-            };
+        let mut sized = Vec::new();
+        for m in space::parse_mountinfo(&text) {
             if st.silent.contains(&m.path) {
-                out.push(unknown(m));
+                sized.push((m, None));
                 continue;
             }
             if st.channel.is_none() {
                 st.channel = self.extra_channel().await;
             }
             if st.channel.is_none() && m.is_network() {
-                out.push(unknown(m));
+                sized.push((m, None));
                 continue;
             }
             let sftp = st.channel.as_ref().unwrap_or(&self.sftp);
@@ -726,10 +723,7 @@ impl SftpConnection {
                     if let Some(size) =
                         space::size_of(unit, s.blocks, s.blocks_free, s.blocks_avail)
                     {
-                        out.push(Volume {
-                            mount: m.path,
-                            size: Some(size),
-                        });
+                        sized.push((m, Some(size)));
                     }
                 }
                 Ok(Ok(None)) => return None,
@@ -740,11 +734,116 @@ impl SftpConnection {
                         let _ = c.close().await;
                     }
                     st.silent.insert(m.path.clone());
-                    out.push(unknown(m));
+                    sized.push((m, None));
                 }
             }
         }
-        Some(out)
+        let partitions = self
+            .read_small("/proc/partitions", 1 << 20)
+            .await
+            .unwrap_or_default();
+        // the description of the devices is read again only when the disks or the mounts change
+        let key = format!("{partitions}{text}");
+        if st.devices.as_ref().is_none_or(|(k, _)| *k != key) {
+            let d = self.block_devices(&partitions).await;
+            st.devices = Some((key, d));
+        }
+        let mut devices = st.devices.as_ref().map(|d| d.1.clone()).unwrap_or_default();
+        for (name, d) in devices.disks.iter_mut() {
+            d.2 = self.disk_temp(name).await;
+        }
+        Some(space::cards(&sized, &devices))
+    }
+
+    /// Names in a folder of `/sys` (empty when there is none).
+    async fn sys_list(&self, path: &str) -> Vec<String> {
+        match self.light().await.read_dir(path.to_string()).await {
+            Ok(rd) => rd
+                .map(|e| e.file_name())
+                .filter(|n| n != "." && n != ".." && !n.contains('/'))
+                .collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    async fn block_devices(&self, partitions: &str) -> space::Devices {
+        let mut d = space::Devices {
+            blocks: space::parse_partitions(partitions),
+            ..Default::default()
+        };
+        // loop and memory devices are never part of a disk
+        let names: Vec<String> = d
+            .blocks
+            .keys()
+            .filter(|n| !["loop", "ram", "zram"].iter().any(|p| n.starts_with(p)))
+            .take(256)
+            .cloned()
+            .collect();
+        for n in names {
+            if n.starts_with("dm-") || n.starts_with("md") {
+                let list = self.sys_list(&format!("/sys/class/block/{n}/slaves")).await;
+                d.slaves.insert(n.clone(), list);
+            }
+            if n.starts_with("dm-") {
+                let p = format!("/sys/class/block/{n}/dm/name");
+                let u = format!("/sys/class/block/{n}/dm/uuid");
+                let (name, uuid) = tokio::join!(self.read_small(&p, 512), self.read_small(&u, 512));
+                let trim = |x: Option<String>| x.unwrap_or_default().trim().to_owned();
+                d.dm.insert(n.clone(), (trim(name), trim(uuid)));
+            } else if n.starts_with("md") {
+                if let Some(l) = self
+                    .read_small(&format!("/sys/class/block/{n}/md/level"), 64)
+                    .await
+                {
+                    d.md_level.insert(n.clone(), l.trim().to_owned());
+                }
+            }
+            let udev = format!("/run/udev/data/b{}", d.blocks[&n].0);
+            if let Some(u) = self.read_small(&udev, 16 * 1024).await {
+                d.udev.insert(n.clone(), u);
+            }
+            if d.is_disk(&n) {
+                let rot = format!("/sys/block/{n}/queue/rotational");
+                let model = format!("/sys/block/{n}/device/model");
+                let (rot, model) =
+                    tokio::join!(self.read_small(&rot, 64), self.read_small(&model, 256));
+                let kind = match rot.as_deref().map(str::trim) {
+                    Some("1") => "HDD",
+                    Some("0") => "SSD",
+                    _ => "",
+                };
+                let model = model.unwrap_or_default().trim().to_owned();
+                d.disks.insert(n.clone(), (kind.to_owned(), model, None));
+            }
+        }
+        for uuid in self.sys_list("/sys/fs/btrfs").await {
+            let list = self
+                .sys_list(&format!("/sys/fs/btrfs/{uuid}/devices"))
+                .await;
+            d.btrfs.push(list);
+        }
+        d
+    }
+
+    /// The temperature the kernel shows to everybody (NVMe; SATA with the `drivetemp` module). SMART needs root.
+    async fn disk_temp(&self, name: &str) -> Option<i32> {
+        let base = format!("/sys/block/{name}/device");
+        let entry = self
+            .sys_list(&base)
+            .await
+            .into_iter()
+            .find(|e| e.starts_with("hwmon"))?;
+        let dir = if entry == "hwmon" {
+            let sub = self
+                .sys_list(&format!("{base}/hwmon"))
+                .await
+                .into_iter()
+                .next()?;
+            format!("{base}/hwmon/{sub}")
+        } else {
+            format!("{base}/{entry}")
+        };
+        space::parse_temp(&self.read_small(&format!("{dir}/temp1_input"), 64).await?)
     }
 
     /// Drop the link without consuming the connection (used when the user cancels everything, and in tests).

@@ -165,16 +165,35 @@ export interface Settings {
   /** Tabs of the last run (see tabstate.ts). */
   saved_tabs: Record<string, unknown>[];
   compress_uploads: boolean;
+  monitor_bar: Record<string, unknown>[];
   paste_warn_lines: number;
   paste_warn_bytes: number;
 }
 
-/** A disk of the monitor; no sizes: it was not asked or did not answer. */
-export interface Volume {
+/** A file system of a disk card; no sizes: it was not asked or did not answer. */
+export interface Part {
   mount: string;
+  fs: string;
+  role?: 'boot' | 'recovery';
   total?: number;
   used?: number;
   free?: number;
+}
+
+/** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */
+export interface Card {
+  id: string;
+  type: 'disk' | 'volume' | 'btrfs' | 'zfs' | 'network' | 'other';
+  kind: string;
+  model: string;
+  capacity: number | null;
+  members: string[];
+  part_of: string;
+  temp: number | null;
+  total?: number;
+  used?: number;
+  free?: number;
+  parts: Part[];
 }
 
 export interface SshInfo {
@@ -289,9 +308,9 @@ export const api = {
   archiveCreate: (paths: string[], name: string) => call<{ path: string; dir: string; files: number; dirs: number; skipped: number; bytes_in: number; bytes_out: number }>('archive_create', { paths, name }),
   lfsList: (path?: string) => call<Listing>('lfs_list', { path }),
   lfs: <T = Record<string, never>>(op: string, params: Record<string, unknown> = {}) => call<T>('lfs', { op, ...params }),
-  /** `volumes: null`: the server cannot say (no `/proc` or no `statvfs` over SFTP). */
-  diskSpace: (session_id: string) => call<{ volumes: Volume[] | null }>('disk_space', { session_id }),
-  localDiskSpace: () => call<{ volumes: Volume[] | null }>('local_disk_space'),
+  /** `disks: null`: the server cannot say (no `/proc` or no `statvfs` over SFTP). */
+  diskSpace: (session_id: string) => call<{ disks: Card[] | null }>('disk_space', { session_id }),
+  localDiskSpace: () => call<{ disks: Card[] | null }>('local_disk_space'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),
   shellProfiles: () => call<{ profiles: ShellProfile[]; startup: string }>('shell_profiles'),
   localOpen: (profile_id: string, cols: number, rows: number) => call<{ term_id: string }>('local_term_open', { profile_id, cols, rows }),

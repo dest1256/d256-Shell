@@ -1,13 +1,13 @@
 // The t("Monitor") tab: a resource list on the left and the details of the selected resource on the right, laid out
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
-import { fullest, percentFull, renderSpace, SpaceHistory } from './space';
+import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h } from './dom';
 import { getSettings, updateSettings } from './settings';
 import { drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
 import { t, locale } from './i18n';
 
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
-const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: '#4ade80', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8' };
+const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: '#4ade80', cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
 
 type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}`;
 
@@ -166,18 +166,30 @@ function memView(): View {
 
 // ------------------------------------------------------------------ disk space
 
-function spaceView(history: SpaceHistory): View {
+function spaceView(history: SpaceHistory, open: (id: string) => void): View {
   const hd = head(t('Disk space'), '');
-  const list = h('div', { class: 'sp-list sp-wide', 'data-testid': 'md-space' });
+  const box = h('div', { class: 'tm-pane', 'data-testid': 'md-space' });
+  let drawn = '';
   return {
-    el: h('div', { class: 'tm-pane' }, hd.el, list),
-    update: () => renderSpace(list, history),
+    el: h('div', { class: 'tm-pane' }, hd.el, box),
+    update: () => {
+      // drawn again only when a figure changed, so a click is not lost under the pointer
+      const now = JSON.stringify([history.cards, (history.cards ?? []).map((c) => history.cardRate(c))]);
+      if (now !== drawn) renderSpacePage(box, history, open);
+      drawn = now;
+    },
   };
 }
 
+/** The cards of a disk of the list: by its name; on Windows by the drive letters in the name ("0 C: D:"). */
+const cardsOf = (history: SpaceHistory, name: string) => {
+  const letters: string[] = name.match(/[A-Z]:/g) ?? [];
+  return (history.cards ?? []).filter((c) => c.id === name || letters.includes(c.id));
+};
+
 // ------------------------------------------------------------------ disk
 
-function diskView(name: string): View {
+function diskView(name: string, history: SpaceHistory): View {
   const hd = head(t('Disk {0}', name), '');
   const act = chartBox(`disk-${name}-active`, t('Active time'), C.disk, 200);
   const io = chartBox(`disk-${name}-io`, t('Disk transfer rate (solid: read, dashed: write)'), C.disk, 110);
@@ -192,8 +204,18 @@ function diskView(name: string): View {
     [t('Model'), '—'],
     [t('Operations per second (r / w)'), '—'],
     [t('Request queue'), '—'],
+    [t('Device'), name.includes(' ') ? '—' : `/dev/${name}`],
+    [t('Temperature'), '—'],
   ]);
-  const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el));
+  // the rows a disk may not have: "Device" on Windows, the temperature where the kernel does not give it
+  const optional = (i: number, show: boolean) => {
+    for (const x of [tb.el.children[2 * i], tb.el.children[2 * i + 1]]) (x as HTMLElement).style.display = show ? '' : 'none';
+  };
+  optional(5, !name.includes(' '));
+  optional(6, false);
+  const space = h('div', { class: 'tm-pane', 'data-testid': 'md-disk-space' });
+  let drawn = '';
+  const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el), space);
   return {
     el,
     update(s, hist, iv, info) {
@@ -217,6 +239,13 @@ function diskView(name: string): View {
       tb.set(2, dev?.model || '—');
       tb.set(3, last ? `${Math.round(last.ri)} / ${Math.round(last.wi)}` : '…');
       tb.set(4, last ? String(last.queue) : '…');
+      const cards = cardsOf(history, name);
+      const temp = cards.find((c) => c.temp !== null)?.temp ?? null;
+      optional(6, temp !== null);
+      if (temp !== null) tb.set(6, `${temp} °C`);
+      const now = JSON.stringify([cards, cards.map((c) => history.cardRate(c))]);
+      if (now !== drawn) renderSpaceBlock(space, cards, history);
+      drawn = now;
     },
   };
 }
@@ -441,13 +470,13 @@ export class MonitorDetail {
       { key: 'cpu', title: 'CPU', sub: `${fmtPct(last?.cpu ?? null)} ${fmtGhz(s.cpu_mhz)}`.trim(), color: C.cpu, data: pts.map((p) => p.cpu), max: 100 },
       { key: 'mem', title: t('Memory'), sub: m ? `${fmt1((m.total - m.available) / 1073741824)}/${fmt1(m.total / 1073741824)} GB (${fmtPct(last?.mem ?? null)})` : '', color: C.mem, data: pts.map((p) => p.mem), max: 100 },
     ];
+    const full = fullest(this.src.space.cards ?? []);
+    if (this.src.space.cards?.length) out.push({ key: 'space', title: t('Disk space'), sub: full ? `${full.id} ${percentFull(full)}%` : '', color: C.space, data: [], max: 100 });
     (s.disks ?? []).forEach((d, idx) => {
       const dev = info?.devices?.disks?.[d.name];
       const dp = last?.disks.find((x) => x.name === d.name);
       out.push({ key: `disk:${d.name}`, title: t('Disk {0} ({1})', idx, d.name), sub: `${dev?.kind ? dev.kind + ' ' : ''}${fmtPct(dp?.util ?? null)}`, color: C.disk, data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), max: 100 });
     });
-    const full = fullest(this.src.space.volumes ?? []);
-    if (this.src.space.volumes?.length) out.push({ key: 'space', title: t('Disk space'), sub: full ? `${full.mount} ${percentFull(full)}%` : '', color: C.disk, data: [], max: 100 });
     (s.gpus ?? []).forEach((g) => {
       const gp = last?.gpus.find((x) => x.id === g.id);
       out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', sub: `3D ${fmtPct(gp?.d3 ?? null)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
@@ -464,9 +493,15 @@ export class MonitorDetail {
     if (key === 'cpu') return cpuView(() => ((this.cpuTotal = !this.cpuTotal), (this.view = null), this.schedule()), this.cpuTotal);
     if (key === 'mem') return memView();
     if (key === 'procs') return procsView();
-    if (key === 'space') return spaceView(this.src.space);
+    if (key === 'space')
+      return spaceView(this.src.space, (id) => {
+        const disk = (this.src.last?.disks ?? []).find((d) => cardsOf(this.src.space, d.name).some((c) => c.id === id));
+        if (!disk) return;
+        this.selected = `disk:${disk.name}`;
+        this.schedule();
+      });
     if (key.startsWith('gpu:')) return gpuView(key.slice(4));
-    if (key.startsWith('disk:')) return diskView(key.slice(5));
+    if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space);
     return netView(key.slice(4));
   }
 
@@ -498,7 +533,8 @@ export class MonitorDetail {
           h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub)),
         ),
       );
-      drawChart(th, [{ data: it.data, color: it.color, fill: true }, ...(it.data2 ? [{ data: it.data2, color: it.color, dash: true }] : [])], { max: it.max, min: it.max ? undefined : 125 * 1024, frame: it.color, points: n });
+      if (it.key === 'space') spaceThumb(th, this.src.space.cards ?? []);
+      else drawChart(th, [{ data: it.data, color: it.color, fill: true }, ...(it.data2 ? [{ data: it.data2, color: it.color, dash: true }] : [])], { max: it.max, min: it.max ? undefined : 125 * 1024, frame: it.color, points: n });
     }
 
     // right: details of the selected resource (built once per selection, then only updated)

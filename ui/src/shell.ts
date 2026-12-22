@@ -12,7 +12,8 @@ import { engineName, overridesFor, watchOverrides } from './layers';
 import { clear, confirmDialog, h, modal, popupMenu, promptDialog, toast } from './dom';
 import { Explorer } from './explorer';
 import { SftpManager } from './sftpmgr';
-import { BAR_PARTS, LOCAL_TARGET, MonitorBar, monitors } from './monitor';
+import { MonitorBar, barParts } from './monbar';
+import { LOCAL_TARGET, monitors } from './monitor';
 import { MonitorColumn } from './moncol';
 import { getSettings, onSettings, reloadSettings, updateSettings } from './settings';
 import { autoCheck, dismissUpdate, openRelease } from './updates';
@@ -349,7 +350,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       split.addEventListener('pointerup', up);
     });
     // load of THIS computer (processor, memory, disks, network, video card): a bar under the terminal and a column on the right
-    const watch = monitors.watch(LOCAL_TARGET, () => activeId === id, () => (panes.active === 'monitor' ? null : BAR_PARTS));
+    const watch = monitors.watch(LOCAL_TARGET, () => activeId === id, () => (panes.active === 'monitor' ? null : barParts()));
     const mon = watch.src;
     const mcol = monitorColumn(LOCAL_TARGET, () => activeId === id);
     const bar = new MonitorBar(mon, () => void openMonitor(), undefined, () => mcol.toggle());
@@ -567,7 +568,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const target = s.serverId ? `server:${s.serverId}` : `adhoc:${id}`;
     const sessionNow = () => tab.sessions![tab.sessions!.length - 1];
     let unregister: (() => void) | null = info.sftp_error ? null : monitors.register(target, info.name, sessionNow);
-    const watch = monitors.watch(target, () => activeId === id, () => (panes.active === 'monitor' ? null : BAR_PARTS));
+    const watch = monitors.watch(target, () => activeId === id, () => (panes.active === 'monitor' ? null : barParts()));
     const mon = watch.src;
     const offOver = watchOverrides(s.serverId, (o) => {
       terminal.setOverrides(o);

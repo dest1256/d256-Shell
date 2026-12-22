@@ -255,7 +255,7 @@ export class MonitorSource {
       // device facts (disk size / model, link speed) are read with the first sample and again when a disk or an
       // interface shows up later (idle disks are hidden at first)
       const wantInfo = !this.info || this.missingDevices();
-      const s = (this.local ? await api.localMonitorSample(wantInfo) : await api.monitorSample(this.session(), wantInfo, this.wants())) as unknown as Sample;
+      const s = (this.local ? await api.localMonitorSample(wantInfo) : await api.monitorSample(this.session(), wantInfo, this.wants()?.filter((p) => p !== 'space') ?? null)) as unknown as Sample;
       const at = performance.now();
       if (s.info) this.info = s.info;
       this.last = s;
@@ -287,7 +287,7 @@ export class MonitorSource {
     this.spaceAt = now;
     try {
       const r = this.local ? await api.localDiskSpace() : await api.diskSpace(this.session());
-      this.space.take(r.volumes, performance.now());
+      this.space.take(r.disks, performance.now());
       this.emit();
     } catch {
       // the monitor itself reports what is wrong with the connection
@@ -348,7 +348,6 @@ export class MonitorSource {
 /** Parts of a server sample (each is one or two files of /proc): processor, memory, load average, uptime, network, disks. */
 export type Part = 'cpu' | 'mem' | 'load' | 'uptime' | 'net' | 'disks' | 'space';
 /** What the bars of a tab show; the full "Monitor" pane needs everything (null). */
-export const BAR_PARTS: Part[] = ['cpu', 'mem', 'load', 'uptime', 'net'];
 
 /** The target of the monitor of this computer; servers are "server:<id>" (a quick connection: "adhoc:<tab>"). */
 export const LOCAL_TARGET = 'local';
@@ -524,113 +523,3 @@ export function drawChart(canvas: HTMLCanvasElement, series: Series[], opts: { m
 }
 
 export const level = (v: number | null, warn = 70, crit = 90): string => (v === null ? '' : v >= crit ? 'crit' : v >= warn ? 'warn' : '');
-
-// ------------------------------------------------------------------ the bar
-
-export class MonitorBar {
-  readonly el: HTMLElement;
-  private nums = h('div', { class: 'mon-nums', 'data-testid': 'mon-nums' });
-  private graphs = h('div', { class: 'mon-graphs' });
-  private cCpu = h('canvas', { class: 'mon-spark', title: t('Processor load') }) as HTMLCanvasElement;
-  private cMem = h('canvas', { class: 'mon-spark', title: t('Memory') }) as HTMLCanvasElement;
-  private cNet = h('canvas', { class: 'mon-spark', title: t('Network') }) as HTMLCanvasElement;
-  private cGpu = h('canvas', { class: 'mon-spark', title: t('GPU') }) as HTMLCanvasElement;
-  private cVram = h('canvas', { class: 'mon-spark', title: t('Video memory') }) as HTMLCanvasElement;
-  private off: () => void;
-  private raf = 0;
-
-  constructor(
-    private src: MonitorSource,
-    onOpen: () => void,
-    private unavailable?: string,
-    /** When given, the bar has a button that folds / unfolds the monitor column next to the terminal. */
-    private onColumn?: () => void,
-  ) {
-    this.graphs.append(this.cCpu, this.cMem, this.cGpu, this.cVram, this.cNet);
-    this.el = h('div', { class: 'mon-bar', role: 'button', tabindex: '0', title: t('Click to open the detailed monitor'), 'data-testid': 'monitor-bar', onclick: onOpen, onkeydown: (e) => ((e as KeyboardEvent).key === 'Enter' && onOpen()) }, this.nums, h('div', { class: 'mon-gap' }), this.graphs);
-    this.off = src.subscribe(() => this.schedule());
-    this.render();
-    new ResizeObserver(() => this.schedule()).observe(this.el);
-  }
-
-  dispose(): void {
-    this.off();
-  }
-
-  setUnavailable(msg?: string): void {
-    this.unavailable = msg;
-    this.schedule();
-  }
-
-  setVisible(v: boolean): void {
-    this.el.style.display = v ? '' : 'none';
-  }
-
-  private schedule(): void {
-    if (this.raf) return;
-    this.raf = requestAnimationFrame(() => {
-      this.raf = 0;
-      this.render();
-    });
-  }
-
-  private item(label: string, value: string, cls = '', testid?: string): HTMLElement {
-    return h('span', { class: 'mon-item ' + cls, 'data-testid': testid }, h('span', { class: 'mon-l' }, label), h('span', { class: 'mon-v' }, value));
-  }
-
-  private render(): void {
-    clear(this.nums);
-    const s = this.src.last;
-    const p = this.src.history[this.src.history.length - 1];
-    if (this.unavailable || (!s && this.src.error)) {
-      this.nums.append(h('span', { class: 'mon-off', 'data-testid': 'mon-off' }, this.unavailable ?? this.src.error ?? ''));
-      this.graphs.style.display = 'none';
-      return;
-    }
-    this.graphs.style.display = '';
-    if (!s) {
-      this.nums.append(h('span', { class: 'mon-off' }, t('Collecting data…')));
-      return;
-    }
-    const mem = s.mem;
-    const used = mem ? mem.total - mem.available : 0;
-    const memPct = p?.mem ?? (mem && mem.total ? (used / mem.total) * 100 : null);
-    this.nums.append(
-      this.item('CPU', p?.cpu == null ? '…' : `${Math.round(p.cpu)}%`, level(p?.cpu ?? null), 'mon-cpu'),
-      this.item('RAM', memPct === null || !mem ? '—' : `${Math.round(memPct)}% · ${fmtBytes(used)} of ${fmtBytes(mem.total)}`, level(memPct), 'mon-mem'),
-      ...(mem && mem.swap_total > 0 ? [this.item(t('Swap'), `${Math.round(p?.swap ?? ((mem.swap_total - mem.swap_free) / mem.swap_total) * 100)}%`, level(p?.swap ?? null))] : []),
-      ...(s.load ? [this.item(t('Load'), `${s.load.l1.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, '', 'mon-load')] : []),
-      ...(s.cpu_temp != null ? [this.item(t('CPU temp.'), `${Math.round(s.cpu_temp)} °C`, level(s.cpu_temp, 70, 85), 'mon-cputemp')] : []),
-      ...this.gpuItems(s, p),
-      this.item(t('Network'), p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', '', 'mon-net'),
-      this.item(t('Uptime'), fmtUptime(s.uptime)),
-    );
-    if (this.onColumn && !this.colBtn.isConnected) this.el.append(this.colBtn);
-    const hist = this.src.history;
-    drawChart(this.cCpu, [{ data: hist.map((x) => x.cpu), color: COLORS.cpu, fill: true }], { max: 100 });
-    drawChart(this.cMem, [{ data: hist.map((x) => x.mem), color: COLORS.mem, fill: true }], { max: 100 });
-    drawChart(this.cNet, [{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 });
-    const hasGpu = !!s.gpus?.length;
-    this.cGpu.style.display = hasGpu ? '' : 'none';
-    this.cVram.style.display = hasGpu && s.gpus![0].vram_total ? '' : 'none';
-    if (hasGpu) {
-      drawChart(this.cGpu, [{ data: hist.map((x) => x.gpus[0]?.d3 ?? null), color: COLORS.gpu3d, fill: true }, { data: hist.map((x) => x.gpus[0]?.compute ?? null), color: COLORS.cuda }], { max: 100 });
-      drawChart(this.cVram, [{ data: hist.map((x) => x.gpus[0]?.vram ?? null), color: COLORS.vram, fill: true }], { max: 100 });
-    }
-  }
-
-  private colBtn = h('button', { class: 'mon-col-btn', type: 'button', title: t('Monitor column on the right'), 'aria-label': t('Monitor column on the right'), 'data-testid': 'mon-col-toggle', onclick: (e) => (e.stopPropagation(), this.onColumn?.()) }, icon('sidebar', 13));
-
-  /** Numbers of the first video card: 3D load, CUDA (Compute) load, video memory, temperature and power. */
-  private gpuItems(s: Sample, p: Point | undefined): HTMLElement[] {
-    const g = s.gpus?.[0];
-    if (!g) return [];
-    const gp = p?.gpus[0];
-    const out: HTMLElement[] = [this.item(t('GPU 3D'), gp?.d3 == null ? '…' : `${Math.round(gp.d3)}%`, level(gp?.d3 ?? null), 'mon-gpu3d')];
-    if (gp?.compute != null) out.push(this.item('CUDA', `${Math.round(gp.compute)}%`, level(gp.compute), 'mon-cuda'));
-    if (g.vram_used !== null) out.push(this.item(t('VRAM'), g.vram_total ? `${fmtBytes(g.vram_used)} / ${fmtBytes(g.vram_total)}` : fmtBytes(g.vram_used), level(gp?.vram ?? null), 'mon-vram'));
-    if (g.temp !== null || g.power !== null) out.push(this.item(t('GPU'), [g.temp !== null ? `${Math.round(g.temp)} °C` : '', g.power !== null ? `${Math.round(g.power)} W` : ''].filter(Boolean).join(' · '), level(g.temp, 75, 88), 'mon-gputemp'));
-    return out;
-  }
-}
-

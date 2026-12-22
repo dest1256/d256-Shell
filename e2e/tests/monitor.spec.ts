@@ -20,10 +20,8 @@ test('monitor: numbers under the terminal, mini charts, detailed window, switchi
   await expect(page.getByTestId('mon-cpu')).toContainText(/\d+%/, { timeout: 15_000 });
   await expect(page.getByTestId('mon-mem')).toContainText(/\d+%.*of/);
   await expect(page.getByTestId('mon-net')).toContainText('↓');
-  // numbers on the left, charts on the right (after a gap)
-  const nums = await page.getByTestId('mon-nums').boundingBox();
-  const spark = await bar.locator('canvas').first().boundingBox();
-  expect(spark!.x).toBeGreaterThan(nums!.x + nums!.width - 1);
+  // a small chart stands next to its number
+  await expect(page.getByTestId('mon-cpu').locator('canvas')).toBeVisible();
   await page.screenshot({ path: 'screenshots/55-monitor-bar.png' });
 
   // the terminal is not covered by the bar

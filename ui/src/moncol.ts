@@ -33,7 +33,7 @@ const label = (k: Ind): string =>
 /** Which indicators this target can show (a server has no video card and no process list). */
 function available(s: Sample | null, space: SpaceHistory | undefined): Set<Ind> {
   const out = new Set<Ind>(['cpu', 'mem', 'disk', 'net']);
-  if (space?.volumes !== null) out.add('space'); // not offered where the computer cannot say
+  if (space?.cards !== null) out.add('space'); // not offered where the computer cannot say
   if (!s) return out;
   for (const k of GPU_KINDS) if (s.gpus?.some((g) => gpuHas(k, g))) out.add(k); // CUDA: only the Windows counters tell it
   if (s.cpu_temp != null) out.add('cputemp');
@@ -71,7 +71,7 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
         out.push({ id: `disk:${d.name}`, title: t('Disk {0} ({1})', i, d.name), value: fmtPct(dp?.util ?? null), color: '#5cc258', series: [{ data: pts.map((p) => p.disks.find((x) => x.name === d.name)?.util ?? null), color: '#5cc258', fill: true }], max: 100 });
       });
     } else if (k === 'space') {
-      if (space.volumes?.length) out.push({ id: 'space', title: t('Disk space'), value: '', color: '#5cc258', series: [], space });
+      if (space.cards?.length) out.push({ id: 'space', title: t('Disk space'), value: '', color: '#5cc258', series: [], space });
     } else if (k === 'net') {
       out.push({
         id: 'net',

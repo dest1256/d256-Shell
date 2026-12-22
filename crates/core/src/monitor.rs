@@ -121,7 +121,7 @@ pub fn parse_sample(raw: &RawSample<'_>) -> Value {
 
 /// Whole block devices worth showing: no loop/ram/optical devices and no partitions (their traffic is
 /// already counted in the parent device).
-fn is_physical_disk(name: &str) -> bool {
+pub(crate) fn is_physical_disk(name: &str) -> bool {
     let skip = ["loop", "ram", "fd", "sr", "zram", "nbd"];
     if skip.iter().any(|p| name.starts_with(p)) {
         return false;

@@ -994,5 +994,22 @@ const catalog: Record<string, string> = {
   "{0} of {1}": "{1} 中 {0}",
   "{0} free": "空き {0}",
   "{0}/h": "{0}/時",
+  "Not mounted": "未マウント",
+  "Part of {0}": "{0} の一部",
+  "full in about {0} days": "約 {0} 日で満杯",
+  "Total on all disks": "全ディスクの合計",
+  "Space": "容量",
+  "Growth": "増加量",
+  "Device": "デバイス",
+  "Bottom bar": "下部バー",
+  "Drag to reorder (or Alt+↑ / Alt+↓). Tick what to show.": "ドラッグで並べ替え（または Alt+↑ / Alt+↓）。表示する項目にチェック。",
+  "Number": "数値",
+  "Number and graph": "数値とグラフ",
+  "Percent": "パーセント",
+  "Free space": "空き容量",
+  "Used of total": "使用量 / 合計",
+  "Bar and percent": "バーとパーセント",
+  "Configure the bar": "バーを設定",
+  "More: {0} (does not fit)": "ほか {0} 件（収まりません）"
 };
 export default catalog;
