@@ -530,6 +530,7 @@ impl SftpConnection {
         let mut todo = vec![root];
         let mut reads = tokio::task::JoinSet::new();
         let (mut bytes, mut partial, mut first) = (0u64, false, true);
+        let (mut files, mut folders) = (0u64, 0u64);
         loop {
             while reads.len() < WALK_READS {
                 let Some(dir) = todo.pop() else {
@@ -569,8 +570,10 @@ impl SftpConnection {
                             continue; // another file system
                         }
                         if kind.is_dir() {
+                            folders += 1;
                             todo.push(path);
                         } else if kind.is_file() {
+                            files += 1;
                             bytes = bytes.saturating_add(size);
                         }
                     }
@@ -580,9 +583,15 @@ impl SftpConnection {
                 Err(_) => partial = true,
             }
             first = false;
-            job.update(i, |f| (f.bytes, f.partial) = (bytes, partial));
+            job.update(i, |f| {
+                (f.bytes, f.partial) = (bytes, partial);
+                (f.files, f.folders) = (Some(files), Some(folders));
+            });
         }
-        job.update(i, |f| (f.bytes, f.partial, f.done) = (bytes, partial, true));
+        job.update(i, |f| {
+            (f.bytes, f.partial, f.done) = (bytes, partial, true);
+            (f.files, f.folders) = (Some(files), Some(folders));
+        });
     }
 }
 

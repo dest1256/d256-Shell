@@ -185,6 +185,9 @@ export interface Part {
 /** The size of a folder being counted. */
 export interface DirSize {
   bytes: number;
+  /** Files and folders inside, where the folder was walked (`du` does not tell them). */
+  files?: number | null;
+  folders?: number | null;
   /** Something inside could not be read. */
   partial: boolean;
   done: boolean;

@@ -85,6 +85,12 @@ export interface ExplorerHooks {
   onFocus?: () => void;
 }
 
+interface SizeJob {
+  id: number | null;
+  names: string[];
+  timer: number;
+}
+
 /** How the row of a compared folder is marked: only on this side, newer here, different size. */
 export type Mark = 'only' | 'newer' | 'diff';
 
@@ -97,7 +103,7 @@ const sizeText = (d: DirSize | undefined): string => {
 };
 
 /** What the figure of a counted folder is (`du` and a walk do not count the same). */
-const sizeKind = (d: DirSize | undefined): string => (d?.failed ? tm(d.error ?? '') : !d || !(d.done || d.bytes) ? '' : d.disk ? t('Space used on disk') : t('Sum of file sizes'));
+export const sizeKind = (d: DirSize | undefined): string => (d?.failed ? tm(d.error ?? '') : !d || !(d.done || d.bytes) ? '' : d.disk ? t('Space used on disk') : t('Sum of file sizes'));
 
 export class Explorer {
   /** Copy/cut buffer shared by all explorers (paste works inside one server session). */
@@ -119,7 +125,9 @@ export class Explorer {
   private typedAt = 0;
   /** Folder sizes counted on request, by name (of the folder shown). */
   private dirSizes = new Map<string, DirSize>();
-  private sizeJobs = new Set<{ id: number | null; names: string[]; timer: number }>();
+  private sizeJobs = new Set<SizeJob>();
+  /** An open "Properties" window: told when a figure changes. */
+  private sizeWatchers = new Set<() => void>();
 
   private pathInput = h('input', { class: 'path-input', 'data-testid': 'path-input', spellcheck: 'false', 'aria-label': t('Path') }) as HTMLInputElement;
   private body = h('div', { class: 'vbody', tabindex: '0', 'data-testid': 'explorer-list' });
@@ -592,15 +600,17 @@ export class Explorer {
   }
 
   countSizes(): void {
-    const names = this.sizeTargets()
-      .map((e) => e.name)
-      .filter((n) => this.dirSizes.get(n)?.done !== false);
-    if (!names.length) return;
+    this.countNames(this.sizeTargets().map((e) => e.name));
+  }
+
+  /** Count these folders of the shown one (those being counted are left alone). Returns how to give this count up. */
+  private countNames(wanted: string[]): () => void {
+    const names = wanted.filter((n) => this.dirSizes.get(n)?.done !== false);
+    if (!names.length) return () => {};
     for (const n of names) this.dirSizes.set(n, { bytes: 0, partial: false, done: false, failed: false, disk: false });
-    const job = { id: null as number | null, names, timer: 0 };
+    const job: SizeJob = { id: null, names, timer: 0 };
     this.sizeJobs.add(job);
-    this.render();
-    this.updateStatus();
+    this.sizesChanged();
     const stop = (failed: boolean, error?: string) => {
       this.sizeJobs.delete(job);
       for (const n of names) {
@@ -623,8 +633,7 @@ export class Explorer {
       } catch (e) {
         stop(true, errText(e));
       }
-      this.render();
-      this.updateStatus();
+      this.sizesChanged();
     };
     api.dirsizeStart(this.local ? null : this.sessionId, names.map((n) => this.join(n))).then(
       (r) => {
@@ -634,23 +643,45 @@ export class Explorer {
       },
       (e) => {
         stop(true, errText(e));
-        this.render();
-        this.updateStatus();
+        this.sizesChanged();
         toast(errText(e));
       },
     );
+    return () => {
+      if (!this.sizeJobs.has(job)) return;
+      this.giveUp(job);
+      this.sizesChanged();
+    };
+  }
+
+  private sizesChanged(): void {
+    this.render();
+    this.updateStatus();
+    for (const w of this.sizeWatchers) w();
+  }
+
+  private giveUp(job: SizeJob): void {
+    clearTimeout(job.timer);
+    if (job.id !== null) void api.dirsizeCancel(job.id).catch(() => {});
+    this.sizeJobs.delete(job);
+    for (const n of job.names) if (this.dirSizes.get(n)?.done === false) this.dirSizes.delete(n);
   }
 
   /** Esc, or the folder is left: what is not counted yet is given up. */
   cancelSizes(): void {
-    for (const job of this.sizeJobs) {
-      clearTimeout(job.timer);
-      if (job.id !== null) void api.dirsizeCancel(job.id).catch(() => {});
-    }
-    this.sizeJobs.clear();
-    for (const [n, d] of this.dirSizes) if (!d.done) this.dirSizes.delete(n);
-    this.render();
-    this.updateStatus();
+    for (const job of this.sizeJobs) this.giveUp(job);
+    this.sizesChanged();
+  }
+
+  private properties(list: DirEntry[]): void {
+    void propertiesDialog(list.length === 1 ? this.join(list[0].name) : this.path, list, {
+      get: (name) => this.dirSizes.get(name),
+      count: (names) => this.countNames(names),
+      watch: (fn) => {
+        this.sizeWatchers.add(fn);
+        return () => void this.sizeWatchers.delete(fn);
+      },
+    });
   }
 
   private forgetSizes(): void {
@@ -893,7 +924,7 @@ export class Explorer {
       if (!this.local) items.push([t('Permissions…'), '', 'key', one, () => void this.chmodSelected()]);
       if (!this.local) items.push([t('Owner and group…'), '', 'user', true, () => void this.ownerSelected()]);
       items.push([t('Copy path'), '', 'link', one, () => void this.copyPath()]);
-      items.push([t('Properties'), '', 'info', one, () => void propertiesDialog(this.join(sel[0].name), sel[0])]);
+      items.push([t('Properties'), '', 'info', sel.length > 0, () => this.properties(sel)]);
       items.push(null);
       items.push([t('Delete'), 'Del', 'trash', true, () => void this.deleteSelected()]);
     } else {

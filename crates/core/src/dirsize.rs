@@ -22,6 +22,9 @@ pub struct Folder {
     pub disk: bool,
     /// Why nothing could be counted (a message of the program, translated by the interface).
     pub error: Option<String>,
+    /// Files and folders inside, where the folder was walked; `du` does not tell them.
+    pub files: Option<u64>,
+    pub folders: Option<u64>,
 }
 
 /// Where the failures are written (the log of the data folder).
@@ -66,10 +69,11 @@ impl Job {
     }
 
     /// The figures of a folder; nothing changes a folder that is done (a walk that was given up may still report).
-    fn progress(&self, i: usize, bytes: u64, partial: bool, done: bool) {
+    fn progress(&self, i: usize, bytes: u64, inside: (u64, u64), partial: bool, done: bool) {
         self.update(i, |f| {
             if !f.done {
                 (f.bytes, f.partial, f.done) = (bytes, partial, done);
+                (f.files, f.folders) = (Some(inside.0), Some(inside.1));
             }
         });
     }
@@ -263,6 +267,7 @@ fn walk_tree(job: &Job, i: usize, root: PathBuf, beat: &Beat) {
     let over = || job.cancelled() || beat.given_up.load(Ordering::SeqCst);
     let mut todo = vec![root];
     let (mut bytes, mut partial, mut first) = (0u64, false, true);
+    let (mut files, mut folders) = (0u64, 0u64);
     while let Some(dir) = todo.pop() {
         if over() {
             return;
@@ -298,14 +303,16 @@ fn walk_tree(job: &Job, i: usize, root: PathBuf, beat: &Beat) {
                         continue;
                     }
                 }
+                folders += 1;
                 todo.push(entry.path());
             } else if !meta.file_type().is_symlink() {
+                files += 1;
                 bytes = bytes.saturating_add(meta.len());
             }
         }
-        job.progress(i, bytes, partial, false);
+        job.progress(i, bytes, (files, folders), partial, false);
     }
-    job.progress(i, bytes, partial, true);
+    job.progress(i, bytes, (files, folders), partial, true);
 }
 
 #[cfg(test)]
@@ -429,6 +436,8 @@ mod tests {
         };
         let f = count();
         assert_eq!((f.bytes, f.partial, f.failed), (120, false, false));
+        // the links are neither files nor folders
+        assert_eq!((f.files, f.folders), (Some(2), Some(1)));
         // no right to read a part of it: at least the rest
         std::fs::set_permissions(d.join("sub"), std::fs::Permissions::from_mode(0o000)).unwrap();
         let f = count();
@@ -529,6 +538,8 @@ mod tests {
         };
         let f = count(ui("d"));
         assert_eq!((f.bytes, f.partial, f.failed), (127, false, false), "{f:?}");
+        // the junction is not entered and not counted
+        assert_eq!((f.files, f.folders), (Some(3), Some(4)), "{f:?}");
         assert_eq!(count(ui("d/Мои игры (2)")).bytes, 100);
         assert_eq!(count(ui(long.trim_end_matches("/f"))).bytes, 20);
         // no right to list a folder of it

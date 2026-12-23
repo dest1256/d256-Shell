@@ -1,8 +1,8 @@
 // Dialogs and helpers used by the explorer: permissions, properties, delete confirmation.
-import { DirEntry } from './api';
+import { DirEntry, DirSize } from './api';
 import { h, modal } from './dom';
-import { modeString } from './explorer';
-import { t, locale } from './i18n';
+import { formatSize, modeString, sizeKind } from './explorer';
+import { t, tm, locale } from './i18n';
 
 export interface ChmodResult {
   mode: number;
@@ -105,23 +105,115 @@ export function ownerDialog(label: string, hasDir: boolean, owner: string | null
   });
 }
 
-export function propertiesDialog(path: string, e: DirEntry): Promise<unknown> {
-  const row = (k: string, v: string) => h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, k), h('span', { class: 'sel' }, v));
-  const kind = e.kind === 'dir' ? t('Folder') : e.kind === 'symlink' ? (e.target_is_dir ? t('Link to a folder') : t('Symbolic link')) : e.kind === 'file' ? t('File') : t('Special file');
-  return modal<boolean>((close) =>
-    h(
-      'div',
-      { role: 'dialog', 'data-testid': 'props-dialog' },
-      h('h3', {}, t('Properties')),
-      row(t('Name'), e.name),
-      row(t('Path'), path),
-      row(t('Type'), kind),
-      row(t('Size'), e.kind === 'file' ? t('{0} bytes', e.size) : '—'),
-      row(t('Permissions'), e.mode === null ? '—' : `${modeString(e.mode, e.kind)} (${(e.mode & 0o7777).toString(8)})`),
-      row(t('Owner'), e.owner ?? (e.uid === null ? '—' : String(e.uid))),
-      row(t('Group'), e.group ?? (e.gid === null ? '—' : String(e.gid))),
-      row(t('Modified'), e.mtime === null ? '—' : new Date(e.mtime * 1000).toLocaleString(locale())),
-      h('div', { class: 'row end' }, h('button', { class: 'primary', onclick: () => close(true), 'data-testid': 'props-close' }, t('Close'))),
-    ),
-  );
+/** The folder sizes of the file list the window was opened from. */
+export interface SizeSource {
+  get(name: string): DirSize | undefined;
+  /** Count these folders; the result gives this count up. */
+  count(names: string[]): () => void;
+  /** Be told when a figure changes; the result ends that. */
+  watch(fn: () => void): () => void;
+}
+
+const exact = (n: number): string => `${formatSize(n)} (${t('{0} bytes', n.toLocaleString(locale()))})`;
+
+/** Properties of one entry (`path` is its path) or of several (`path` is their folder). Folders are counted while the
+ * window is open; closing it gives up what the window itself started. */
+export function propertiesDialog(path: string, list: DirEntry[], sizes: SizeSource): Promise<void> {
+  const row = (k: string, v: string | Node, id?: string) => h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, k), h('span', { class: 'sel', 'data-testid': id ?? '' }, v));
+  const one = list.length === 1 ? list[0] : null;
+  const dirs = list.filter((e) => e.kind === 'dir');
+  const names = dirs.filter((e) => !e.name_lossy).map((e) => e.name);
+  const fileBytes = list.reduce((sum, e) => sum + (e.kind === 'file' ? e.size : 0), 0);
+
+  const size = h('span', {});
+  const busy = h('span', { class: 'muted', 'data-testid': 'props-busy' });
+  const why = h('div', { class: 'error small', 'data-testid': 'props-why' });
+  const sizeRow = row(t('Size'), h('span', {}, size, ' ', busy, why), 'props-size');
+  const contains = row(t('Contains'), '', 'props-contains');
+  const counted = row(t('Counted'), '', 'props-kind');
+  const again = h('button', { type: 'button', 'data-testid': 'props-recalc' }, t('Recalculate'));
+
+  const update = () => {
+    let bytes = fileBytes;
+    let running = false;
+    let partial = dirs.length > names.length; // a name that cannot be asked for
+    let known = 0;
+    const failures: string[] = [];
+    const kinds = new Set<string>();
+    let files = 0;
+    let folders = 0;
+    let insideKnown = names.length === dirs.length;
+    for (const name of names) {
+      const d = sizes.get(name);
+      if (d?.files == null || d.folders == null || d.failed) insideKnown = false;
+      else (files += d.files), (folders += d.folders);
+      if (!d) {
+        partial = true;
+        continue;
+      }
+      if (!d.done) running = true;
+      if (d.failed) {
+        partial = true;
+        failures.push(one ? tm(d.error ?? '') : `${name}: ${tm(d.error ?? '')}`);
+        continue;
+      }
+      if (d.partial) partial = true;
+      if (d.done || d.bytes) {
+        known++;
+        bytes += d.bytes;
+        kinds.add(sizeKind(d));
+      }
+    }
+    if (!one && list.some((e) => e.kind === 'file')) kinds.add(t('Sum of file sizes'));
+    let text: string;
+    if (one && one.kind !== 'dir') text = one.kind === 'file' ? exact(one.size) : '—';
+    else if (one && !names.length) text = '—';
+    else if (one && !known) text = failures.length ? t('Error') : '';
+    else if (!known && !list.some((e) => e.kind === 'file')) text = failures.length && !running ? t('Error') : '';
+    else text = partial && !running ? t('at least {0}', exact(bytes)) : exact(bytes);
+    size.textContent = text;
+    busy.textContent = running ? t('counting…') : '';
+    why.textContent = failures.slice(0, 3).join('\n');
+    why.style.display = failures.length ? '' : 'none';
+    contains.style.display = dirs.length && insideKnown ? '' : 'none';
+    contains.lastElementChild!.textContent = t('files {0}, folders {1}', files.toLocaleString(locale()), folders.toLocaleString(locale()));
+    const kind = dirs.length ? [...kinds].filter(Boolean).join(' + ') : '';
+    counted.style.display = kind ? '' : 'none';
+    counted.lastElementChild!.textContent = kind;
+    again.style.display = names.length && !running ? '' : 'none';
+  };
+
+  const own: (() => void)[] = [];
+  const unwatch = sizes.watch(update);
+  // what is counted already (or being counted) is shown as it is
+  const missing = names.filter((n) => !sizes.get(n) || sizes.get(n)!.failed);
+  if (missing.length) own.push(sizes.count(missing));
+
+  return modal<boolean>((close) => {
+    const ok = h('button', { type: 'button', class: 'primary', onclick: () => close(true), 'data-testid': 'props-close' }, t('Close'));
+    again.addEventListener('click', () => {
+      ok.focus(); // the button that was pressed goes away: Esc must still reach the window
+      own.push(sizes.count(names));
+    });
+    const kindOf = (e: DirEntry) => (e.kind === 'dir' ? t('Folder') : e.kind === 'symlink' ? (e.target_is_dir ? t('Link to a folder') : t('Symbolic link')) : e.kind === 'file' ? t('File') : t('Special file'));
+    const head = one
+      ? [row(t('Name'), one.name), row(t('Path'), path), row(t('Type'), kindOf(one))]
+      : [row(t('Path'), path), row(t('Selected'), t('files {0}, folders {1}', (list.length - dirs.length).toLocaleString(locale()), dirs.length.toLocaleString(locale())), 'props-selected')];
+    const tail = one
+      ? [
+          row(t('Permissions'), one.mode === null ? '—' : `${modeString(one.mode, one.kind)} (${(one.mode & 0o7777).toString(8)})`),
+          row(t('Owner'), one.owner ?? (one.uid === null ? '—' : String(one.uid))),
+          row(t('Group'), one.group ?? (one.gid === null ? '—' : String(one.gid))),
+          row(t('Modified'), one.mtime === null ? '—' : new Date(one.mtime * 1000).toLocaleString(locale())),
+        ]
+      : [];
+    update();
+    // the focus is inside from the start (the first button may be hidden), else Esc would not reach the window
+    queueMicrotask(() => ok.focus());
+    // focusable itself: a click on its text keeps Esc working
+    return h('div', { role: 'dialog', tabindex: '-1', 'data-testid': 'props-dialog' }, h('h3', {}, t('Properties')), ...head, sizeRow, contains, counted, ...tail, h('div', { class: 'row end' }, again, ok));
+  }).then(() => {
+    unwatch();
+    for (const give of own) give();
+  });
 }

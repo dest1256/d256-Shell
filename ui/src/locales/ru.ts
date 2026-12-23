@@ -1079,5 +1079,11 @@ const catalog: Record<string, string> = {
   "nvidia-smi on the server ended with an error. It is started again in a minute.": "nvidia-smi на сервере завершился с ошибкой. Через минуту он будет запущен снова.",
   "nvidia-smi on the server does not answer.": "nvidia-smi на сервере не отвечает.",
   "Processes on the video card": "Процессы на видеокарте",
+  "counting…": "считается…",
+  "Recalculate": "Пересчитать",
+  "Contains": "Содержит",
+  "files {0}, folders {1}": "файлов {0}, папок {1}",
+  "Selected": "Выбрано",
+  "Counted": "Посчитано",
 };
 export default catalog;

@@ -6,6 +6,7 @@
 - **Video cards of a server** in the monitor and in the bar. NVIDIA: load, video memory, temperature, power, clock, fan and processes, through one `nvidia-smi` per connection that ends when the tab is closed or the connection drops; one that stops answering does not stop the monitor. AMD and Intel: only what `/sys` gives, without commands. Where commands cannot be run the card says “No data” and suggests the built-in monitor engine; no new login is made and no question is asked. A server without a video card has no item; several cards are listed each under its name.
 
 **Changed**
+- **Properties of a folder** (on a server and on this computer, in the session explorer and in the SFTP manager) count its size by themselves, as Space does: the window opens at once and the figure grows. It is shown with the exact number of bytes, says what was counted (“Space used on disk” or “Sum of file sizes”), “at least” where a part could not be read, and the number of files and folders inside where the folder was walked (`du` does not tell it). Closing the window gives the count up and ends `du` on the server; a size counted before is shown at once, with “Recalculate”; the finished size stands in the list too. Several selected files and folders have common properties.
 - **The total network speed** no longer counts the same traffic twice: it is the adapter with the default route (their sum if there are several), and without a route the physical adapters that are not in a bridge. The tooltip says what was counted.
 
 **Fixed**

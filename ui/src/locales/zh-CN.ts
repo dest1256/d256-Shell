@@ -1079,5 +1079,11 @@ const catalog: Record<string, string> = {
   "nvidia-smi on the server ended with an error. It is started again in a minute.": "服务器上的 nvidia-smi 出错退出，一分钟后将重新启动。",
   "nvidia-smi on the server does not answer.": "服务器上的 nvidia-smi 没有响应。",
   "Processes on the video card": "显卡上的进程",
+  "counting…": "正在计算…",
+  "Recalculate": "重新计算",
+  "Contains": "包含",
+  "files {0}, folders {1}": "文件 {0} 个，文件夹 {1} 个",
+  "Selected": "已选择",
+  "Counted": "计算方式",
 };
 export default catalog;
