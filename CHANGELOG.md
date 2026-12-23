@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.10.2 — 2026-12-23
+**Added**
+- **The page “Networks” of the monitor**, in the list right after the disks: the totals (receive, send, active, all) and every network of the device, hidden ones too, one per row with a switch, the type, state, link speed, IP address, receive and send, a small chart and the total transferred; a click opens the page of the adapter. Grouping by type (Physical, Bridges, Docker, Virtual, VPN), into groups of your own (create, rename, delete, drag networks between them) or none. The right button on an adapter: Hide or Show, Rename (the real name stays in the tooltip), To group. By default the list on the left leaves out virtual and Docker networks and adapters without a cable, told by `/sys/class/net` and by Windows, not by the name alone; your choice comes first, and “Hidden: N” leads to the page. The names, groups and switches are kept for every server and for this computer, “Reset” forgets them, and 1.10.1 started on the same data keeps them.
+- **Video cards of a server** in the monitor and in the bar. NVIDIA: load, video memory, temperature, power, clock, fan and processes, through one `nvidia-smi` per connection that ends when the tab is closed or the connection drops; one that stops answering does not stop the monitor. AMD and Intel: only what `/sys` gives, without commands. Where commands cannot be run the card says “No data” and suggests the built-in monitor engine; no new login is made and no question is asked. A server without a video card has no item; several cards are listed each under its name.
+
+**Changed**
+- **The total network speed** no longer counts the same traffic twice: it is the adapter with the default route (their sum if there are several), and without a route the physical adapters that are not in a bridge. The tooltip says what was counted.
+
+**Fixed**
+- **Scrolling in the monitor** no longer jumps back to the top when the figures are updated.
+
 ## 1.10.1 — 2026-12-23
 **Added**
 - **Disk space in the monitor.** A “Disk space” page under “Memory”: a card for every disk with its mount points, used of total, free, percent, a bar that changes colour at 80% and at 95% and, after a few minutes of watching, how fast it fills up; the page of a disk has a “Space” block. The partitions of one disk are added up; a volume on several disks (LVM, RAID, btrfs) and a ZFS pool have cards of their own; unused disks say “Not mounted”; bind mounts and the folders of Docker and containerd are counted once; network shares are not part of the totals, and one that does not answer does not stop the monitor. On a server everything is read from `/proc`, `/sys` and the SFTP extension `statvfs@openssh.com`, without commands, root or a new login; a server without the extension shows no page. On Windows there is a card for every drive letter. A disk temperature is shown where the kernel gives it to an ordinary user.
