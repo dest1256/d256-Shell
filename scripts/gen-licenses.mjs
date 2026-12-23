@@ -6,7 +6,12 @@ import { join, resolve } from 'node:path';
 
 const root = resolve(new URL('..', import.meta.url).pathname);
 const out = [];
-out.push('d256 Shell — лицензии используемых открытых библиотек.\nd256 Shell © 2026 dest1256. Библиотеки ниже распространяются на условиях своих лицензий.\n');
+out.push('THIRD-PARTY software in d256 Shell\n\nd256 Shell (c) 2026 dest1256, GPL-3.0-only (LICENSE, NOTICE). The components below are distributed under their own\nlicenses. The source of every Rust crate is at https://crates.io, of every npm package at https://www.npmjs.com.\nThe Rust standard library: (c) The Rust Project Contributors, MIT OR Apache-2.0.\n');
+
+// not packages of cargo or npm: kept as files
+const other = (title, file) => out.push(`\n================================================================================\n${title}\n\n${readFileSync(join(root, 'packaging', 'third-party', file), 'utf8')}`);
+other('Microsoft Edge WebView2 SDK: the loader linked into the Windows build (BSD-3-Clause)', 'webview2-sdk.txt');
+other('Windows Terminal: the values of terminal colour schemes (MIT)', 'windows-terminal.txt');
 
 out.push('\n######## Rust ########\n');
 out.push(execFileSync('cargo', ['about', 'generate', '--locked', 'about.hbs'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }));
@@ -23,10 +28,10 @@ for (const d of [...new Set(dirs)].sort()) {
   if (seen.has(id)) continue;
   seen.add(id);
   const file = readdirSync(d).find((f) => /^(licen[cs]e|copying)/i.test(f));
-  const lic = typeof p.license === 'string' ? p.license : JSON.stringify(p.license ?? p.licenses ?? 'см. package.json');
+  const lic = typeof p.license === 'string' ? p.license : JSON.stringify(p.license ?? p.licenses ?? 'see package.json');
   const repo = typeof p.repository === 'string' ? p.repository : (p.repository?.url ?? '');
   out.push(`\n================================================================================\n${id}  —  ${lic}${repo ? `\n${repo}` : ''}\n`);
-  out.push(file ? readFileSync(join(d, file), 'utf8') : `(файл лицензии в пакете не найден; лицензия: ${lic})`);
+  out.push(file ? readFileSync(join(d, file), 'utf8') : `(no license file in the package; license: ${lic})`);
 }
 writeFileSync(join(ui, 'src', 'licenses.txt'), out.join('\n'));
 console.log(`licenses.txt: ${seen.size} npm packages`);

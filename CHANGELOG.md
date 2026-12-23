@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.3 — 2026-12-23
+**Changed**
+- **The license is now GPL-3.0-only** (it was MIT), with additional terms under section 7 (see `NOTICE`): keep the attribution of the original author, mark modified versions as changed; the name and the icon of d256 Shell are not licensed. Versions up to and including 1.10.2 remain available under the MIT License (`LICENSES/MIT-old.txt`). The program itself works as before.
+- “About” shows the license, that there is no warranty, a link to the source code and the license text.
+- Every build carries `LICENSE`, `NOTICE` and `THIRD-PARTY.txt` (the licenses of the libraries in it).
+
 ## 1.10.2 — 2026-12-23
 **Added**
 - **The page “Networks” of the monitor**, in the list right after the disks: the totals (receive, send, active, all) and every network of the device, hidden ones too, one per row with a switch, the type, state, link speed, IP address, receive and send, a small chart and the total transferred; a click opens the page of the adapter. Grouping by type (Physical, Bridges, Docker, Virtual, VPN), into groups of your own (create, rename, delete, drag networks between them) or none. The right button on an adapter: Hide or Show, Rename (the real name stays in the tooltip), To group. By default the list on the left leaves out virtual and Docker networks and adapters without a cable, told by `/sys/class/net` and by Windows, not by the name alone; your choice comes first, and “Hidden: N” leads to the page. The names, groups and switches are kept for every server and for this computer, “Reset” forgets them, and 1.10.1 started on the same data keeps them.

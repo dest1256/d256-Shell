@@ -39,6 +39,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/d256Shell/data | Out-Null
           Copy-Item target/release/d256shell.exe dist/d256Shell/d256Shell.exe
+          Copy-Item LICENSE, NOTICE dist/d256Shell/
+          Copy-Item ui/src/licenses.txt dist/d256Shell/THIRD-PARTY.txt
           Compress-Archive -Path dist/d256Shell -DestinationPath dist/d256Shell.zip
           (Get-FileHash dist/d256Shell.zip -Algorithm SHA256).Hash.ToLower() + "  d256Shell.zip" | Out-File -Encoding ascii dist/SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

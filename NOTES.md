@@ -277,3 +277,9 @@ Author: dest1256.
 - Pane drag: `Explorer.byEl`, hook `onCrossDrop`, class `.drop-target`; `SftpManager.transfer(move, drop?)`.
 - Owner: SFTP `setstat` v3 with uid/gid; russh-sftp writes a missing one as 0, so `chown_tree` reads the current ids and fills the missing one. Names come from `/etc/passwd` and `/etc/group` read as plain files (`conn::resolve_ids`, `id_lists`); hub `fs_op` ops `owners` and `chown`. Symlinks are skipped.
 - Scripts restore: `settings.restore_scripts` (default false); `SavedTab.kind` `'run'`; restored scripts are started once, finished ones are not.
+
+## 1.10.3: GPL-3.0-only
+
+- The license changed from MIT to GPL-3.0-only with additional terms under section 7 (7b attribution, 7c modified versions, 7e name and icon), see `LICENSE` and `NOTICE`. Versions up to and including 1.10.2 were published under MIT (`LICENSES/MIT-old.txt`). Before the change the history was checked: every commit is by dest1256, no pull requests.
+- `LICENSE` is the unchanged text from https://ftp.gnu.org/gnu/Licenses/gpl-3.0.txt. `THIRD-PARTY.txt` in the builds is `ui/src/licenses.txt` (`scripts/gen-licenses.mjs`; texts that no package manager knows are in `packaging/third-party/`).
+- The WebView2 loader is linked statically from the binary `WebView2LoaderStatic.lib` of the Microsoft SDK (BSD-3-Clause, no source).

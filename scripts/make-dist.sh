@@ -11,6 +11,8 @@ EXE=${CARGO_TARGET_DIR:-target}/x86_64-pc-windows-msvc/release/d256shell.exe
 rm -rf "$DIST/d256Shell" "$DIST/d256Shell.zip"
 mkdir -p "$DIST/d256Shell/data" "$DIST/win-tests"
 cp "$EXE" "$DIST/d256Shell/d256Shell.exe"
+cp LICENSE NOTICE "$DIST/d256Shell/"
+cp ui/src/licenses.txt "$DIST/d256Shell/THIRD-PARTY.txt"
 cp scripts/run-win-tests.ps1 "$DIST/win-tests/"
 (cd "$DIST" && zip -qr d256Shell.zip d256Shell && sha256sum d256Shell/d256Shell.exe d256Shell.zip | tee SHA256SUMS.txt)
 ls -l "$DIST/d256Shell/d256Shell.exe"

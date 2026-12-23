@@ -37,7 +37,8 @@ allow = [
 confidence-threshold = 0.9
 
 [licenses.private]
-# d256 Shell's own crates are MIT-licensed (see LICENSE); publish = false keeps them off crates.io.
+# d256 Shell's own crates are GPL-3.0-only (see LICENSE); publish = false keeps them off crates.io. The list above is
+# what their dependencies may use: all of it can be combined with GPL-3.0.
 ignore = true
 
 [bans]

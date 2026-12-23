@@ -1,0 +1,39 @@
+d256 Shell. Copyright (C) 2026 dest1256. Original author: dest1256. https://github.com/dest1256/d256-Shell
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with
+this program (the file LICENSE). If not, see <https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: GPL-3.0-only
+
+ADDITIONAL TERMS under section 7 of the GNU General Public License version 3
+
+The following terms supplement the GNU General Public License version 3 for the
+material in d256 Shell for which dest1256 holds the copyright.
+
+7(b) Author attribution. You must preserve the attribution of the original
+     author, "Original author: dest1256. https://github.com/dest1256/d256-Shell",
+     in the source code, in this NOTICE file, and in the "About" window of the
+     program (part of the Appropriate Legal Notices displayed by the program).
+
+7(c) Modified versions. You must not misrepresent the origin of this material.
+     Modified versions must be marked in a reasonable way as changed and as
+     different from the original version, and must not be presented as the
+     original d256 Shell.
+
+7(e) Trademarks. No rights are granted under trademark law to use the name
+     "d256 Shell" or the d256 Shell icon.
+
+Third-party components are distributed under their own licenses; see the file
+THIRD-PARTY.txt shipped with the builds (in the source code:
+ui/src/licenses.txt). These additional terms do not apply to them.
+
+Versions of d256 Shell up to and including 1.10.2 were released under the MIT
+License and remain available under it (LICENSES/MIT-old.txt).

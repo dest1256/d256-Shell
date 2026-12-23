@@ -14,7 +14,7 @@ RUST_EXCLUDE="--exclude=./rust --exclude=./.github/workflows/windows-rust.yml"
 echo "branch of $G: ${BRANCH:-unknown}${RUST_EXCLUDE:+ (rust/ is not copied)}"
 # sources are replaced as a whole (so renamed / deleted files do not linger); the GitHub-only files
 # (README.md, .gitignore, docs/, .github/ISSUE_TEMPLATE) stay
-rm -f "$G"/COPYRIGHT "$G"/NOTICE   # old private-repository notice files
+rm -f "$G"/COPYRIGHT   # old private-repository notice file
 rm -rf "$G"/crates "$G"/src-tauri "$G"/ui "$G"/e2e "$G"/test-server "$G"/packaging "$G"/scripts "$G"/.devcontainer "$G"/.cargo "$G"/.github/workflows "$G"/releases
 tar cf - $RUST_EXCLUDE --exclude=node_modules --exclude=./ui/dist --exclude=target --exclude=./dist --exclude=./dist-dev --exclude=./mockups --exclude=./github \
   --exclude=test-results --exclude=./e2e/screenshots --exclude=./PROMPT.md --exclude='./release-notes-*.md' --exclude=./REWRITE_TO_RUST.md --exclude=./src-tauri/gen \

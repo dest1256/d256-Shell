@@ -1,9 +1,9 @@
 {
   "name": "d256shell-e2e",
   "private": true,
-  "version": "1.10.2",
+  "version": "1.10.3",
   "author": "dest1256",
-  "license": "MIT",
+  "license": "GPL-3.0-only",
   "scripts": {
     "test": "playwright test"
   },

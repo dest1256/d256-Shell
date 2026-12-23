@@ -6,7 +6,7 @@
 ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
 ![Tauri](https://img.shields.io/badge/Tauri-24C8DB?logo=tauri&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-000000?logo=rust&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)
+![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)
 
 d256 Shell puts everything you need to work with servers into a single window styled like Windows Terminal, with a MobaXterm-like panel layout: the server's file tree on the left, the terminal on the right, and live load statistics at the bottom. No installation required: all data is stored next to the program in the `data` folder and protected by a master password.
 
@@ -119,12 +119,12 @@ Prebuilt packages are available on the [Releases](../../releases) page.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.10.2_amd64.deb
+sudo apt install ./d256shell_1.10.3_amd64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.10.2-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
+Put `PKGBUILD`, `d256shell-1.10.3-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
 
 ```bash
 makepkg -si
@@ -133,7 +133,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.10.2-linux-x86_64.tar.gz && ./d256shell/d256shell
+tar xzf d256shell-1.10.3-linux-x86_64.tar.gz && ./d256shell/d256shell
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.
@@ -176,9 +176,11 @@ Versions follow `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semver.org)):
 
 Copyright © 2026 dest1256.
 
-Released under the [MIT License](LICENSE). You may use, copy, modify and distribute this software, provided the copyright notice and license text are kept.
+Released under the [GNU General Public License version 3](LICENSE) (`GPL-3.0-only`) with the additional terms under section 7 in [NOTICE](NOTICE): keep the attribution of the original author, mark modified versions as changed, and the name and icon of d256 Shell are not licensed. It comes without any warranty. See also [CONTRIBUTING](CONTRIBUTING.md).
 
-Third-party libraries are distributed under their own licenses (MIT, Apache-2.0, etc.); the full list is available in the app under **Settings → About → Library licenses**.
+Versions up to and including 1.10.2 are available under the [MIT License](LICENSES/MIT-old.txt); 1.10.3 and later are GPL-3.0.
+
+Third-party libraries are distributed under their own licenses, all compatible with GPL-3.0; the full list is in the app under **Settings → About → Library licenses** and in `THIRD-PARTY.txt` of every build.
 
 ## Acknowledgements
 

@@ -18,7 +18,8 @@ strip "$BIN" 2>/dev/null || true
 P=$OUT/d256shell
 mkdir -p "$P/data"
 cp "$BIN" "$P/d256shell"
-cp packaging/linux/d256shell.desktop packaging/linux/README-linux.txt LICENSE src-tauri/icons/128x128.png "$P/"
+cp packaging/linux/d256shell.desktop packaging/linux/README-linux.txt LICENSE NOTICE src-tauri/icons/128x128.png "$P/"
+cp ui/src/licenses.txt "$P/THIRD-PARTY.txt"
 tar -C "$OUT" -czf "$OUT/d256shell-$VER-linux-x86_64.tar.gz" d256shell
 rm -rf "$P"
 
@@ -29,7 +30,10 @@ install -Dm644 packaging/linux/d256shell.desktop "$D/usr/share/applications/d256
 install -Dm644 src-tauri/icons/32x32.png "$D/usr/share/icons/hicolor/32x32/apps/d256shell.png"
 install -Dm644 src-tauri/icons/128x128.png "$D/usr/share/icons/hicolor/128x128/apps/d256shell.png"
 install -Dm644 "src-tauri/icons/128x128@2x.png" "$D/usr/share/icons/hicolor/256x256/apps/d256shell.png"
-install -Dm644 LICENSE "$D/usr/share/doc/d256shell/copyright"
+install -Dm644 LICENSE "$D/usr/share/doc/d256shell/LICENSE"
+install -Dm644 NOTICE "$D/usr/share/doc/d256shell/NOTICE"
+install -Dm644 ui/src/licenses.txt "$D/usr/share/doc/d256shell/THIRD-PARTY.txt"
+{ cat NOTICE; echo; cat LICENSE; } > "$D/usr/share/doc/d256shell/copyright"
 mkdir -p "$D/DEBIAN"
 SIZE=$(du -ks "$D/usr" | cut -f1)
 cat > "$D/DEBIAN/control" <<EOF

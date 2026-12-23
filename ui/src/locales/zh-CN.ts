@@ -6,7 +6,6 @@ const catalog: Record<string, string> = {
   "Version": "版本",
   "Author": "作者",
   "License": "许可证",
-  "© 2026 dest1256. MIT License: free to use, copy and modify as long as the copyright notice is kept.": "© 2026 dest1256。MIT 许可证：只要保留版权声明，即可自由使用、复制和修改。",
   "Library licences": "库许可证",
   "login: {0}": "登录：{0}",
   "folder {0}": "文件夹 {0}",
@@ -1085,5 +1084,10 @@ const catalog: Record<string, string> = {
   "files {0}, folders {1}": "文件 {0} 个，文件夹 {1} 个",
   "Selected": "已选择",
   "Counted": "计算方式",
+  "Original author": "原作者",
+  "© 2026 dest1256. GNU General Public License version 3 (GPL-3.0-only).": "© 2026 dest1256。GNU 通用公共许可证第 3 版（GPL-3.0-only）。",
+  "Source code": "源代码",
+  "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you may redistribute it under the terms of its license.": "本程序不提供任何担保。它是自由软件：您可以按照其许可证条款再分发。",
+  "License text": "许可证全文",
 };
 export default catalog;

@@ -6,7 +6,6 @@ const catalog: Record<string, string> = {
   "Version": "Версия",
   "Author": "Автор",
   "License": "Лицензия",
-  "© 2026 dest1256. MIT License: free to use, copy and modify as long as the copyright notice is kept.": "© 2026 dest1256. Лицензия MIT: свободное использование, копирование и изменение с сохранением указания авторства.",
   "Library licences": "Лицензии библиотек",
   "login: {0}": "вход: {0}",
   "folder {0}": "папка {0}",
@@ -1085,5 +1084,10 @@ const catalog: Record<string, string> = {
   "files {0}, folders {1}": "файлов {0}, папок {1}",
   "Selected": "Выбрано",
   "Counted": "Посчитано",
+  "Original author": "Изначальный автор",
+  "© 2026 dest1256. GNU General Public License version 3 (GPL-3.0-only).": "© 2026 dest1256. GNU General Public License версии 3 (GPL-3.0-only).",
+  "Source code": "Исходный код",
+  "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you may redistribute it under the terms of its license.": "Эта программа поставляется БЕЗ КАКИХ-ЛИБО ГАРАНТИЙ. Это свободное программное обеспечение: вы можете распространять её на условиях лицензии.",
+  "License text": "Текст лицензии",
 };
 export default catalog;

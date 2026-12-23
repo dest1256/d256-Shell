@@ -956,7 +956,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell"
-version = "1.10.2"
+version = "1.10.3"
 dependencies = [
  "d256shell-core",
  "drag",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell-core"
-version = "1.10.2"
+version = "1.10.3"
 dependencies = [
  "argon2",
  "base64ct",
@@ -997,7 +997,7 @@ dependencies = [
 
 [[package]]
 name = "d256shell-devbridge"
-version = "1.10.2"
+version = "1.10.3"
 dependencies = [
  "base64ct",
  "d256shell-core",
