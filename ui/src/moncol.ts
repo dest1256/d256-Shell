@@ -32,7 +32,7 @@ const sorted = (set: Set<string>): string[] => [...set].sort((a, b) => ORDER.ind
 const label = (k: Ind): string =>
   ({ cpu: 'CPU', mem: t('Memory'), gpu3d: t('GPU 3D'), cuda: 'CUDA (Compute)', vram: t('Video memory'), gputemp: t('GPU temperature'), cputemp: t('CPU temp.'), disk: t('Disks'), space: t('Disk space'), net: t('Network'), procs: t('Processes') })[k];
 
-/** Which indicators this target can show (a server has no video card and no process list). */
+/** Which indicators this target can show (a server has no process list). */
 function available(s: Sample | null, space: SpaceHistory | undefined): Set<Ind> {
   const out = new Set<Ind>(['cpu', 'mem', 'disk', 'net']);
   if (space?.cards !== null) out.add('space'); // not offered where the computer cannot say
@@ -168,10 +168,10 @@ export class MonitorColumn {
     return c !== 'auto' && monitors.targets().some((x) => x.key === c) ? c : this.own;
   }
 
-  /** What a server has to read for the ticked indicators (the video card and the processes exist only on this computer). */
+  /** What a server has to read for the ticked indicators (the processes exist only on this computer). */
   private parts(): Part[] {
-    const map: Partial<Record<string, Part>> = { cpu: 'cpu', mem: 'mem', disk: 'disks', space: 'space', net: 'net' };
-    return [...this.chosen()].flatMap((k) => (map[k] ? [map[k]!] : []));
+    const map: Partial<Record<string, Part>> = { cpu: 'cpu', mem: 'mem', disk: 'disks', space: 'space', net: 'net', gpu3d: 'gpu', cuda: 'gpu', vram: 'gpu', gputemp: 'gpu' };
+    return [...this.chosen()].flatMap((k) => (map[k.split(':')[0]] ? [map[k.split(':')[0]]!] : []));
   }
 
   private chosen(): Set<string> {

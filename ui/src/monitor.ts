@@ -34,6 +34,8 @@ export interface Sample {
   gpus?: GpuSample[];
   cpu_temp?: number | null;
   procs?: ProcSample[];
+  /** A server only: the processes that hold video memory. */
+  gpu_procs?: { pid: number; name: string; vram: number | null; gpu: string }[];
   info?: {
     hostname: string | null;
     os: string | null;
@@ -381,7 +383,7 @@ export class MonitorSource {
 // ------------------------------------------------------------------ monitors shared by the tabs
 
 /** Parts of a server sample (each is one or two files of /proc): processor, memory, load average, uptime, network, disks. */
-export type Part = 'cpu' | 'mem' | 'load' | 'uptime' | 'net' | 'disks' | 'space';
+export type Part = 'cpu' | 'mem' | 'load' | 'uptime' | 'net' | 'disks' | 'space' | 'gpu';
 /** What the bars of a tab show; the full "Monitor" pane needs everything (null). */
 
 /** The target of the monitor of this computer; servers are "server:<id>" (a quick connection: "adhoc:<tab>"). */

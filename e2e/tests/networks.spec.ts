@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
-import { createVault, rpc } from '../helpers';
+import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -168,4 +168,67 @@ test('40 adapters and more: the page "Networks" stays where it is scrolled', asy
   await refreshed();
   expect(await box.evaluate((el) => el === document.activeElement)).toBe(true);
   expect(Math.abs((await tab.getByTestId('md-main').evaluate((el) => el.scrollTop)) - top)).toBeLessThan(45);
+});
+
+// ------------------------------------------------------------------ the video card of a server
+
+/** A server monitor answered by the test: an NVIDIA card (`state.why`: no figures) and an AMD one from /sys. */
+async function gpuServer(page: Page) {
+  const state = { samples: 0, why: null as string | null, cards: true };
+  await page.route('**/rpc', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"disk_space"')) return route.fulfill({ json: { ok: true, result: { disks: [] } } });
+    if (!body.includes('"monitor_sample"')) return route.fallback();
+    const n = ++state.samples;
+    const none = { util: null, engines: {}, vram_used: null, vram_total: null, temp: null, power: null, power_limit: null, fan: null, clock: null };
+    const figures = { util: 65, vram_used: 14 * G, vram_total: 24 * G, temp: 68, power: 250, power_limit: 350, fan: 56, clock: 1700 };
+    const gpus = state.cards ? [{ ...none, id: '0', name: 'NVIDIA GeForce RTX 3090', ...(state.why ? {} : figures) }, { ...none, id: 'sys0', name: 'AMD Radeon', temp: 47 }] : [];
+    await route.fulfill({ json: { ok: true, result: { cpu: [n * 30, n * 100], cores: [[n * 30, n * 100]], mem: { total: 16 * G, available: 8 * G, free: 4 * G, cached: 2 * G, swap_total: 0, swap_free: 0 }, load: null, uptime: n, net: { rx: n, tx: n }, disks: [], ifaces: [{ name: 'eth0', rx: n, tx: n }], nets: [net('eth0', 'physical', 'ethernet', { counted: true })], net_by: 'route', cpu_mhz: 3000, gpus, gpu_procs: state.why ? [] : [{ pid: 2211, name: 'ffmpeg', vram: G, gpu: '0' }], ...(state.why ? { why: { gpu: state.why } } : {}), info: { hostname: 'srv', os: 'Linux', cpu_model: 'x', devices: { disks: {} } } } } });
+  });
+  return state;
+}
+
+test('the video cards of a server: figures, processes, "No data" with advice, no card no item', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const state = await gpuServer(page);
+  bridge = await startBridge();
+  await rpc(bridge.url, 'set_settings', { monitor_interval_ms: 250 });
+  await page.goto(bridge.url);
+  await createVault(page);
+  await addServer(page, { name: 'srv', host: 'sshd-password', password: PASS });
+  await connectFirst(page);
+  await acceptHostKey(page);
+  const bar = page.getByTestId('monitor-bar').filter({ visible: true });
+  await expect(bar.getByTestId('mon-gpu3d')).toContainText('65%', { timeout: 15_000 });
+  await expect(bar.getByTestId('mon-vram')).toContainText('24 GB');
+  await expect(bar.getByTestId('mon-gputemp')).toContainText('68 °C');
+  await bar.click({ position: { x: 20, y: 5 } });
+  const tab = page.getByTestId('monitor').filter({ visible: true });
+  await tab.getByTestId('md-item-gpu-0').click();
+  await expect(tab.getByTestId('stat-gpu-load')).toHaveText('65%');
+  await expect(tab.getByTestId('stat-gpu-fan')).toHaveText('56%');
+  await expect(tab.getByTestId('md-gpu-proc')).toContainText(['ffmpeg']);
+  // the second card is its own item and has only what /sys gives
+  await tab.getByTestId('md-item-gpu-sys0').click();
+  await expect(tab.getByTestId('stat-gpu-temp')).toHaveText('47 °C');
+  await expect(tab.getByTestId('stat-gpu-load')).toHaveText('—');
+  await expect(tab.getByTestId('md-gpu-procs')).toBeHidden();
+
+  // commands cannot be run: no data and the advice; the /sys card is not concerned
+  await tab.getByTestId('md-item-gpu-0').click();
+  state.why = 'no_command';
+  await expect(tab.getByTestId('md-gpu-why')).toContainText('Choose the built-in engine');
+  await expect(tab.getByTestId('md-item-gpu-0')).toContainText('No data');
+  await page.getByTestId('pane-term').filter({ visible: true }).click();
+  await expect(bar.getByTestId('mon-gpu3d')).toContainText('No data');
+  await expect(bar.getByTestId('mon-vram')).toContainText('No data');
+  await expect(page.getByTestId('hostkey-dialog')).toHaveCount(0);
+
+  state.cards = false;
+  state.why = null;
+  await expect(bar.getByTestId('mon-gpu3d')).toHaveCount(0);
+  await page.getByTestId('pane-monitor').filter({ visible: true }).click();
+  await expect(tab.locator('[data-testid^="md-item-gpu-"]')).toHaveCount(0);
+  expect(errors).toEqual([]);
 });

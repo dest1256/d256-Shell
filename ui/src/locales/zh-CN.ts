@@ -1076,5 +1076,10 @@ const catalog: Record<string, string> = {
   "Transferred": "累计流量",
   "Hidden: {0}": "已隐藏：{0}",
   "Invalid value.": "无效的值。",
+  "The program cannot run commands on this server here. Choose the built-in engine for the monitor: “Monitor engine” on the “Settings” tab of the server (or Settings → Security).": "此处程序无法在服务器上执行命令。请为监视器选择内置引擎：服务器“设置”选项卡中的“监视器引擎”（或“设置”→“安全”）。",
+  "nvidia-smi was not found on the server.": "服务器上找不到 nvidia-smi。",
+  "nvidia-smi on the server ended with an error. It is started again in a minute.": "服务器上的 nvidia-smi 出错退出，一分钟后将重新启动。",
+  "nvidia-smi on the server does not answer.": "服务器上的 nvidia-smi 没有响应。",
+  "Processes on the video card": "显卡上的进程",
 };
 export default catalog;

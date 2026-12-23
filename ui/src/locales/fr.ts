@@ -1076,5 +1076,10 @@ const catalog: Record<string, string> = {
   "Transferred": "Transféré",
   "Hidden: {0}": "Masqués : {0}",
   "Invalid value.": "Valeur non valide.",
+  "The program cannot run commands on this server here. Choose the built-in engine for the monitor: “Monitor engine” on the “Settings” tab of the server (or Settings → Security).": "Le programme ne peut pas exécuter de commandes sur ce serveur ici. Choisissez le moteur intégré pour le moniteur : « Moteur du moniteur » dans l’onglet « Paramètres » du serveur (ou Paramètres → Sécurité).",
+  "nvidia-smi was not found on the server.": "nvidia-smi est introuvable sur le serveur.",
+  "nvidia-smi on the server ended with an error. It is started again in a minute.": "nvidia-smi s’est arrêté avec une erreur sur le serveur. Il sera relancé dans une minute.",
+  "nvidia-smi on the server does not answer.": "nvidia-smi ne répond pas sur le serveur.",
+  "Processes on the video card": "Processus sur la carte graphique",
 };
 export default catalog;

@@ -17,6 +17,7 @@ pub mod paths;
 pub mod prompt;
 pub mod registry;
 pub mod remote_path;
+pub mod servergpu;
 pub mod service;
 pub mod settings;
 pub mod sftp;

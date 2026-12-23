@@ -381,6 +381,62 @@ function gpuView(id: string): View {
   };
 }
 
+/** The video card of a server: what `nvidia-smi` (or `/sys`) says and the processes that hold its memory. */
+function serverGpuView(id: string): View {
+  const hd = head('GPU', '');
+  const load = chartBox(`gpu-${id}-load`, t('Load'), C.gpu, 180);
+  const mem = chartBox(`gpu-${id}-vram`, t('Video memory (VRAM)'), C.vram, 110);
+  const tmp = chartBox(`gpu-${id}-temp`, t('Temperature'), C.temp, 80);
+  const ld = stat('gpu-load', t('Load'), C.gpu);
+  const vr = stat('gpu-vram', t('VRAM'), C.vram);
+  const tp = stat('gpu-temp', t('Temperature'), C.temp);
+  const pw = stat('gpu-power', t('Power'));
+  const ck = stat('gpu-clock', t('Clock'));
+  const fn = stat('gpu-fan', t('Fan'));
+  const tb = table([[t('Power limit'), '—']]);
+  const body = h('tbody');
+  const cap = h('div', { class: 'tm-cap' }, h('span', {}, t('Processes on the video card')));
+  const procs = h('table', { class: 'tm-procs', 'data-testid': 'md-gpu-procs' }, h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'PID'), h('th', {}, t('VRAM')))), body);
+  const figures = h('div', { class: 'tm-pane' }, load.el, mem.el, tmp.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, ld.el, vr.el, tp.el, pw.el, ck.el, fn.el), tb.el), cap, procs);
+  const why = h('p', { class: 'muted', 'data-testid': 'md-gpu-why' });
+  const none = h('div', { class: 'tm-pane', 'data-testid': 'md-gpu-none' }, h('p', {}, t('No data')), why);
+  none.hidden = true;
+  return {
+    el: h('div', { class: 'tm-pane' }, hd.el, none, figures),
+    update(s, hist, iv) {
+      const { pts, n } = windowOf(hist, iv);
+      const g = s.gpus?.find((x) => x.id === id);
+      if (!g) return;
+      hd.setRight(g.name);
+      // what /sys gives does not depend on nvidia-smi
+      const off = !id.startsWith('sys') && !!s.why?.gpu;
+      none.hidden = !off;
+      figures.style.display = off ? 'none' : '';
+      setText(why, off ? whyText(s.why?.gpu) : '');
+      if (off) return;
+      const gp = (p: Point | undefined) => p?.gpus.find((x) => x.id === id);
+      const ser = (f: (x: NonNullable<ReturnType<typeof gp>>) => number | null) => pts.map((p) => (gp(p) ? f(gp(p)!) : null));
+      setText(load.peak, '100%');
+      setText(mem.peak, g.vram_total ? fmtBytes(g.vram_total) : '');
+      setText(tmp.peak, '100 °C');
+      drawChart(load.canvas, [{ data: ser((x) => x.d3), color: C.gpu, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.gpu, points: n });
+      drawChart(mem.canvas, [{ data: ser((x) => x.vram), color: C.vram, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.vram, points: n });
+      drawChart(tmp.canvas, [{ data: ser((x) => x.temp), color: C.temp, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.temp, points: n });
+      ld.set(g.util == null ? '—' : fmtPct(g.util));
+      vr.set(g.vram_used === null ? '—' : g.vram_total ? `${fmtBytes(g.vram_used)} / ${fmtBytes(g.vram_total)}` : fmtBytes(g.vram_used));
+      tp.set(fmtC(g.temp));
+      pw.set(fmtW(g.power));
+      ck.set(g.clock == null ? '—' : `${Math.round(g.clock)} MHz`);
+      fn.set(g.fan == null ? '—' : `${Math.round(g.fan)}%`);
+      tb.set(0, fmtW(g.power_limit));
+      // only nvidia-smi tells the processes
+      cap.style.display = procs.style.display = id.startsWith('sys') ? 'none' : '';
+      const rows = (s.gpu_procs ?? []).filter((p) => p.gpu === id).map((p) => h('tr', { 'data-testid': 'md-gpu-proc', 'data-pid': String(p.pid) }, h('td', {}, p.name), h('td', {}, String(p.pid)), h('td', {}, p.vram == null ? '—' : fmtBytes(p.vram))));
+      patch(body, rows.length ? rows : [h('tr', {}, h('td', { colspan: '3', class: 'muted' }, t('Nothing is busy right now.')))]);
+    },
+  };
+}
+
 function procsView(): View {
   const hd = head(t('Processes'), '');
   const body = h('tbody');
@@ -546,6 +602,12 @@ export class MonitorDetail {
     none('net', t('Network'), C.net);
     (s.gpus ?? []).forEach((g) => {
       const gp = last?.gpus.find((x) => x.id === g.id);
+      if (s.gpu_procs !== undefined) {
+        // a server: one load, no engines
+        const off = !g.id.startsWith('sys') && !!s.why?.gpu;
+        out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', tip: off ? whyText(s.why?.gpu) : undefined, sub: off ? t('No data') : `3D ${fmtPct(gp?.d3)}${g.temp != null ? ` · ${Math.round(g.temp)} °C` : ''}`, color: C.gpu, data: off ? [] : pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100 });
+        return;
+      }
       out.push({ key: `gpu:${g.id}`, title: g.name || 'GPU', tip: whyText(s.why?.gpu), sub: `3D ${fmtPct(gp?.d3)}${gp?.compute != null ? ` · CUDA ${fmtPct(gp.compute)}` : ''}`, color: C.gpu, data: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.d3 ?? null), max: 100, data2: pts.map((p) => p.gpus.find((x) => x.id === g.id)?.compute ?? null) });
     });
     if (s.procs) out.push({ key: 'procs', title: t('Processes'), sub: s.procs[0] ? `${s.procs[0].name} ${fmtPct(s.procs[0].cpu)}` : s.why?.procs ? t('No data') : '', tip: whyText(s.why?.procs), color: C.proc, data: [], max: 100 });
@@ -573,7 +635,7 @@ export class MonitorDetail {
         this.schedule();
       });
     if (key.startsWith('none:')) return noneView(key === 'none:net' ? t('Network') : t('Disks'), key.slice(5) as 'disks' | 'net');
-    if (key.startsWith('gpu:')) return gpuView(key.slice(4));
+    if (key.startsWith('gpu:')) return this.src.local ? gpuView(key.slice(4)) : serverGpuView(key.slice(4));
     if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space);
     return netView(key.slice(4), this.nets);
   }

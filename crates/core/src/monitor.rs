@@ -248,7 +248,9 @@ pub fn parse_info(
     json!({ "hostname": hostname.map(|h| h.trim().to_string()), "os": os, "cpu_model": model })
 }
 
+use crate::localmon::Gpu;
 use crate::netinfo::{self, safe_name, Adapter, ProcNet, SysNet};
+use crate::servergpu::{self, SmiWatch, SysCard};
 use crate::sftp::SftpConnection;
 use russh_sftp::client::{fs::File, SftpSession};
 use std::collections::HashMap;
@@ -267,6 +269,8 @@ pub struct Want {
     pub uptime: bool,
     pub net: bool,
     pub disks: bool,
+    /// The video cards.
+    pub gpu: bool,
 }
 
 impl Want {
@@ -278,10 +282,11 @@ impl Want {
             uptime: true,
             net: true,
             disks: true,
+            gpu: true,
         }
     }
 
-    /// From the names the UI sends (`cpu`, `mem`, `load`, `uptime`, `net`, `disks`); unknown names are ignored.
+    /// From the names the UI sends (`cpu`, `mem`, `load`, `uptime`, `net`, `disks`, `gpu`); unknown names are ignored.
     pub fn from_names<S: AsRef<str>>(names: &[S]) -> Want {
         let has = |n: &str| names.iter().any(|x| x.as_ref() == n);
         Want {
@@ -291,6 +296,7 @@ impl Want {
             uptime: has("uptime"),
             net: has("net"),
             disks: has("disks"),
+            gpu: has("gpu"),
         }
     }
 }
@@ -309,6 +315,7 @@ pub struct MonState {
     nets: Option<(Instant, Vec<Adapter>, &'static str)>,
     /// Adapter names of the last sample: what the next look is about.
     names: Vec<String>,
+    gpu: GpuState,
     /// How many times a file had to be opened (tests: must not grow with every sample).
     pub opens: u64,
 }
@@ -371,6 +378,30 @@ pub(crate) fn attach_nets(v: &mut Value, nets: &[Adapter], by: &str) {
     }
     v["nets"] = json!(nets);
     v["net_by"] = json!(by);
+}
+
+/// How often the cards of the machine are looked for again.
+const CARDS_EVERY: Duration = Duration::from_secs(60);
+
+/// A card found in `/sys/class/drm`.
+struct Card {
+    /// `…/sys/class/drm/cardN`
+    dir: String,
+    vendor: String,
+    /// `…/cardN/device/hwmon/hwmonK`, when there is one.
+    hwmon: Option<String>,
+}
+
+#[derive(Default)]
+struct GpuState {
+    /// Tests: a made-up tree instead of `/`, and another program instead of `nvidia-smi`.
+    root: String,
+    program: Option<String>,
+    found: Option<Instant>,
+    cards: Vec<Card>,
+    /// The names of the NVIDIA cards (the driver tells them without any command); empty: there is none.
+    nvidia: Vec<String>,
+    smi: Option<SmiWatch>,
 }
 
 /// Read the whole file from the start. `None` when it cannot be read.
@@ -516,6 +547,9 @@ impl SftpConnection {
         }
         let cpuinfo_text = cpuinfo.map(str::to_string);
         drop(st);
+        if want.gpu {
+            self.sample_gpus(&mut v).await;
+        }
         if with_info {
             let (h, os) = tokio::join!(
                 self.read_small("/proc/sys/kernel/hostname", 4096),
@@ -526,6 +560,159 @@ impl SftpConnection {
             v["info"] = info;
         }
         Some(v)
+    }
+
+    /// Tests: look for the cards under `root` and run `program`.
+    #[doc(hidden)]
+    pub async fn monitor_gpu_paths(&self, root: &str, program: &str) {
+        let mut st = self.mon.lock().await;
+        st.gpu = GpuState {
+            root: root.to_string(),
+            program: Some(program.to_string()),
+            ..Default::default()
+        };
+    }
+
+    async fn find_cards(&self, g: &mut GpuState) {
+        if g.found.is_some_and(|at| at.elapsed() < CARDS_EVERY) {
+            return;
+        }
+        g.found = Some(Instant::now());
+        let sftp = self.light().await;
+        let list = |p: String| async move {
+            let mut names: Vec<String> = sftp
+                .read_dir(p)
+                .await
+                .map(|d| d.map(|e| e.file_name()).collect())
+                .unwrap_or_default();
+            names.sort();
+            names
+        };
+        let root = g.root.clone();
+        g.cards.clear();
+        let mut nvidia = 0;
+        let drm = format!("{root}/sys/class/drm");
+        for name in list(drm.clone()).await {
+            if !servergpu::is_card(&name) {
+                continue;
+            }
+            let dir = format!("{drm}/{name}");
+            let Some(vendor) = self.read_small(&format!("{dir}/device/vendor"), 64).await else {
+                continue;
+            };
+            let vendor = vendor.trim().to_string();
+            if vendor == servergpu::NVIDIA {
+                nvidia += 1;
+            } else if vendor == servergpu::AMD || vendor == servergpu::INTEL {
+                let hw = format!("{dir}/device/hwmon");
+                let hwmon = list(hw.clone())
+                    .await
+                    .into_iter()
+                    .find(|n| n.starts_with("hwmon"))
+                    .map(|n| format!("{hw}/{n}"));
+                g.cards.push(Card { dir, vendor, hwmon });
+            }
+        }
+        g.nvidia.clear();
+        let gpus = format!("{root}/proc/driver/nvidia/gpus");
+        for id in list(gpus.clone()).await {
+            if id.starts_with('.') || !safe_name(&id) {
+                continue;
+            }
+            let info = self
+                .read_small(&format!("{gpus}/{id}/information"), 4096)
+                .await
+                .unwrap_or_default();
+            if let Some(model) = info.lines().find_map(|l| l.strip_prefix("Model:")) {
+                g.nvidia.push(model.trim().to_string());
+            }
+        }
+        while g.nvidia.len() < nvidia {
+            g.nvidia.push("NVIDIA".into());
+        }
+    }
+
+    /// `gpus`, `gpu_procs` and, when NVIDIA cards give no figures, `why.gpu`.
+    async fn sample_gpus(&self, v: &mut Value) {
+        let mut st = self.mon.lock().await;
+        let g = &mut st.gpu;
+        self.find_cards(g).await;
+        let mut gpus: Vec<Gpu> = Vec::new();
+        let mut procs = Vec::new();
+        if !g.nvidia.is_empty() {
+            if g.smi.as_ref().is_none_or(SmiWatch::retry) {
+                let program = g.program.clone().unwrap_or_else(|| "nvidia-smi".into());
+                g.smi = Some(self.start_smi(&program).await);
+            }
+            let answer = g.smi.as_ref().map(SmiWatch::read);
+            match answer {
+                Some(Ok((cards, p))) if !cards.is_empty() => (gpus, procs) = (cards, p),
+                other => {
+                    // listed all the same, without figures
+                    gpus = g
+                        .nvidia
+                        .iter()
+                        .enumerate()
+                        .map(|(i, name)| Gpu {
+                            id: i.to_string(),
+                            name: name.clone(),
+                            ..Default::default()
+                        })
+                        .collect();
+                    if let Some(Err(t)) = other {
+                        v["why"] = json!({ "gpu": t.code() });
+                    }
+                }
+            }
+        }
+        for (i, card) in g.cards.iter().enumerate() {
+            let read = |p: String| async move { self.read_small(&p, 4096).await };
+            let dev = |f: &str| read(format!("{}/device/{f}", card.dir));
+            let hw = |f: &str| {
+                let p = card.hwmon.as_ref().map(|h| format!("{h}/{f}"));
+                async move {
+                    match p {
+                        Some(p) => self.read_small(&p, 64).await,
+                        None => None,
+                    }
+                }
+            };
+            let (product_name, busy, vram_used, vram_total, temp, average, input) = tokio::join!(
+                dev("product_name"),
+                dev("gpu_busy_percent"),
+                dev("mem_info_vram_used"),
+                dev("mem_info_vram_total"),
+                hw("temp1_input"),
+                hw("power1_average"),
+                hw("power1_input"),
+            );
+            let (power_cap, pwm, pwm_max, freq_hz, freq_mhz) = tokio::join!(
+                hw("power1_cap"),
+                hw("pwm1"),
+                hw("pwm1_max"),
+                hw("freq1_input"),
+                read(format!("{}/gt_cur_freq_mhz", card.dir)),
+            );
+            let facts = SysCard {
+                vendor: card.vendor.clone(),
+                product_name,
+                busy,
+                vram_used,
+                vram_total,
+                temp,
+                power: average.or(input),
+                power_cap,
+                pwm,
+                pwm_max,
+                freq_hz,
+                freq_mhz,
+            };
+            if let Some(gpu) = servergpu::sys_gpu(&facts, format!("sys{i}")) {
+                gpus.push(gpu);
+            }
+        }
+        v["gpus"] = json!(gpus);
+        v["gpu_procs"] = json!(procs);
     }
 
     /// Look into `/sys` and `/proc/net` again when the adapters changed (`names`) or the last look is old.

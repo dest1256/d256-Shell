@@ -1076,5 +1076,10 @@ const catalog: Record<string, string> = {
   "Transferred": "転送量",
   "Hidden: {0}": "非表示: {0}",
   "Invalid value.": "無効な値です。",
+  "The program cannot run commands on this server here. Choose the built-in engine for the monitor: “Monitor engine” on the “Settings” tab of the server (or Settings → Security).": "この接続ではサーバー上でコマンドを実行できません。モニターに内蔵エンジンを選んでください: サーバーの「設定」タブの「モニターのエンジン」（または「設定」→「セキュリティ」）。",
+  "nvidia-smi was not found on the server.": "サーバーに nvidia-smi がありません。",
+  "nvidia-smi on the server ended with an error. It is started again in a minute.": "サーバーの nvidia-smi がエラーで終了しました。1 分後に再起動します。",
+  "nvidia-smi on the server does not answer.": "サーバーの nvidia-smi が応答しません。",
+  "Processes on the video card": "グラフィックスカードのプロセス",
 };
 export default catalog;

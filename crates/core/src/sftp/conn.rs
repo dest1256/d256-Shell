@@ -8,6 +8,7 @@ use crate::dirsize::Job;
 use crate::known_hosts::{self, Verdict};
 use crate::prompt::{classify, PromptKind};
 use crate::remote_path;
+use crate::servergpu::SmiWatch;
 use crate::space::{self, Card};
 use russh::client::{self, Handle, Handler, KeyboardInteractiveAuthResponse};
 use russh::keys::{HashAlg, PublicKey};
@@ -497,6 +498,18 @@ impl SftpConnection {
         }
         let bytes = crate::dirsize::parse_du(&String::from_utf8_lossy(&out));
         Some(bytes.map(|b| (b, code != Some(0))))
+    }
+
+    /// `nvidia-smi` for the monitor, over a channel of this login (none through a system `ssh`).
+    pub(crate) async fn start_smi(&self, program: &str) -> SmiWatch {
+        let started = match &self.handle {
+            Some(h) => tokio::time::timeout(COMMAND_WAIT, SmiWatch::start(h, program))
+                .await
+                .ok()
+                .flatten(),
+            None => None,
+        };
+        started.unwrap_or_else(SmiWatch::unavailable)
     }
 
     /// Where the walk of a folder does not go, as `du -x`: the mount points of the server.

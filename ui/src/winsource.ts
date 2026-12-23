@@ -5,6 +5,11 @@ import type { Sample, WinGroup } from './monitor';
 /** Why a figure is missing ("direct", "direct:video", "counters:<code>"), for a tooltip. */
 export function whyText(why: string | undefined): string {
   if (!why) return '';
+  // the video card of a server
+  if (why === 'no_command') return t('The program cannot run commands on this server here. Choose the built-in engine for the monitor: “Monitor engine” on the “Settings” tab of the server (or Settings → Security).');
+  if (why === 'no_program') return t('nvidia-smi was not found on the server.');
+  if (why === 'failed') return t('nvidia-smi on the server ended with an error. It is started again in a minute.');
+  if (why === 'silent') return t('nvidia-smi on the server does not answer.');
   if (why === 'direct') return t('Windows did not answer the direct call');
   if (why === 'direct:video') return t('The load of a video card is only given by the performance counters');
   return t('The performance counters answered {0}', why.slice(why.indexOf(':') + 1));

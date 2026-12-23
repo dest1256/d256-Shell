@@ -58,6 +58,9 @@ function diskItems(cards: Card[]): Item[] {
 function available(s: Sample, cards: Card[]): Item[] {
   const item = (id: string, name: string, on: boolean, view: View, views: View[] = SPARK): Item => ({ id, name, on, view, views });
   const g = s.gpus?.[0];
+  // the video card of a server that gives no figures still has its places
+  const server = s.gpu_procs !== undefined;
+  const silent = server && !!s.why?.gpu && !!g;
   return [
     item('cpu', 'CPU', true, 'graph'),
     item('mem', 'RAM', true, 'graph'),
@@ -66,9 +69,9 @@ function available(s: Sample, cards: Card[]): Item[] {
     ...(s.cpu_temp != null ? [item('cputemp', t('CPU temp.'), true, 'num')] : []),
     ...diskItems(cards),
     item('net', t('Network'), true, 'graph'),
-    ...(g ? [item('gpu3d', t('GPU 3D'), true, 'graph'), item('cuda', 'CUDA', true, 'num')] : []),
-    ...(g && g.vram_used !== null ? [item('vram', t('VRAM'), true, 'graph')] : []),
-    ...(g && (g.temp !== null || g.power !== null) ? [item('gputemp', t('GPU'), true, 'num')] : []),
+    ...(g ? [item('gpu3d', server ? 'GPU' : t('GPU 3D'), true, 'graph'), item('cuda', 'CUDA', true, 'num')] : []),
+    ...(g && (g.vram_used !== null || silent) ? [item('vram', t('VRAM'), true, 'graph')] : []),
+    ...(g && (g.temp !== null || g.power !== null || silent) ? [item('gputemp', server ? t('Temperature') : t('GPU'), true, 'num')] : []),
     item('uptime', t('Uptime'), true, 'num', ['num']),
   ];
 }
@@ -118,6 +121,7 @@ export function barParts(): Part[] {
     [['load'], 'load'],
     [['uptime'], 'uptime'],
     [['net'], 'net'],
+    [['gpu3d', 'cuda', 'vram', 'gputemp'], 'gpu'],
   ];
   // the disks are always asked: which of them there are is not known before
   return [...parts.filter(([ids]) => ids.some((i) => !off.has(i))).map(([, p]) => p), 'space'];
@@ -274,8 +278,10 @@ export class MonitorBar {
       case 'cuda':
         return gp?.compute != null ? make(pct(gp.compute), spark(line(COLORS.cuda, (x) => x.gpus[0]?.compute ?? null), { max: 100 }), level(gp.compute)) : null;
       case 'vram':
+        if (g && g.vram_used === null && s.why?.gpu) return make(t('No data'), null, '', whyText(s.why.gpu));
         return g && g.vram_used !== null ? make(g.vram_total ? `${fmtBytes(g.vram_used)} / ${fmtBytes(g.vram_total)}` : fmtBytes(g.vram_used), spark(line(COLORS.vram, (x) => x.gpus[0]?.vram ?? null), { max: 100 }), level(gp?.vram ?? null)) : null;
       case 'gputemp':
+        if (g && g.temp === null && g.power === null && s.why?.gpu) return make(t('No data'), null, '', whyText(s.why.gpu));
         return g ? make([g.temp !== null ? `${Math.round(g.temp)} °C` : '', g.power !== null ? `${Math.round(g.power)} W` : ''].filter(Boolean).join(' · '), spark(line(COLORS.temp, (x) => x.gpus[0]?.temp ?? null), { max: 100 }), level(g.temp, 75, 88)) : null;
       case 'net':
         return make(s.why?.net ? t('No data') : p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', spark([{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 }), '', whyText(s.why?.net) || countedText(s));

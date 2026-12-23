@@ -2,6 +2,7 @@
 mod common;
 use common::*;
 use d256shell_core::sftp::SftpConnection;
+use std::time::{Duration, Instant};
 
 #[tokio::test(flavor = "multi_thread")]
 async fn samples_proc_files_over_sftp() {
@@ -102,4 +103,206 @@ async fn samples_reuse_open_files_and_read_only_what_is_wanted() {
         .await
         .expect("net only");
     assert!(s["net"]["rx"].is_u64() && s["mem"].is_null());
+}
+
+// ------------------------------------------------------------------ video cards, with a made-up nvidia-smi and /sys
+
+async fn put(c: &SftpConnection, path: &str, text: &str, mode: u32) {
+    use tokio::io::AsyncWriteExt;
+    let mut f = c.sftp.create(path.to_string()).await.expect("create");
+    f.write_all(text.as_bytes()).await.expect("write");
+    f.shutdown().await.expect("close");
+    let attrs = russh_sftp::protocol::FileAttributes {
+        permissions: Some(mode),
+        ..russh_sftp::protocol::FileAttributes::empty()
+    };
+    c.sftp
+        .set_metadata(path.to_string(), attrs)
+        .await
+        .expect("chmod");
+}
+
+async fn folder(c: &SftpConnection, path: &str) {
+    let mut at = String::new();
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        at = format!("{at}/{part}");
+        let _ = c.sftp.create_dir(at.clone()).await;
+    }
+}
+
+async fn connect(dir: &str) -> SftpConnection {
+    let d = tmp(dir);
+    let (i, _) = interaction(true, |_| None);
+    SftpConnection::connect(params("sshd-password", Some(PASS), &d.join("kh")), i)
+        .await
+        .expect("connect")
+}
+
+/// Is the process of this number still there (what `ps` would list)?
+async fn alive(c: &SftpConnection, pid: &str) -> bool {
+    c.read_small(&format!("/proc/{pid}/status"), 4096)
+        .await
+        .is_some_and(|s| !s.lines().any(|l| l.starts_with("State:\tZ")))
+}
+
+async fn gone(c: &SftpConnection, pid: &str) -> bool {
+    for _ in 0..50 {
+        if !alive(c, pid).await {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
+}
+
+/// A made-up machine under `base`: one NVIDIA and one AMD card, and programs that stand for nvidia-smi.
+async fn made_up(c: &SftpConnection, base: &str) {
+    let dev0 = format!("{base}/sys/class/drm/card0/device");
+    let dev1 = format!("{base}/sys/class/drm/card1/device");
+    let nv = format!("{base}/proc/driver/nvidia/gpus/0000:01:00.0");
+    for d in [&dev0, &nv, &format!("{dev1}/hwmon/hwmon3")] {
+        folder(c, d).await;
+    }
+    put(c, &format!("{dev0}/vendor"), "0x10de\n", 0o644).await;
+    put(
+        c,
+        &format!("{nv}/information"),
+        "Model: \t NVIDIA Test 24G\n",
+        0o644,
+    )
+    .await;
+    put(c, &format!("{dev1}/vendor"), "0x1002\n", 0o644).await;
+    put(c, &format!("{dev1}/gpu_busy_percent"), "33\n", 0o644).await;
+    put(
+        c,
+        &format!("{dev1}/hwmon/hwmon3/temp1_input"),
+        "47000\n",
+        0o644,
+    )
+    .await;
+    let doc = "<nvidia_smi_log>\n<gpu id=\"0\">\n<product_name>NVIDIA Test 24G</product_name>\n<fb_memory_usage><total>24576 MiB</total><used>1024 MiB</used></fb_memory_usage>\n<utilization><gpu_util>55 %</gpu_util></utilization>\n<temperature><gpu_temp>61 C</gpu_temp></temperature>\n<processes><process_info><pid>77</pid><process_name>/usr/bin/ffmpeg</process_name><used_memory>512 MiB</used_memory></process_info></processes>\n</gpu>\n</nvidia_smi_log>\n";
+    put(c, &format!("{base}/doc.xml"), doc, 0o644).await;
+    let head = "#!/bin/sh\nd=$(dirname \"$0\")\necho $$ >> \"$0.pids\"\n";
+    put(
+        c,
+        &format!("{base}/smi"),
+        &format!("{head}while :; do cat \"$d/doc.xml\"; sleep 1; done\n"),
+        0o755,
+    )
+    .await;
+    put(
+        c,
+        &format!("{base}/smi-hangs"),
+        &format!("{head}exec sleep 600\n"),
+        0o755,
+    )
+    .await;
+}
+
+async fn pids(c: &SftpConnection, program: &str) -> Vec<String> {
+    c.read_small(&format!("{program}.pids"), 4096)
+        .await
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Samples until `ok`, at most for `secs`; every sample has to come quickly.
+async fn until(
+    c: &SftpConnection,
+    secs: u64,
+    ok: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let end = Instant::now() + Duration::from_secs(secs);
+    loop {
+        let started = Instant::now();
+        let v = c.monitor_sample(false).await.expect("sample");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "a sample waited"
+        );
+        assert!(v["cpu"].is_array(), "{v}");
+        if ok(&v) {
+            return v;
+        }
+        assert!(Instant::now() < end, "{v}");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_nvidia_smi_per_connection_and_it_ends_with_the_connection() {
+    if !enabled() {
+        return;
+    }
+    let c = connect("gpu1").await;
+    let base = format!("{}/fake-gpu-one", c.home);
+    made_up(&c, &base).await;
+    let smi = format!("{base}/smi");
+    let _ = c.sftp.remove_file(format!("{smi}.pids")).await;
+    c.monitor_gpu_paths(&base, &smi).await;
+    let v = until(&c, 15, |v| v["gpus"][0]["util"] == 55.0).await;
+    assert_eq!(v["gpus"][0]["name"], "NVIDIA Test 24G");
+    assert_eq!(v["gpus"][0]["vram_used"], 1024u64 << 20);
+    assert_eq!(v["gpu_procs"][0]["name"], "ffmpeg");
+    // the AMD card is read from /sys, with what can be read and nothing else
+    assert_eq!(v["gpus"][1]["util"], 33.0, "{v}");
+    assert_eq!(v["gpus"][1]["temp"], 47.0);
+    assert!(v["gpus"][1]["power"].is_null() && v["gpus"][1]["vram_used"].is_null());
+    for _ in 0..5 {
+        c.monitor_sample(false).await.expect("sample");
+    }
+    let looking = connect("gpu1b").await;
+    let started = pids(&looking, &smi).await;
+    assert_eq!(started.len(), 1, "one process however many samples");
+    assert!(alive(&looking, &started[0]).await);
+    c.close().await; // the tab is closed
+    assert!(
+        gone(&looking, &started[0]).await,
+        "still running after the close"
+    );
+
+    // the connection is lost without a goodbye
+    let c = connect("gpu1c").await;
+    c.monitor_gpu_paths(&base, &smi).await;
+    until(&c, 15, |v| v["gpus"][0]["util"] == 55.0).await;
+    let second = pids(&looking, &smi).await.pop().expect("started");
+    drop(c);
+    assert!(
+        gone(&looking, &second).await,
+        "still running after the loss"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_nvidia_smi_that_hangs_or_is_missing_holds_nothing_up() {
+    if !enabled() {
+        return;
+    }
+    let c = connect("gpu2").await;
+    let base = format!("{}/fake-gpu-two", c.home);
+    made_up(&c, &base).await;
+    let smi = format!("{base}/smi-hangs");
+    let _ = c.sftp.remove_file(format!("{smi}.pids")).await;
+    c.monitor_gpu_paths(&base, &smi).await;
+    // listed at once, without figures; after a while the reason is said
+    let v = until(&c, 5, |v| {
+        v["gpus"].as_array().is_some_and(|g| g.len() == 2)
+    })
+    .await;
+    assert!(
+        v["gpus"][0]["util"].is_null() && v["why"]["gpu"].is_null(),
+        "{v}"
+    );
+    let v = until(&c, 25, |v| v["why"]["gpu"] == "silent").await;
+    assert_eq!(v["gpus"][0]["name"], "NVIDIA Test 24G");
+    let started = pids(&c, &smi).await;
+    assert_eq!(started.len(), 1, "a hung program is not started again");
+
+    let other = connect("gpu2b").await;
+    other.monitor_gpu_paths(&base, "/nowhere/nvidia-smi").await;
+    until(&other, 10, |v| v["why"]["gpu"] == "no_program").await;
+    c.close().await;
+    assert!(gone(&other, &started[0]).await);
 }
