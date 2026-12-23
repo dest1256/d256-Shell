@@ -113,7 +113,7 @@ export const kindName = (n: NetFact): string =>
 
 export const stateName = (n: NetFact): string => ({ up: t('working'), down: t('switched off'), no_cable: t('no cable'), no_link: t('not connected') })[n.state] ?? n.state;
 
-export const linkText = (mbit: number | null | undefined): string => (!mbit ? '—' : mbit >= 1000 ? `${(mbit / 1000).toLocaleString()} ${t('Gbit/s')}` : `${mbit} ${t('Mbit/s')}`);
+export const linkText = (mbit: number | null | undefined): string => (!mbit ? '—' : mbit >= 1000 ? `${(mbit / 1000).toLocaleString()} Gbit/s` : `${mbit} Mbit/s`);
 
 /** The tooltip of an adapter's name. */
 export const realName = (n: NetFact): string => t('Real name: {0}', n.label ? `${n.name} (${n.label})` : n.name);

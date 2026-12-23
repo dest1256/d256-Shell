@@ -402,8 +402,6 @@ const catalog: Record<string, string> = {
   "MAC address": "Adresse MAC",
   "Total received": "Total reçu",
   "Total sent": "Total envoyé",
-  "Gbit/s": "Gbit/s",
-  "Mbit/s": "Mbit/s",
   "{0} Mbit/s": "{0} Mbit/s",
   "{0} ms": "{0} ms",
   "1 second": "1 seconde",

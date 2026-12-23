@@ -207,6 +207,7 @@ test('the video cards of a server: figures, processes, "No data" with advice, no
   const tab = page.getByTestId('monitor').filter({ visible: true });
   await tab.getByTestId('md-item-gpu-0').click();
   await expect(tab.getByTestId('stat-gpu-load')).toHaveText('65%');
+  await expect(tab.getByTestId('md-gpu-none')).toBeHidden();
   await expect(tab.getByTestId('stat-gpu-fan')).toHaveText('56%');
   await expect(tab.getByTestId('md-gpu-proc')).toContainText(['ffmpeg']);
   // the second card is its own item and has only what /sys gives

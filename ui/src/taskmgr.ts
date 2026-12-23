@@ -400,7 +400,7 @@ function serverGpuView(id: string): View {
   const figures = h('div', { class: 'tm-pane' }, load.el, mem.el, tmp.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, ld.el, vr.el, tp.el, pw.el, ck.el, fn.el), tb.el), cap, procs);
   const why = h('p', { class: 'muted', 'data-testid': 'md-gpu-why' });
   const none = h('div', { class: 'tm-pane', 'data-testid': 'md-gpu-none' }, h('p', {}, t('No data')), why);
-  none.hidden = true;
+  none.style.display = 'none';
   return {
     el: h('div', { class: 'tm-pane' }, hd.el, none, figures),
     update(s, hist, iv) {
@@ -410,7 +410,7 @@ function serverGpuView(id: string): View {
       hd.setRight(g.name);
       // what /sys gives does not depend on nvidia-smi
       const off = !id.startsWith('sys') && !!s.why?.gpu;
-      none.hidden = !off;
+      none.style.display = off ? '' : 'none';
       figures.style.display = off ? 'none' : '';
       setText(why, off ? whyText(s.why?.gpu) : '');
       if (off) return;

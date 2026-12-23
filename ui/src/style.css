@@ -604,3 +604,5 @@ span.x-spark { border: 0; background: none; height: 0; }
 @container main (max-width: 900px) { .x-row { grid-template-columns: 22px minmax(120px, 1.4fr) 82px 118px 96px 74px; } .x-row .x-type, .x-row .x-link, .x-row .x-ip { display: none; } }
 @container main (max-width: 620px) { .x-row { grid-template-columns: 22px minmax(90px, 1fr) 82px 118px 74px; } .x-row .x-spark { display: none; } }
 @container main (max-width: 420px) { .x-row { grid-template-columns: 22px minmax(90px, 1fr) 118px; } .x-row .x-state, .x-row .x-spark, .x-row .x-total { display: none; } }
+/* a narrow window with the file panel open: the names, the figures and the switches still fit */
+@container main (max-width: 260px) { .x-row { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 4px; padding: 4px 0; } .x-n1 { font-size: 12px; } .x-sum { gap: 8px 14px; } .x-tools label { flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 3px; min-width: 0; } .x-tools select { width: 100%; } .x-tools input { flex: 1 1 100%; min-width: 0; max-width: 100%; margin-left: 0; } .x-gbtns { margin-left: 0; flex-wrap: wrap; } .x-empty { padding-left: 8px; } }
