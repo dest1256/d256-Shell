@@ -65,6 +65,34 @@ test('folder size: Space, the menu, the total, "at least", links, leaving the fo
   }
 });
 
+test('folder size: a failure is said in the cell and its tooltip; the numbers follow the language', async ({ page }) => {
+  const base = mkdtempSync(join(tmpdir(), 'd256shell-size-'));
+  mkdirSync(join(base, 'gone'));
+  mkdirSync(join(base, 'kept'));
+  writeFileSync(join(base, 'kept', 'f'), Buffer.alloc(3000));
+  try {
+    bridge = await startBridge();
+    await rpc(bridge.url, 'set_settings', { language: 'ru' });
+    await page.goto(bridge.url);
+    await createVault(page);
+    const ex = await openLocal(page, base);
+    const size = (n: string) => ex.locator(`[data-testid="explorer-row"][data-name="${n}"]`).getByTestId('row-size');
+    await size('kept').locator('..').click();
+    await page.keyboard.press('Space');
+    await expect(size('kept')).toHaveText('2,9 KB');
+    // removed after it was listed
+    rmSync(join(base, 'gone'), { recursive: true });
+    await size('gone').locator('..').click();
+    await page.keyboard.press('Space');
+    await expect(size('gone')).toHaveText('Ошибка');
+    await expect(size('gone')).toHaveAttribute('title', 'Нет такого файла или папки.');
+    // the button that shows hidden files has its picture
+    expect(await ex.getByTestId('hidden-toggle').locator('path').getAttribute('d')).not.toBe('');
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
 test('folder size: Esc gives the counting up', async ({ page }) => {
   let cancelled = 0;
   await page.route('**/rpc', async (route) => {

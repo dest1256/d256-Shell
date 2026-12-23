@@ -194,6 +194,10 @@ impl Service {
         hub.transfers
             .set_parallel(settings.parallel_transfers as usize);
         let layers = layers::Layers::open(&dirs);
+        let log: crate::dirsize::Note = {
+            let dirs = dirs.clone();
+            std::sync::Arc::new(move |m: &str| log_note(&dirs, m))
+        };
         Self {
             layers,
             dirs,
@@ -204,7 +208,7 @@ impl Service {
             settings: Mutex::new(settings),
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
-            dirsizes: Default::default(),
+            dirsizes: crate::dirsize::Jobs::with_log(log),
             localspace: Default::default(),
         }
     }

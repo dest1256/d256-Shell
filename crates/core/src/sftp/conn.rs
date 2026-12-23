@@ -562,13 +562,8 @@ impl SftpConnection {
                         }
                     }
                 }
-                Err(_) if first => {
-                    job.update(i, |f| (f.failed, f.done) = (true, true));
-                    return;
-                }
-                Err(_) if self.is_closed() => {
-                    return job.update(i, |f| (f.failed, f.done) = (true, true))
-                }
+                Err(e) if first => return job.fail(i, describe(e)),
+                Err(_) if self.is_closed() => return job.fail(i, "Connection to the server lost."),
                 Err(_) => partial = true,
             }
             first = false;

@@ -92,3 +92,6 @@ export function tm(message: string): string {
   }
   return message;
 }
+
+/** A number with the given digits after the separator of the language of the program (`6,5`). */
+export const decimal = (v: number, digits: number): string => v.toLocaleString(locale(), { minimumFractionDigits: digits, maximumFractionDigits: digits, useGrouping: false });

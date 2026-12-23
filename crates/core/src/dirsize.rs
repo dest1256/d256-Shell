@@ -5,7 +5,9 @@ use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// What is known about one folder.
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -18,24 +20,30 @@ pub struct Folder {
     pub failed: bool,
     /// `bytes` is the space used on the disk (`du`); else the sizes of the files added up.
     pub disk: bool,
+    /// Why nothing could be counted (a message of the program, translated by the interface).
+    pub error: Option<String>,
 }
 
+/// Where the failures are written (the log of the data folder).
+pub type Note = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// One request: the folders are counted one after the other.
-#[derive(Debug)]
 pub struct Job {
     pub paths: Vec<String>,
     /// The connected server; `None`: this computer.
     session: Option<String>,
+    note: Option<Note>,
     cancelled: AtomicBool,
     pub stop: tokio::sync::Notify,
     folders: Mutex<Vec<Folder>>,
 }
 
 impl Job {
-    fn new(paths: Vec<String>, session: Option<&str>) -> Self {
+    fn new(paths: Vec<String>, session: Option<&str>, note: Option<Note>) -> Self {
         Self {
             folders: Mutex::new(vec![Folder::default(); paths.len()]),
             paths,
+            note,
             session: session.map(str::to_owned),
             cancelled: AtomicBool::new(false),
             stop: tokio::sync::Notify::new(),
@@ -57,6 +65,27 @@ impl Job {
         }
     }
 
+    /// The figures of a folder; nothing changes a folder that is done (a walk that was given up may still report).
+    fn progress(&self, i: usize, bytes: u64, partial: bool, done: bool) {
+        self.update(i, |f| {
+            if !f.done {
+                (f.bytes, f.partial, f.done) = (bytes, partial, done);
+            }
+        });
+    }
+
+    /// Nothing could be counted: said in the cell, and written to the log.
+    pub fn fail(&self, i: usize, reason: impl Into<String>) {
+        let reason = reason.into();
+        if let (Some(note), Some(path)) = (&self.note, self.paths.get(i)) {
+            // a line of the log, not a message of the interface
+            note(&["folder size", path, &reason].join(": "));
+        }
+        self.update(i, |f| {
+            (f.failed, f.done, f.error) = (true, true, Some(reason));
+        });
+    }
+
     pub fn folders(&self) -> Vec<Folder> {
         self.folders.lock().expect("lock").clone()
     }
@@ -65,6 +94,7 @@ impl Job {
 /// The requests that are being counted or wait to be asked about.
 #[derive(Default)]
 pub struct Jobs {
+    note: Option<Note>,
     next: AtomicU64,
     jobs: Mutex<HashMap<u64, Arc<Job>>>,
 }
@@ -73,9 +103,16 @@ pub struct Jobs {
 const MAX_JOBS: usize = 32;
 
 impl Jobs {
+    pub fn with_log(note: Note) -> Self {
+        Self {
+            note: Some(note),
+            ..Self::default()
+        }
+    }
+
     pub fn add(&self, paths: Vec<String>, session: Option<&str>) -> (u64, Arc<Job>) {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let job = Arc::new(Job::new(paths, session));
+        let job = Arc::new(Job::new(paths, session, self.note.clone()));
         let mut jobs = self.jobs.lock().expect("lock");
         while jobs.len() >= MAX_JOBS {
             let Some(old) = jobs.keys().min().copied() else {
@@ -163,27 +200,78 @@ pub fn parse_du(out: &str) -> Option<u64> {
     })
 }
 
-/// Walk a folder of this computer. Links (and junctions) are not followed; on Unix other file systems are not
-/// entered, as `du -x`.
-pub fn walk_local(job: &Job, i: usize) {
-    let root = PathBuf::from(&job.paths[i]);
+/// A disk that gives nothing for this long is given up (a network drive whose server is gone).
+const SILENCE: Duration = Duration::from_secs(20);
+
+/// What a walk tells the one that waits for it.
+#[derive(Default)]
+struct Beat {
+    /// Counts up while the disk answers.
+    ticks: AtomicU64,
+    given_up: AtomicBool,
+}
+
+/// Walk a folder of this computer, its path in the form of the API (`/C:/Users`). Links (and junctions) are not
+/// followed; on Unix other file systems are not entered, as `du -x`. No file is opened: the sizes come with the
+/// listing, so a file that is only in the cloud (OneDrive) stays there.
+pub fn walk_local(job: &Arc<Job>, i: usize) {
+    if job.cancelled() {
+        return;
+    }
+    let root = match crate::localfs::real_path(&job.paths[i], cfg!(windows)) {
+        Ok(p) => p,
+        Err(e) => return job.fail(i, e),
+    };
+    let walked = job.clone();
+    watched(job, i, SILENCE, move |beat| {
+        walk_tree(&walked, i, root, beat)
+    });
+}
+
+/// Run a walk on a thread of its own: a call to a dead network drive may not return for minutes, and neither the
+/// answer nor the cancel may wait for it.
+fn watched(job: &Job, i: usize, silence: Duration, walk: impl FnOnce(&Beat) + Send + 'static) {
+    let beat = Arc::new(Beat::default());
+    let (alive, ended) = std::sync::mpsc::channel::<()>();
+    let theirs = beat.clone();
+    std::thread::spawn(move || {
+        walk(&theirs);
+        drop(alive);
+    });
+    let (mut seen, mut since) = (0, Instant::now());
+    while ended.recv_timeout(Duration::from_millis(50)) == Err(RecvTimeoutError::Timeout) {
+        if job.cancelled() {
+            break;
+        }
+        let ticks = beat.ticks.load(Ordering::Relaxed);
+        if ticks != seen {
+            (seen, since) = (ticks, Instant::now());
+        } else if since.elapsed() >= silence {
+            job.fail(i, "The disk does not answer.");
+            break;
+        }
+    }
+    beat.given_up.store(true, Ordering::SeqCst);
+}
+
+fn walk_tree(job: &Job, i: usize, root: PathBuf, beat: &Beat) {
     #[cfg(unix)]
     let device = {
         use std::os::unix::fs::MetadataExt;
         std::fs::metadata(&root).map(|m| m.dev()).ok()
     };
+    let over = || job.cancelled() || beat.given_up.load(Ordering::SeqCst);
     let mut todo = vec![root];
     let (mut bytes, mut partial, mut first) = (0u64, false, true);
     while let Some(dir) = todo.pop() {
-        if job.cancelled() {
+        if over() {
             return;
         }
-        let entries = match std::fs::read_dir(&dir) {
+        let entries = std::fs::read_dir(&dir);
+        beat.ticks.fetch_add(1, Ordering::Relaxed);
+        let entries = match entries {
             Ok(e) => e,
-            Err(_) if first => {
-                job.update(i, |f| (f.failed, f.done) = (true, true));
-                return;
-            }
+            Err(e) if first => return job.fail(i, crate::localfs::describe(&e)),
             Err(_) => {
                 partial = true;
                 continue;
@@ -191,12 +279,17 @@ pub fn walk_local(job: &Job, i: usize) {
         };
         first = false;
         for entry in entries {
+            if over() {
+                return;
+            }
+            beat.ticks.fetch_add(1, Ordering::Relaxed);
             // `DirEntry::metadata` does not follow a link
             let Ok(meta) = entry.and_then(|e| e.metadata().map(|m| (e, m))) else {
                 partial = true;
                 continue;
             };
             let (entry, meta) = meta;
+            // a junction is a link too: neither a folder nor a file here
             if meta.is_dir() {
                 #[cfg(unix)]
                 {
@@ -210,9 +303,9 @@ pub fn walk_local(job: &Job, i: usize) {
                 bytes = bytes.saturating_add(meta.len());
             }
         }
-        job.update(i, |f| (f.bytes, f.partial) = (bytes, partial));
+        job.progress(i, bytes, partial, false);
     }
-    job.update(i, |f| (f.bytes, f.partial, f.done) = (bytes, partial, true));
+    job.progress(i, bytes, partial, true);
 }
 
 #[cfg(test)]
@@ -359,5 +452,123 @@ mod tests {
         assert!(job.cancelled() && jobs.poll(id).is_none());
         walk_local(&job, 0);
         assert!(!job.folders()[0].done);
+    }
+
+    #[test]
+    fn a_disk_that_does_not_answer_is_given_up_and_the_cancel_does_not_wait_for_it() {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let log = said.clone();
+        let jobs = Jobs::with_log(Arc::new(move |m: &str| {
+            log.lock().unwrap().push(m.to_owned())
+        }));
+        let (_, job) = jobs.add(vec!["/x".into(), "/y".into()], None);
+        let start = Instant::now();
+        // as a call that does not return
+        watched(&job, 0, Duration::from_millis(200), |_| {
+            std::thread::sleep(Duration::from_secs(5))
+        });
+        let f = job.folders()[0].clone();
+        assert!(f.done && f.failed);
+        assert_eq!(f.error.as_deref(), Some("The disk does not answer."));
+        assert!(said.lock().unwrap()[0].contains("/x"));
+        let other = job.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            other.cancel();
+        });
+        watched(&job, 1, Duration::from_secs(60), |_| {
+            std::thread::sleep(Duration::from_secs(5))
+        });
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert!(!job.folders()[1].done);
+    }
+
+    #[test]
+    fn a_folder_that_is_not_there_says_why() {
+        let jobs = Jobs::default();
+        let (_, job) = jobs.add(vec!["/no/such/folder".into(), "relative".into()], None);
+        for i in 0..2 {
+            walk_local(&job, i);
+            let f = job.folders()[i].clone();
+            assert!(f.done && f.failed && f.error.is_some(), "{f:?}");
+        }
+    }
+
+    /// The paths as the panel of a Windows computer sends them.
+    #[cfg(windows)]
+    #[test]
+    fn folders_of_windows_are_counted_by_the_path_of_the_panel() {
+        let base = std::env::temp_dir().join(format!("d256-dirsize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let put = |name: &str, bytes: usize| {
+            let p = base.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, vec![1u8; bytes]).unwrap();
+        };
+        put("outside/f", 5000);
+        put("d/Мои игры (2)/файл с пробелом.txt", 100);
+        let long = format!("d/{}/{}/f", "a".repeat(150), "б".repeat(150));
+        put(&long, 20);
+        put("d/closed/f", 7);
+        let cmd = |args: &[&str]| {
+            let out = std::process::Command::new("cmd")
+                .arg("/c")
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+        };
+        let at = |n: &str| base.join(n).to_string_lossy().into_owned();
+        cmd(&["mklink", "/J", &at("d\\junction"), &at("outside")]);
+        let ui = |n: &str| crate::localfs::ui_path(&base.join(n), true);
+        let jobs = Jobs::default();
+        let count = |path: String| {
+            let (_, job) = jobs.add(vec![path], None);
+            walk_local(&job, 0);
+            job.folders()[0].clone()
+        };
+        let f = count(ui("d"));
+        assert_eq!((f.bytes, f.partial, f.failed), (127, false, false), "{f:?}");
+        assert_eq!(count(ui("d/Мои игры (2)")).bytes, 100);
+        assert_eq!(count(ui(long.trim_end_matches("/f"))).bytes, 20);
+        // no right to list a folder of it
+        let user = std::env::var("USERNAME").unwrap();
+        cmd(&["icacls", &at("d\\closed"), "/deny", &format!("{user}:(RD)")]);
+        let (f, closed) = (count(ui("d")), count(ui("d/closed")));
+        cmd(&["icacls", &at("d\\closed"), "/remove:d", &user]);
+        cmd(&["rmdir", &at("d\\junction")]);
+        std::fs::remove_dir_all(&base).unwrap();
+        assert_eq!((f.bytes, f.partial, f.failed), (120, true, false), "{f:?}");
+        assert_eq!(
+            closed.error.as_deref(),
+            Some("No access rights."),
+            "{closed:?}"
+        );
+    }
+}
+
+/// Reads only, for a check on a real Windows: `D256_DIRSIZE_PATHS=/C:/Users|/I:` (paths as the panel sends them).
+#[cfg(all(test, windows))]
+#[test]
+fn probe_of_local_sizes() {
+    let Ok(paths) = std::env::var("D256_DIRSIZE_PATHS") else {
+        return;
+    };
+    for path in paths.split('|') {
+        let jobs = Jobs::default();
+        let (_, job) = jobs.add(vec![path.to_string()], None);
+        let start = Instant::now();
+        walk_local(&job, 0);
+        println!(
+            "PROBE {path}: {:?} in {:?}",
+            job.folders()[0],
+            start.elapsed()
+        );
+        match crate::localfs::list(Some(path)) {
+            Ok((shown, entries)) => {
+                println!("PROBE list {path} -> {shown} ({} entries)", entries.len())
+            }
+            Err(e) => println!("PROBE list {path}: {e}"),
+        }
     }
 }

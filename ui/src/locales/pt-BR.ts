@@ -1032,5 +1032,6 @@ const catalog: Record<string, string> = {
   "Missing parameter paths": "Falta o parâmetro paths",
   "Space used on disk": "Espaço ocupado em disco",
   "Sum of file sizes": "Soma dos tamanhos dos arquivos",
+  "The disk does not answer.": "O disco não responde.",
 };
 export default catalog;

@@ -159,10 +159,16 @@ pub fn list(path: Option<&str>) -> R<(String, Vec<DirEntry>)> {
         };
         out.push(entry_of(name, lossy, &e.path()));
     }
-    Ok((ui_path(&canon, win()), out))
+    // a network drive resolves to `\\?\UNC\server\share`, which has no form of its own here: the drive stays
+    let shown = if win() && canon.to_string_lossy().starts_with(r"\\?\UNC\") {
+        ui
+    } else {
+        ui_path(&canon, win())
+    };
+    Ok((shown, out))
 }
 
-fn describe(e: &std::io::Error) -> String {
+pub(crate) fn describe(e: &std::io::Error) -> String {
     use std::io::ErrorKind::*;
     match e.kind() {
         NotFound => "No such file or folder.".into(),

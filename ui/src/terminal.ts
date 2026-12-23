@@ -14,7 +14,7 @@ import { icon } from './icons';
 import { schemeById } from './schemes';
 import { getSettings, onSettings, updateSettings } from './settings';
 import type { Settings } from './api';
-import { t } from './i18n';
+import { decimal, t } from './i18n';
 
 export type TermState = 'busy' | 'ok' | 'off';
 
@@ -57,7 +57,7 @@ export async function copyText(text: string): Promise<void> {
 async function confirmPaste(text: string, lines: number): Promise<string | null> {
   const count = (str: string) => {
     const n = str.split(/\r\n|\r|\n/).length;
-    const size = str.length > 1024 ? `${(str.length / 1024).toFixed(1)} KB` : t('{0} chars', str.length);
+    const size = str.length > 1024 ? `${decimal(str.length / 1024, 1)} KB` : t('{0} chars', str.length);
     return { n, size };
   };
   const r = await modal<string | null>((close) => {

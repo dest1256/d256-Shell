@@ -1032,5 +1032,6 @@ const catalog: Record<string, string> = {
   "Missing parameter paths": "缺少参数 paths",
   "Space used on disk": "占用磁盘空间",
   "Sum of file sizes": "文件大小之和",
+  "The disk does not answer.": "磁盘没有响应。",
 };
 export default catalog;

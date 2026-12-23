@@ -191,6 +191,8 @@ export interface DirSize {
   failed: boolean;
   /** `bytes` is the space used on the disk (`du`); else the sizes of the files added up. */
   disk: boolean;
+  /** Why nothing could be counted. */
+  error?: string | null;
 }
 
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */

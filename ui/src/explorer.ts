@@ -7,7 +7,7 @@ import { startTransfer, TransferPanel } from './transfers';
 import { clear, confirmDialog, h, modal, promptDialog, toast } from './dom';
 import { icon } from './icons';
 import { errText, pref } from './util';
-import { t, tm, locale } from './i18n';
+import { t, tm, locale, decimal } from './i18n';
 
 const ROW = 26;
 
@@ -28,7 +28,7 @@ export function formatSize(n: number): string {
     v /= 1024;
     i++;
   }
-  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+  return `${decimal(v, v >= 100 ? 0 : 1)} ${u[i]}`;
 }
 
 export function modeString(mode: number | null, kind: DirEntry['kind']): string {
@@ -91,13 +91,13 @@ export type Mark = 'only' | 'newer' | 'diff';
 /** The size of a folder as the column shows it; nothing while it was not asked for. */
 const sizeText = (d: DirSize | undefined): string => {
   if (!d) return '';
-  if (d.failed) return '—';
+  if (d.failed) return t('Error');
   if (!d.done) return d.bytes ? `${formatSize(d.bytes)}…` : '…';
   return d.partial ? t('at least {0}', formatSize(d.bytes)) : formatSize(d.bytes);
 };
 
 /** What the figure of a counted folder is (`du` and a walk do not count the same). */
-const sizeKind = (d: DirSize | undefined): string => (!d || d.failed || !(d.done || d.bytes) ? '' : d.disk ? t('Space used on disk') : t('Sum of file sizes'));
+const sizeKind = (d: DirSize | undefined): string => (d?.failed ? tm(d.error ?? '') : !d || !(d.done || d.bytes) ? '' : d.disk ? t('Space used on disk') : t('Sum of file sizes'));
 
 export class Explorer {
   /** Copy/cut buffer shared by all explorers (paste works inside one server session). */
@@ -601,11 +601,11 @@ export class Explorer {
     this.sizeJobs.add(job);
     this.render();
     this.updateStatus();
-    const stop = (failed: boolean) => {
+    const stop = (failed: boolean, error?: string) => {
       this.sizeJobs.delete(job);
       for (const n of names) {
         const d = this.dirSizes.get(n);
-        if (d && !d.done) this.dirSizes.set(n, { ...d, done: true, failed });
+        if (d && !d.done) this.dirSizes.set(n, { ...d, done: true, failed, error });
       }
     };
     const poll = async () => {
@@ -614,11 +614,14 @@ export class Explorer {
       try {
         const r = await api.dirsizePoll(job.id!);
         if (!this.sizeJobs.has(job)) return; // cancelled meanwhile
-        r.folders.forEach((f, i) => this.dirSizes.set(names[i], f));
+        r.folders.forEach((f, i) => {
+          if (f.failed && !this.dirSizes.get(names[i])?.failed) this.hooks.onLog?.(t('Could not read “{0}”: {1}', this.join(names[i]), tm(f.error ?? '')));
+          this.dirSizes.set(names[i], f);
+        });
         if (r.finished) stop(true);
         else job.timer = window.setTimeout(() => void poll(), 300);
-      } catch {
-        stop(true);
+      } catch (e) {
+        stop(true, errText(e));
       }
       this.render();
       this.updateStatus();
@@ -630,7 +633,7 @@ export class Explorer {
         job.timer = window.setTimeout(() => void poll(), 100);
       },
       (e) => {
-        stop(true);
+        stop(true, errText(e));
         this.render();
         this.updateStatus();
         toast(errText(e));

@@ -3,7 +3,7 @@
 import { ApiError, ConflictAction, TransferView, transfers } from './api';
 import { clear, h, modal, toast } from './dom';
 import { icon } from './icons';
-import { t, tm } from './i18n';
+import { decimal, t, tm } from './i18n';
 
 function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -14,7 +14,7 @@ function fmtSize(n: number): string {
     v /= 1024;
     i++;
   }
-  return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${u[i]}`;
+  return `${decimal(v, v >= 100 ? 0 : 1)} ${u[i]}`;
 }
 
 /** One question about an existing target. Resolves to the action and whether to use it for the rest. */
