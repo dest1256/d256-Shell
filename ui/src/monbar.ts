@@ -1,7 +1,7 @@
 // The bar under a terminal: the items the user ticked, in their order, each in the form they chose; what does not fit
 // goes behind "…". A click on the bar opens the "Monitor" tab, the gear opens the settings of the bar.
 import type { Card } from './api';
-import { clear, h, modal } from './dom';
+import { clear, h, modal, patch, type Painted } from './dom';
 import { icon } from './icons';
 import { locale, t } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
@@ -180,28 +180,28 @@ export class MonitorBar {
   }
 
   private render(): void {
-    clear(this.nums);
     this.more.hidden = true;
     const s = this.src.last;
     const off = this.unavailable || (!s && this.src.error);
     this.gear.hidden = !!off || !s;
     if (off) {
-      this.nums.append(h('span', { class: 'mon-off', 'data-testid': 'mon-off' }, this.unavailable ?? this.src.error ?? ''));
+      patch(this.nums, [h('span', { class: 'mon-off', 'data-testid': 'mon-off' }, this.unavailable ?? this.src.error ?? '')]);
       return;
     }
     if (!s) {
-      this.nums.append(h('span', { class: 'mon-off' }, t('Collecting data…')));
+      patch(this.nums, [h('span', { class: 'mon-off' }, t('Collecting data…'))]);
       return;
     }
     const p = this.src.history[this.src.history.length - 1];
-    const charts: (() => void)[] = [];
+    const out: HTMLElement[] = [];
     for (const it of this.items()) {
       if (!it.on) continue;
-      const el = it.disk ? this.diskItem(it) : this.item(it, s, p, charts);
-      if (el) this.nums.append(el);
+      const el = it.disk ? this.diskItem(it) : this.item(it, s, p);
+      if (el) out.push(el);
     }
+    patch(this.nums, out);
     this.fit();
-    charts.forEach((draw) => draw());
+    this.nums.querySelectorAll<Painted>('canvas').forEach((c) => c.paint?.());
   }
 
   /** What does not fit is hidden from the end and counted in the title of "…". */
@@ -238,12 +238,14 @@ export class MonitorBar {
     return el;
   }
 
-  private item(it: Item, s: Sample, p: Point | undefined, charts: (() => void)[]): HTMLElement | null {
+  private item(it: Item, s: Sample, p: Point | undefined): HTMLElement | null {
     const hist = this.src.history;
     const spark = (series: Series[], opts: { max?: number; min?: number }) => {
       if (it.view !== 'graph') return null;
-      const canvas = h('canvas', { class: 'mon-spark' }) as HTMLCanvasElement;
-      charts.push(() => drawChart(canvas, series, opts));
+      const canvas = h('canvas', { class: 'mon-spark' }) as Painted;
+      canvas.paint = function (this: Painted) {
+        drawChart(this, series, opts);
+      };
       return canvas;
     };
     const pct = (v: number | null | undefined) => (v === undefined ? '…' : v === null ? t('No data') : `${Math.round(v)}%`);

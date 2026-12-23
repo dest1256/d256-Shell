@@ -14,6 +14,59 @@ export function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null
   return el;
 }
 
+/** Set a text without replacing its node when nothing changed (a selection in it stays). */
+export function setText(el: Node, text: string): void {
+  if (el.textContent !== text) el.textContent = text;
+}
+
+/** A canvas that is painted after it was put (or kept) on the page. */
+export type Painted = HTMLCanvasElement & { paint?: () => void };
+
+const keyOf = (n: Node): string =>
+  n instanceof Element
+    ? `${n.tagName}|${n.getAttribute('data-key') ?? n.getAttribute('data-id') ?? n.getAttribute('data-pid') ?? n.getAttribute('data-mount') ?? n.getAttribute('data-testid') ?? ''}`
+    : `#${n.nodeType}`;
+
+/**
+ * Make the children of `parent` look like `next`, keeping the nodes that are already there (matched by their key, else
+ * by their place among the same tags): what is refreshed keeps its scroll position, selection, focus and open menus.
+ * A node that stays keeps its own listeners, so they may only depend on what its key says.
+ */
+export function patch(parent: Node, next: Node[]): void {
+  const old = [...parent.childNodes];
+  const pool = new Map<string, ChildNode[]>();
+  for (const o of old) {
+    const k = keyOf(o);
+    pool.get(k)?.push(o) ?? pool.set(k, [o]);
+  }
+  const kept = next.map((n) => {
+    const o = pool.get(keyOf(n))?.shift();
+    if (!o) return n;
+    morph(o, n);
+    return o;
+  });
+  // what goes is removed first, so that what stays does not have to be moved
+  const stay = new Set(kept);
+  for (const o of old) if (!stay.has(o)) o.remove();
+  kept.forEach((n, i) => {
+    if (parent.childNodes[i] !== n) parent.insertBefore(n, parent.childNodes[i] ?? null);
+  });
+}
+
+function morph(old: Node, next: Node): void {
+  if (!(old instanceof Element) || !(next instanceof Element)) {
+    if (old.nodeValue !== next.nodeValue) old.nodeValue = next.nodeValue;
+    return;
+  }
+  // the size of a canvas belongs to its drawing
+  const own = (name: string) => old.tagName === 'CANVAS' && (name === 'width' || name === 'height');
+  for (const a of [...old.attributes]) if (!next.hasAttribute(a.name) && !own(a.name)) old.removeAttribute(a.name);
+  for (const a of [...next.attributes]) if (old.getAttribute(a.name) !== a.value) old.setAttribute(a.name, a.value);
+  if (old instanceof HTMLInputElement) old.checked = (next as HTMLInputElement).checked;
+  if (old.tagName === 'CANVAS') (old as Painted).paint = (next as Painted).paint;
+  patch(old, [...next.childNodes]);
+}
+
 export function clear(el: Element): void {
   while (el.firstChild) el.removeChild(el.firstChild);
 }

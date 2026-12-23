@@ -2,7 +2,7 @@
 // total, free, percent, a bar and how fast it fills up over the time it has been watched. The same figures are the
 // "Space" block of the page of one disk, the rows of the monitor column and the disk items of the bottom bar.
 import type { Card, Part } from './api';
-import { clear, h } from './dom';
+import { h, patch } from './dom';
 import { t } from './i18n';
 import { fmtBytes } from './monitor';
 
@@ -112,7 +112,8 @@ function card(c: Card, history: SpaceHistory, open: ((id: string) => void) | nul
   const where = whereText(c);
   const el = h(
     'div',
-    { class: 'sp-card' + (off === null ? levelOf(pct) : ' off'), 'data-testid': 'space-card', 'data-id': c.id },
+    // the click belongs to the element: a card that can be opened and one that cannot are not the same
+    { class: 'sp-card' + (off === null ? levelOf(pct) : ' off'), 'data-testid': 'space-card', 'data-id': c.id, 'data-key': `${c.id}|${!!open && off === null}` },
     h('div', { class: 'sp-top' }, h('span', { class: 'sp-name' }, c.id), c.kind ? h('span', { class: 'sp-kind' }, c.kind) : null, size === null ? null : h('span', { class: 'muted' }, fmtBytes(size)), h('span', { class: 'sp-pct' }, pctText(pct))),
     h('div', { class: 'sp-where sp-one', title: where }, where),
     off === null && c.total !== undefined ? bar(pct) : null,
@@ -136,8 +137,7 @@ export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (
   const disks = sized.filter((c) => c.kind !== 'overlay');
   const known = disks.length ? disks : sized;
   const sum = (f: (c: Card) => number) => known.reduce((a, c) => a + f(c), 0);
-  clear(box);
-  box.append(
+  patch(box, [
     h(
       'div',
       { class: 'sp-sum', 'data-testid': 'space-sum' },
@@ -147,25 +147,23 @@ export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (
       stat(t('Disks'), String(cards.length)),
     ),
     h('div', { class: 'sp-cards' }, ...cards.map((c) => card(c, history, open))),
-  );
+  ]);
 }
 
 /** The "Space" block of the page of one disk. */
 export function renderSpaceBlock(box: HTMLElement, cards: Card[], history: SpaceHistory): void {
-  clear(box);
-  if (!cards.length) return;
-  box.append(h('div', { class: 'sp-sec' }, t('Space')));
+  const out: HTMLElement[] = cards.length ? [h('div', { class: 'sp-sec' }, t('Space'))] : [];
   for (const c of cards) {
     const off = stateText(c);
     if (off !== null) {
-      box.append(h('div', { class: 'muted' }, off), ...partRows(c));
+      out.push(h('div', { class: 'muted' }, off), ...partRows(c));
       continue;
     }
     const pct = percentFull(c);
     const r = history.cardRate(c);
     const days = r !== undefined && r > 0 && c.free !== undefined ? Math.round(c.free / (r * 24)) : null;
     if (c.total !== undefined) {
-      box.append(
+      out.push(
         h('div', { class: levelOf(pct).trim() }, bar(pct)),
         h(
           'div',
@@ -174,9 +172,10 @@ export function renderSpaceBlock(box: HTMLElement, cards: Card[], history: Space
         ),
       );
     }
-    if (days !== null && days < 365) box.append(h('div', { class: 'muted' }, t('full in about {0} days', String(days))));
-    box.append(h('div', {}, ...partRows(c)));
+    if (days !== null && days < 365) out.push(h('div', { class: 'muted' }, t('full in about {0} days', String(days))));
+    out.push(h('div', {}, ...partRows(c)));
   }
+  patch(box, out);
 }
 
 /** The small picture of the list: one column per card. */
@@ -200,7 +199,6 @@ export function spaceThumb(canvas: HTMLCanvasElement, cards: Card[]): void {
 
 /** The compact rows of the monitor column. */
 export function renderSpace(box: HTMLElement, history: SpaceHistory): void {
-  clear(box);
   const rows = (history.cards ?? []).flatMap((c) =>
     c.type === 'zfs' || (c.total === undefined && c.parts.length)
       ? c.parts.map((p) => ({ mount: p.mount, size: p as Sized, rate: history.rate(p.mount) }))
@@ -208,16 +206,17 @@ export function renderSpace(box: HTMLElement, history: SpaceHistory): void {
         ? []
         : [{ mount: (c.parts.find((p) => p.mount === '/') ?? c.parts[0]).mount, size: c as Sized, rate: history.cardRate(c) }],
   );
-  for (const v of rows) {
-    const pct = percentFull(v.size);
-    box.append(
-      h(
+  patch(
+    box,
+    rows.map((v) => {
+      const pct = percentFull(v.size);
+      return h(
         'div',
         { class: 'sp-row' + (pct === null ? '' : pct >= 95 ? ' crit' : pct >= 80 ? ' warn' : ''), 'data-testid': 'space-row', 'data-mount': v.mount },
         h('div', { class: 'sp-head' }, h('span', { class: 'sp-mount', title: v.mount }, v.mount), h('span', { class: 'sp-pct' }, pctText(pct))),
         bar(pct),
         h('div', { class: 'sp-sub' }, h('span', {}, pct === null ? t('No answer') : `${ofText(v.size)} · ${freeText(v.size)}`), v.rate === undefined ? null : h('span', { class: 'sp-rate' }, rateText(v.rate))),
-      ),
-    );
-  }
+      );
+    }),
+  );
 }

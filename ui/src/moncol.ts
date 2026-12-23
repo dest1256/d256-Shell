@@ -1,6 +1,6 @@
 // The monitor column to the right of a terminal: the indicators the user ticked, one below the other, for the target the
 // user chose (this computer or any connected server). Both choices are remembered in settings.json.
-import { clear, h } from './dom';
+import { clear, h, patch, setText } from './dom';
 import { t } from './i18n';
 import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
@@ -195,9 +195,8 @@ export class MonitorColumn {
     }
     const list = monitors.targets();
     if (!list.some((x) => x.key === key)) list.push({ key, name: key });
-    clear(this.sel);
-    for (const x of list) this.sel.append(h('option', { value: x.key }, x.name));
-    this.sel.value = key;
+    patch(this.sel, list.map((x) => h('option', { value: x.key, 'data-key': x.key }, x.name)));
+    if (this.sel.value !== key) this.sel.value = key;
     this.lastPick = '';
     this.fillPop();
     this.schedule();
@@ -224,8 +223,7 @@ export class MonitorColumn {
     const sig = lines.map((l) => `${l.k}:${l.g?.id ?? ''}:${l.g ? gpuOn(on, l.k, l.g, first) : on.has(l.k)}`).join() + '|' + this.key;
     if (sig === this.lastPick) return;
     this.lastPick = sig;
-    clear(this.pop);
-    this.pop.append(h('div', { class: 'mc-pop-title' }, t('Indicators on the monitor')));
+    const out: HTMLElement[] = [h('div', { class: 'mc-pop-title' }, t('Indicators on the monitor'))];
     for (const { k, g } of lines) {
       const many = gpus.filter((x) => gpuHas(k, x)).length > 1;
       const box = h('input', { type: 'checkbox', 'data-testid': g && many ? `mon-pick-${k}:${g.id}` : `mon-pick-${k}` }) as HTMLInputElement;
@@ -243,15 +241,16 @@ export class MonitorColumn {
         }
         this.save(next);
       });
-      this.pop.append(h('label', { class: 'mc-pick' }, box, h('span', {}, g && many ? `${label(k)} · ${g.name}` : label(k))));
+      out.push(h('label', { class: 'mc-pick', 'data-key': `${this.key}:${k}:${g?.id ?? ''}` }, box, h('span', {}, g && many ? `${label(k)} · ${g.name}` : label(k))));
     }
-    this.pop.append(
+    out.push(
       h('button', { class: 'tool-sm', type: 'button', 'data-testid': 'mon-pick-reset', onclick: () => {
         const cols = { ...getSettings().monitor_cols };
         delete cols[this.key];
         void updateSettings({ monitor_cols: cols });
       } }, t('Default set')),
     );
+    patch(this.pop, out);
   }
 
   private schedule(): void {
@@ -281,9 +280,10 @@ export class MonitorColumn {
     if (!src) return;
     this.fillPop();
     const s = src.last;
-    this.down.textContent = countersDown(s);
+    setText(this.down, countersDown(s));
     this.down.hidden = !this.down.textContent;
     if (!s) {
+      if (this.tiles.size && !src.error) return; // the graphs start again: the tiles stay until the next figures
       for (const tl of this.tiles.values()) tl.el.remove();
       this.tiles.clear();
       if (!this.body.querySelector('.mt-wait')) this.body.append(h('div', { class: 'muted mt-wait', 'data-testid': 'mon-col-wait' }, src.error ?? t('Collecting data…')));
@@ -305,16 +305,17 @@ export class MonitorColumn {
     list.forEach((sp, i) => {
       const tl = this.tile(sp);
       if (this.body.children[i] !== tl.el) this.body.insertBefore(tl.el, this.body.children[i] ?? null);
-      tl.title.textContent = sp.title;
-      tl.value.textContent = sp.value;
+      setText(tl.title, sp.title);
+      setText(tl.value, sp.value);
       tl.el.title = sp.tip ?? '';
       tl.el.style.borderLeftColor = sp.color;
       if (tl.canvas) drawChart(tl.canvas, sp.series, { max: sp.max, min: sp.min, frame: sp.color, points: n, grid: true });
       if (tl.space && sp.space) renderSpace(tl.space, sp.space);
       if (tl.table && sp.rows) {
-        clear(tl.table);
-        tl.table.append(h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'CPU'), h('th', {}, 'GPU'), h('th', {}, t('VRAM'))));
-        for (const r of sp.rows) tl.table.append(h('tr', { 'data-testid': 'mon-proc' }, ...r.map((c) => h('td', {}, c))));
+        patch(tl.table, [
+          h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'CPU'), h('th', {}, 'GPU'), h('th', {}, t('VRAM'))),
+          ...sp.rows.map((r) => h('tr', { 'data-testid': 'mon-proc', 'data-key': r[0] }, ...r.map((c) => h('td', {}, c)))),
+        ]);
       }
     });
   }

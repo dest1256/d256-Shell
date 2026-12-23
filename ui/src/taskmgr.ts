@@ -1,7 +1,7 @@
 // The t("Monitor") tab: a resource list on the left and the details of the selected resource on the right, laid out
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
-import { clear, h } from './dom';
+import { clear, h, patch, setText } from './dom';
 import { getSettings, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
 import { countersDown, whyText } from './winsource';
@@ -38,14 +38,14 @@ function stat(id: string, label: string, color?: string): { el: HTMLElement; set
   const v = h('div', { class: 'tm-sv', 'data-testid': `stat-${id}` }, '—');
   const el = h('div', { class: 'tm-stat' + (color ? ' bar' : '') }, h('div', { class: 'tm-sl' }, label), v);
   if (color) el.style.borderLeftColor = color;
-  return { el, set: (t) => (v.textContent = t) };
+  return { el, set: (t) => setText(v, t) };
 }
 
 function table(rows: [string, string][]): { el: HTMLElement; set: (i: number, v: string) => void } {
   const vals = rows.map(([, v]) => h('span', { class: 'tm-tv' }, v));
   const el = h('div', { class: 'tm-table' });
   rows.forEach(([k], i) => el.append(h('span', { class: 'tm-tk' }, `${k}:`), vals[i]));
-  return { el, set: (i, v) => (vals[i].textContent = v) };
+  return { el, set: (i, v) => setText(vals[i], v) };
 }
 
 function chartBox(id: string, caption: string, color: string, height: number): { el: HTMLElement; canvas: HTMLCanvasElement; peak: HTMLElement } {
@@ -56,7 +56,7 @@ function chartBox(id: string, caption: string, color: string, height: number): {
 
 function head(title: string, right: string): { el: HTMLElement; setRight: (t: string) => void } {
   const r = h('div', { class: 'tm-model' }, right);
-  return { el: h('div', { class: 'tm-head' }, h('h2', { 'data-testid': 'md-title' }, title), r), setRight: (t) => (r.textContent = t) };
+  return { el: h('div', { class: 'tm-head' }, h('h2', { 'data-testid': 'md-title' }, title), r), setRight: (t) => setText(r, t) };
 }
 
 // ------------------------------------------------------------------ CPU
@@ -95,8 +95,8 @@ function cpuView(onToggle: () => void, total: boolean): View {
       hd.setRight(info?.cpu_model ?? '');
       ctemp.el.style.display = s.cpu_temp != null ? '' : 'none';
       if (s.cpu_temp != null) ctemp.set(`${Math.round(s.cpu_temp)} °C`);
-      cap.textContent = t('% used over {0} s', Math.round((n - 1) * iv));
-      one.peak.textContent = '100%';
+      setText(cap, t('% used over {0} s', Math.round((n - 1) * iv)));
+      setText(one.peak, '100%');
       util.set(fmtPct(last?.cpu));
       speed.set(s.why?.mhz ? t('No data') : fmtGhz(s.cpu_mhz));
       speed.el.title = whyText(s.why?.mhz);
@@ -158,7 +158,7 @@ function memView(): View {
       const usedB = m.total - m.available;
       const cacheB = Math.max(0, m.available - m.free);
       hd.setRight(fmtBytes(m.total));
-      cu.peak.textContent = fmtBytes(m.total);
+      setText(cu.peak, fmtBytes(m.total));
       drawChart(cu.canvas, [{ data: pts.map((p) => p.mem), color: C.mem, fill: true }, { data: pts.map((p) => p.swap), color: '#ff9ac1', dash: true }], { max: 100, grid: true, vgrid: true, frame: C.mem, points: n });
       segs[0].style.flexGrow = String(usedB);
       segs[1].style.flexGrow = String(cacheB);
@@ -235,10 +235,10 @@ function diskView(name: string, history: SpaceHistory): View {
       const d = (p: Point | undefined) => p?.disks.find((x) => x.name === name);
       const last = d(pts[pts.length - 1]);
       hd.setRight(dev?.model ?? '');
-      act.peak.textContent = '100%';
+      setText(act.peak, '100%');
       const series = (f: (x: NonNullable<ReturnType<typeof d>>) => number) => pts.map((p) => (d(p)?.util != null ? f(d(p)!) : null));
       const peak = Math.max(0, ...series((x) => x.r).map((v) => v ?? 0), ...series((x) => x.w).map((v) => v ?? 0));
-      io.peak.textContent = fmtRate(Math.max(peak * 1.15, 100 * 1024)); // the same scale as the chart
+      setText(io.peak, fmtRate(Math.max(peak * 1.15, 100 * 1024))); // the same scale as the chart
       drawChart(act.canvas, [{ data: series((x) => x.util!), color: C.disk, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.disk, points: n });
       drawChart(io.canvas, [{ data: series((x) => x.r), color: C.disk, fill: true }, { data: series((x) => x.w), color: C.disk, dash: true }], { min: 100 * 1024, grid: true, vgrid: true, frame: C.disk, points: n });
       // one "no data" for all figures of a disk that gives none
@@ -267,7 +267,7 @@ function diskView(name: string, history: SpaceHistory): View {
 function noneView(title: string, group: 'disks' | 'net'): View {
   const why = h('p', { class: 'muted' });
   const el = h('div', { class: 'tm-pane' }, head(title, '').el, h('p', {}, t('No data')), why);
-  return { el, update: (s) => void (why.textContent = whyText(s.why?.[group])) };
+  return { el, update: (s) => setText(why, whyText(s.why?.[group])) };
 }
 
 // ------------------------------------------------------------------ network
@@ -298,7 +298,7 @@ function netView(name: string): View {
       hd.setRight(dev?.speed_mbit ? `${dev.speed_mbit >= 1000 ? dev.speed_mbit / 1000 : dev.speed_mbit} ${dev.speed_mbit >= 1000 ? t('Gbit/s') : t('Mbit/s')}` : '');
       const rx = pts.map((p) => i(p)?.rx ?? null);
       const tx = pts.map((p) => i(p)?.tx ?? null);
-      ch.peak.textContent = fmtBits(Math.max(125 * 1024, 1.15 * Math.max(0, ...rx.map((v) => v ?? 0), ...tx.map((v) => v ?? 0))));
+      setText(ch.peak, fmtBits(Math.max(125 * 1024, 1.15 * Math.max(0, ...rx.map((v) => v ?? 0), ...tx.map((v) => v ?? 0)))));
       drawChart(ch.canvas, [{ data: rx, color: C.net, fill: true }, { data: tx, color: C.net, dash: true }], { min: 125 * 1024, grid: true, vgrid: true, frame: C.net, points: n });
       send.set(last ? fmtBits(last.tx) : '…');
       recv.set(last ? fmtBits(last.rx) : '…');
@@ -344,9 +344,9 @@ function gpuView(id: string): View {
       const gp = (p: Point | undefined) => p?.gpus.find((x) => x.id === id);
       const last = gp(pts[pts.length - 1]);
       hd.setRight(g.name);
-      eng.peak.textContent = '100%';
-      mem.peak.textContent = g.vram_total ? fmtBytes(g.vram_total) : '';
-      tmp.peak.textContent = '100 °C';
+      setText(eng.peak, '100%');
+      setText(mem.peak, g.vram_total ? fmtBytes(g.vram_total) : '');
+      setText(tmp.peak, '100 °C');
       const ser = (f: (x: NonNullable<ReturnType<typeof gp>>) => number | null) => pts.map((p) => (gp(p) ? f(gp(p)!) : null));
       drawChart(eng.canvas, [{ data: ser((x) => x.d3), color: C.gpu, fill: true }, { data: ser((x) => x.compute), color: C.cuda, fill: true }, { data: ser((x) => x.copy), color: C.vram, dash: true }], { max: 100, grid: true, vgrid: true, frame: C.gpu, points: n });
       drawChart(mem.canvas, [{ data: ser((x) => x.vram), color: C.vram, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.vram, points: n });
@@ -379,11 +379,11 @@ function procsView(): View {
   return {
     el,
     update(s) {
-      clear(body);
+      const rows: HTMLElement[] = [];
       const list = s.procs ?? [];
       hd.setRight(String(list.length));
       for (const p of list) {
-        body.append(
+        rows.push(
           h(
             'tr',
             { 'data-testid': 'md-proc', 'data-pid': String(p.pid) },
@@ -396,7 +396,8 @@ function procsView(): View {
           ),
         );
       }
-      if (!list.length) body.append(h('tr', {}, h('td', { colspan: '6', class: 'muted' }, t('Nothing is busy right now.'))));
+      if (!list.length) rows.push(h('tr', {}, h('td', { colspan: '6', class: 'muted' }, t('Nothing is busy right now.'))));
+      patch(body, rows);
     },
   };
 }
@@ -412,7 +413,6 @@ export class MonitorDetail {
   private cpuTotal = false;
   private off: () => void;
   private raf = 0;
-  private thumbs = new Map<Key, HTMLCanvasElement>();
 
   constructor(private src: MonitorSource) {
     this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left' }, this.side, this.rateBox()), this.main);
@@ -538,6 +538,8 @@ export class MonitorDetail {
   private render(): void {
     const s = this.src.last;
     if (!s) {
+      // the graphs start again (another interval or data source): what is shown stays until the next figures
+      if (this.view && !this.src.error) return;
       clear(this.side);
       clear(this.main);
       this.view = null;
@@ -549,28 +551,28 @@ export class MonitorDetail {
     const items = this.items(s, this.src.history, iv, this.src.info);
     if (!items.some((x) => x.key === this.selected)) this.selected = 'cpu';
 
-    // left: the list of resources, each with a small live graph
-    clear(this.side);
-    this.thumbs.clear();
-    const { n } = windowOf(this.src.history, iv);
-    for (const it of items) {
-      const th = h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }) as HTMLCanvasElement;
-      this.thumbs.set(it.key, th);
-      this.side.append(
+    // left: the list of resources, each with a small live graph; updated in place, so that it stays scrolled
+    patch(
+      this.side,
+      items.map((it) =>
         h(
           'button',
           { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, onclick: () => ((this.selected = it.key), this.schedule()) },
-          th,
+          h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }),
           h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub)),
         ),
-      );
+      ),
+    );
+    const { n } = windowOf(this.src.history, iv);
+    items.forEach((it, i) => {
+      const th = this.side.children[i].firstElementChild as HTMLCanvasElement;
       if (it.key === 'space') spaceThumb(th, this.src.space.cards ?? []);
       else drawChart(th, [{ data: it.data, color: it.color, fill: true }, ...(it.data2 ? [{ data: it.data2, color: it.color, dash: true }] : [])], { max: it.max, min: it.max ? undefined : 125 * 1024, frame: it.color, points: n });
-    }
+    });
 
     // right: details of the selected resource (built once per selection, then only updated)
     const down = countersDown(s);
-    this.down.textContent = down;
+    setText(this.down, down);
     this.down.hidden = !down;
     if (this.down.parentElement !== this.main) this.view = null;
     if (!this.view || this.view.key !== this.selected) {
