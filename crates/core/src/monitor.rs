@@ -226,15 +226,6 @@ pub fn parse_disk_info(
     json!({ "size": size, "kind": kind, "model": model.map(|m| m.trim().to_string()).filter(|m| !m.is_empty()) })
 }
 
-/// Static facts about one network interface from `/sys/class/net/<name>/...`.
-pub fn parse_iface_info(speed: Option<&str>, state: Option<&str>, mac: Option<&str>) -> Value {
-    // speed is -1 (or unreadable) for virtual / down links
-    let speed = speed
-        .and_then(|s| s.trim().parse::<i64>().ok())
-        .filter(|s| *s > 0);
-    json!({ "speed_mbit": speed, "state": state.map(|s| s.trim().to_string()), "mac": mac.map(|m| m.trim().to_string()) })
-}
-
 /// One-off description of the machine: host name, system name, CPU model.
 pub fn parse_info(
     hostname: Option<&str>,
@@ -257,10 +248,13 @@ pub fn parse_info(
     json!({ "hostname": hostname.map(|h| h.trim().to_string()), "os": os, "cpu_model": model })
 }
 
+use crate::netinfo::{self, safe_name, Adapter, ProcNet, SysNet};
 use crate::sftp::SftpConnection;
 use russh_sftp::client::{fs::File, SftpSession};
 use std::collections::HashMap;
 use std::io::SeekFrom;
+use std::task::Poll;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 /// Which parts of a sample are wanted. The UI asks only for what is on screen, so the files of an unused part are
@@ -311,8 +305,72 @@ pub struct MonState {
     files: HashMap<&'static str, File>,
     mhz: Option<f64>,
     samples: u32,
+    /// The adapters of the last look into `/sys` (it changes rarely: looked at again every [`NETS_EVERY`]).
+    nets: Option<(Instant, Vec<Adapter>, &'static str)>,
+    /// Adapter names of the last sample: what the next look is about.
+    names: Vec<String>,
     /// How many times a file had to be opened (tests: must not grow with every sample).
     pub opens: u64,
+}
+
+/// How old the facts about the adapters may get while the set of adapters stays the same.
+const NETS_EVERY: Duration = Duration::from_secs(10);
+/// Adapters looked at at once (each needs a few open files on the server).
+const NETS_AT_ONCE: usize = 16;
+
+/// Run the futures side by side, keep the order of the answers.
+async fn join_all<F: std::future::Future>(futures: Vec<F>) -> Vec<F::Output> {
+    let mut work: Vec<_> = futures.into_iter().map(|f| (Box::pin(f), None)).collect();
+    std::future::poll_fn(|cx| {
+        let mut waiting = false;
+        for (future, done) in &mut work {
+            if done.is_none() {
+                match future.as_mut().poll(cx) {
+                    Poll::Ready(v) => *done = Some(v),
+                    Poll::Pending => waiting = true,
+                }
+            }
+        }
+        if waiting {
+            Poll::Pending
+        } else {
+            Poll::Ready(())
+        }
+    })
+    .await;
+    work.into_iter().filter_map(|(_, done)| done).collect()
+}
+
+fn iface_names(sample: &Value) -> Vec<String> {
+    sample["ifaces"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| i["name"].as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Put the adapters into a sample; the total traffic becomes that of the counted ones.
+pub(crate) fn attach_nets(v: &mut Value, nets: &[Adapter], by: &str) {
+    let counted: std::collections::HashSet<&str> = nets
+        .iter()
+        .filter(|a| a.counted)
+        .map(|a| a.name.as_str())
+        .collect();
+    let (mut rx, mut tx) = (0u64, 0u64);
+    for i in v["ifaces"].as_array().into_iter().flatten() {
+        if i["name"].as_str().is_some_and(|n| counted.contains(n)) {
+            rx = rx.saturating_add(i["rx"].as_u64().unwrap_or(0));
+            tx = tx.saturating_add(i["tx"].as_u64().unwrap_or(0));
+        }
+    }
+    if !v["net"].is_null() {
+        v["net"] = json!({ "rx": rx, "tx": tx });
+    }
+    v["nets"] = json!(nets);
+    v["net_by"] = json!(by);
 }
 
 /// Read the whole file from the start. `None` when it cannot be read.
@@ -370,6 +428,10 @@ impl SftpConnection {
         let mut st = self.mon.lock().await;
         st.samples = st.samples.wrapping_add(1);
         // the clock speed changes slowly: /proc/cpuinfo (the biggest file) is read now and then, or for the description
+        // the adapters are looked at before the counters, so that the answer follows the counters at once
+        if want.net && !st.names.is_empty() {
+            self.look_at_nets(&mut st, None).await;
+        }
         let mhz_now = want.cpu && (with_info || st.mhz.is_none() || st.samples % MHZ_EVERY == 0);
         let plan: [(&'static str, bool, u64); 7] = [
             ("/proc/stat", want.cpu, MAX),
@@ -442,6 +504,16 @@ impl SftpConnection {
         if want.cpu {
             v["cpu_mhz"] = json!(st.mhz);
         }
+        if want.net {
+            let names = iface_names(&v);
+            // the first sample, or adapters came or went
+            if st.nets.is_none() || names != st.names {
+                self.look_at_nets(&mut st, Some(names)).await;
+            }
+            if let Some((_, nets, by)) = &st.nets {
+                attach_nets(&mut v, nets, by);
+            }
+        }
         let cpuinfo_text = cpuinfo.map(str::to_string);
         drop(st);
         if with_info {
@@ -456,12 +528,87 @@ impl SftpConnection {
         Some(v)
     }
 
+    /// Look into `/sys` and `/proc/net` again when the adapters changed (`names`) or the last look is old.
+    async fn look_at_nets(&self, st: &mut MonState, names: Option<Vec<String>>) {
+        if let Some(n) = names {
+            st.names = n;
+        } else if st
+            .nets
+            .as_ref()
+            .is_some_and(|(at, ..)| at.elapsed() < NETS_EVERY)
+        {
+            return;
+        }
+        let sftp = self.light().await;
+        let link = |p: String| async move { sftp.read_link(p).await.ok() };
+        let mut sys = Vec::new();
+        let safe: Vec<&String> = st.names.iter().filter(|n| safe_name(n)).collect();
+        for chunk in safe.chunks(NETS_AT_ONCE) {
+            let looks = chunk.iter().map(|n| async move {
+                let dir = format!("/sys/class/net/{n}");
+                let read = |f: &str| {
+                    let p = format!("{dir}/{f}");
+                    async move { self.read_small(&p, 4096).await }
+                };
+                let (l, uevent, arp_type, ifindex, iflink, master) = tokio::join!(
+                    link(dir.clone()),
+                    read("uevent"),
+                    read("type"),
+                    read("ifindex"),
+                    read("iflink"),
+                    link(format!("{dir}/master")),
+                );
+                let (wireless, tun_flags, operstate, carrier, speed, address) = tokio::join!(
+                    async { sftp.metadata(format!("{dir}/phy80211")).await.is_ok() },
+                    read("tun_flags"),
+                    read("operstate"),
+                    read("carrier"),
+                    read("speed"),
+                    read("address"),
+                );
+                SysNet {
+                    name: (*n).clone(),
+                    link: l,
+                    uevent,
+                    arp_type,
+                    ifindex,
+                    iflink,
+                    master,
+                    wireless,
+                    tun_flags,
+                    operstate,
+                    carrier,
+                    speed,
+                    address,
+                }
+            });
+            sys.extend(join_all(looks.collect()).await);
+        }
+        const BIG: u64 = 1 << 20;
+        let (route, ipv6_route, if_inet6, fib_trie) = tokio::join!(
+            self.read_small("/proc/net/route", BIG),
+            self.read_small("/proc/net/ipv6_route", BIG),
+            self.read_small("/proc/net/if_inet6", BIG),
+            self.read_small("/proc/net/fib_trie", BIG),
+        );
+        let (nets, by) = netinfo::linux(
+            &sys,
+            &ProcNet {
+                route,
+                ipv6_route,
+                if_inet6,
+                fib_trie,
+            },
+        );
+        st.nets = Some((Instant::now(), nets, by));
+    }
+
     /// How many `/proc` files the monitor had to open so far (tests).
     pub async fn monitor_opens(&self) -> u64 {
         self.mon.lock().await.opens
     }
 
-    /// Capacity / type / model of every disk and speed of every interface found in `sample` (read once).
+    /// Capacity / type / model of every disk found in `sample` (read once).
     async fn device_info(&self, sample: &Value) -> Value {
         let names = |k: &str| -> Vec<String> {
             sample[k]
@@ -497,24 +644,7 @@ impl SftpConnection {
                 parse_disk_info(size.as_deref(), rot.as_deref(), model.as_deref()),
             );
         }
-        let mut ifaces = serde_json::Map::new();
-        for n in names("ifaces").iter().filter(|n| safe(n)) {
-            let (p_speed, p_state, p_mac) = (
-                format!("/sys/class/net/{n}/speed"),
-                format!("/sys/class/net/{n}/operstate"),
-                format!("/sys/class/net/{n}/address"),
-            );
-            let (speed, state, mac) = tokio::join!(
-                self.read_small(&p_speed, 64),
-                self.read_small(&p_state, 64),
-                self.read_small(&p_mac, 64)
-            );
-            ifaces.insert(
-                n.clone(),
-                parse_iface_info(speed.as_deref(), state.as_deref(), mac.as_deref()),
-            );
-        }
-        json!({ "disks": disks, "ifaces": ifaces })
+        json!({ "disks": disks })
     }
 }
 
@@ -665,11 +795,6 @@ mod tests {
             parse_disk_info(None, None, Some(" "))["model"],
             serde_json::Value::Null
         );
-        assert_eq!(
-            parse_iface_info(Some("1000\n"), Some("up\n"), Some("aa:bb\n"))["speed_mbit"],
-            1000
-        );
-        assert!(parse_iface_info(Some("-1"), None, None)["speed_mbit"].is_null());
     }
 
     #[test]

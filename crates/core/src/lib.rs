@@ -12,6 +12,7 @@ mod localmon_win;
 pub mod localshell;
 pub mod logging;
 pub mod monitor;
+pub mod netinfo;
 pub mod paths;
 pub mod prompt;
 pub mod registry;

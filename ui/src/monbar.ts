@@ -6,6 +6,7 @@ import { icon } from './icons';
 import { locale, t } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
 import { whyText } from './winsource';
+import { countedText } from './nets';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { freeText, mountsOf, ofText, percentFull, stateText } from './space';
 
@@ -277,7 +278,7 @@ export class MonitorBar {
       case 'gputemp':
         return g ? make([g.temp !== null ? `${Math.round(g.temp)} °C` : '', g.power !== null ? `${Math.round(g.power)} W` : ''].filter(Boolean).join(' · '), spark(line(COLORS.temp, (x) => x.gpus[0]?.temp ?? null), { max: 100 }), level(g.temp, 75, 88)) : null;
       case 'net':
-        return make(s.why?.net ? t('No data') : p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', spark([{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 }), '', whyText(s.why?.net));
+        return make(s.why?.net ? t('No data') : p ? `↓ ${fmtRate(p.rx)}  ↑ ${fmtRate(p.tx)}` : '…', spark([{ data: hist.map((x) => x.rx), color: COLORS.rx }, { data: hist.map((x) => x.tx), color: COLORS.tx }], { min: 10 * 1024 }), '', whyText(s.why?.net) || countedText(s));
       default:
         return make(fmtUptime(s.uptime), null);
     }

@@ -6,11 +6,12 @@ import { getSettings, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
 import { countersDown, whyText } from './winsource';
 import { t, locale } from './i18n';
+import { countedText, factsOf, kindName, linkText, NET, netMenu, netsPage, NetStore, realName, stateName } from './nets';
 
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
-const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: '#f08a3c', gpu: COLORS.gpu3d, cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
+const C = { cpu: '#4aa8e8', mem: '#b072e8', disk: '#5cc258', net: NET, gpu: COLORS.gpu3d, cuda: '#f472b6', vram: '#fbbf24', temp: '#f87171', proc: '#94a3b8', space: SPACE_COLOR };
 
-type Key = 'cpu' | 'mem' | 'procs' | 'space' | `gpu:${string}` | `disk:${string}` | `net:${string}` | `none:${string}`;
+type Key = 'cpu' | 'mem' | 'procs' | 'space' | 'nets' | 'hidden' | `gpu:${string}` | `disk:${string}` | `net:${string}` | `none:${string}`;
 
 export const fmt1 = (v: number) => v.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 /** `undefined`: not measured yet; `null`: the computer does not say. */
@@ -272,16 +273,26 @@ function noneView(title: string, group: 'disks' | 'net'): View {
 
 // ------------------------------------------------------------------ network
 
-function netView(name: string): View {
+function netView(name: string, store: NetStore): View {
   const hd = head(name, '');
+  const title = hd.el.querySelector('h2')!;
+  title.addEventListener('contextmenu', (e) => {
+    const n = fact;
+    if (!n) return;
+    e.preventDefault();
+    netMenu(store, n, e.clientX, e.clientY);
+  });
+  let fact: ReturnType<typeof factsOf>[number] | undefined;
   const ch = chartBox(`net-${name}`, t('Throughput (solid: receive, dashed: send)'), C.net, 300);
   const send = stat('net-send', t('Send'), C.net);
   send.el.classList.add('dashed');
   const recv = stat('net-recv', t('Receive'), C.net);
   const tb = table([
     [t('Adapter'), name],
+    [t('Type'), '—'],
     [t('State'), '—'],
     [t('Link speed'), '—'],
+    [t('IP address'), '—'],
     [t('MAC address'), '—'],
     [t('Total received'), '—'],
     [t('Total sent'), '—'],
@@ -289,24 +300,28 @@ function netView(name: string): View {
   const el = h('div', { class: 'tm-pane' }, hd.el, ch.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, send.el, recv.el), tb.el));
   return {
     el,
-    update(s, hist, iv, info) {
+    update(s, hist, iv) {
       const { pts, n } = windowOf(hist, iv);
       const i = (p: Point | undefined) => p?.ifaces.find((x) => x.name === name);
       const last = i(pts[pts.length - 1]);
-      const dev = info?.devices?.ifaces?.[name];
+      fact = factsOf(s).find((x) => x.name === name);
       const cur = s.ifaces?.find((x) => x.name === name);
-      hd.setRight(dev?.speed_mbit ? `${dev.speed_mbit >= 1000 ? dev.speed_mbit / 1000 : dev.speed_mbit} ${dev.speed_mbit >= 1000 ? t('Gbit/s') : t('Mbit/s')}` : '');
+      setText(title, store.title(name));
+      title.title = fact ? realName(fact) : '';
+      hd.setRight(fact?.speed_mbit ? linkText(fact.speed_mbit) : '');
       const rx = pts.map((p) => i(p)?.rx ?? null);
       const tx = pts.map((p) => i(p)?.tx ?? null);
       setText(ch.peak, fmtBits(Math.max(125 * 1024, 1.15 * Math.max(0, ...rx.map((v) => v ?? 0), ...tx.map((v) => v ?? 0)))));
       drawChart(ch.canvas, [{ data: rx, color: C.net, fill: true }, { data: tx, color: C.net, dash: true }], { min: 125 * 1024, grid: true, vgrid: true, frame: C.net, points: n });
       send.set(last ? fmtBits(last.tx) : '…');
       recv.set(last ? fmtBits(last.rx) : '…');
-      tb.set(1, dev?.state ?? '—');
-      tb.set(2, dev?.speed_mbit ? t('{0} Mbit/s', dev.speed_mbit) : 'unknown');
-      tb.set(3, dev?.mac ?? '—');
-      tb.set(4, cur ? fmtBytes(cur.rx) : '—');
-      tb.set(5, cur ? fmtBytes(cur.tx) : '—');
+      tb.set(1, fact ? kindName(fact) : '—');
+      tb.set(2, fact ? stateName(fact) : '—');
+      tb.set(3, linkText(fact?.speed_mbit));
+      tb.set(4, fact?.ips.join(', ') || '—');
+      tb.set(5, fact?.mac ?? '—');
+      tb.set(6, cur ? fmtBytes(cur.rx) : '—');
+      tb.set(7, cur ? fmtBytes(cur.tx) : '—');
     },
   };
 }
@@ -413,10 +428,22 @@ export class MonitorDetail {
   private cpuTotal = false;
   private off: () => void;
   private raf = 0;
+  private nets: NetStore;
 
   constructor(private src: MonitorSource) {
     this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left' }, this.side, this.rateBox()), this.main);
-    this.off = src.subscribe(() => this.schedule());
+    this.nets = NetStore.of(src.target);
+    const offSrc = src.subscribe(() => this.schedule());
+    const offNets = this.nets.subscribe(() => this.schedule());
+    this.off = () => (offSrc(), offNets());
+    void this.nets.load();
+    this.side.addEventListener('contextmenu', (e) => {
+      const name = (e.target as Element).closest<HTMLElement>('[data-net]')?.dataset.net;
+      const n = this.src.last && factsOf(this.src.last).find((x) => x.name === name);
+      if (!n) return;
+      e.preventDefault();
+      netMenu(this.nets, n, e.clientX, e.clientY);
+    });
     new ResizeObserver(() => this.schedule()).observe(this.el);
     this.render();
   }
@@ -485,7 +512,7 @@ export class MonitorDetail {
   /** "The counters do not respond" above the details. */
   private down = h('div', { class: 'error', 'data-testid': 'md-counters-down' });
 
-  private items(s: Sample, hist: Point[], iv: number, info: Sample['info']): { key: Key; title: string; sub: string; color: string; data: (number | null)[]; max?: number; data2?: (number | null)[]; tip?: string }[] {
+  private items(s: Sample, hist: Point[], iv: number, info: Sample['info']): { key: Key; title: string; sub: string; sub2?: string; color: string; data: (number | null)[]; max?: number; data2?: (number | null)[]; tip?: string; net?: string }[] {
     const { pts } = windowOf(hist, iv);
     const last = pts[pts.length - 1];
     const m = s.mem;
@@ -505,10 +532,17 @@ export class MonitorDetail {
       if (s.why?.[id]) out.push({ key: `none:${id}`, title, sub: t('No data'), tip: whyText(s.why[id]), color, data: [], max: 100 });
     };
     none('disks', t('Disks'), C.disk);
-    (s.ifaces ?? []).forEach((i) => {
-      const ip = last?.ifaces.find((x) => x.name === i.name);
-      out.push({ key: `net:${i.name}`, title: i.name, sub: ip ? `Tx: ${fmtBits(ip.tx)} Rx: ${fmtBits(ip.rx)}` : '…', color: C.net, data: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.rx ?? null), data2: pts.map((p) => p.ifaces.find((x) => x.name === i.name)?.tx ?? null) });
-    });
+    const facts = factsOf(s);
+    if (facts.length) {
+      out.push({ key: 'nets', title: t('Networks'), sub: last ? `↓ ${fmtBits(last.rx)}` : '…', sub2: last ? `↑ ${fmtBits(last.tx)}` : '\u00a0', tip: countedText(s, this.nets), color: C.net, data: pts.map((p) => p.rx), data2: pts.map((p) => p.tx) });
+    }
+    const shown = facts.filter((n) => this.nets.visible(n));
+    for (const n of shown) {
+      const ip = last?.ifaces.find((x) => x.name === n.name);
+      const title = this.nets.title(n.name);
+      out.push({ key: `net:${n.name}`, net: n.name, title, tip: title !== n.name ? realName(n) : undefined, sub: ip ? `Tx: ${fmtBits(ip.tx)} Rx: ${fmtBits(ip.rx)}` : '…', color: C.net, data: pts.map((p) => p.ifaces.find((x) => x.name === n.name)?.rx ?? null), data2: pts.map((p) => p.ifaces.find((x) => x.name === n.name)?.tx ?? null) });
+    }
+    if (facts.length > shown.length) out.push({ key: 'hidden', title: t('Hidden: {0}', facts.length - shown.length), sub: '', color: C.net, data: [] });
     none('net', t('Network'), C.net);
     (s.gpus ?? []).forEach((g) => {
       const gp = last?.gpus.find((x) => x.id === g.id);
@@ -519,6 +553,15 @@ export class MonitorDetail {
   }
 
   private viewFor(key: Key): View {
+    if (key === 'nets') {
+      const page = netsPage(
+        this.nets,
+        () => this.src.info?.hostname ?? '',
+        (name) => ((this.selected = `net:${name}`), this.schedule()),
+        () => this.schedule(),
+      );
+      return { el: page.el, update: (s, hist, iv) => page.update(s, windowOf(hist, iv).pts, windowOf(hist, iv).n) };
+    }
     if (key === 'cpu') return cpuView(() => ((this.cpuTotal = !this.cpuTotal), (this.view = null), this.schedule()), this.cpuTotal);
     if (key === 'mem') return memView();
     if (key === 'procs') return procsView();
@@ -532,7 +575,7 @@ export class MonitorDetail {
     if (key.startsWith('none:')) return noneView(key === 'none:net' ? t('Network') : t('Disks'), key.slice(5) as 'disks' | 'net');
     if (key.startsWith('gpu:')) return gpuView(key.slice(4));
     if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space);
-    return netView(key.slice(4));
+    return netView(key.slice(4), this.nets);
   }
 
   private render(): void {
@@ -549,22 +592,26 @@ export class MonitorDetail {
     }
     const iv = this.src.intervalSec;
     const items = this.items(s, this.src.history, iv, this.src.info);
-    if (!items.some((x) => x.key === this.selected)) this.selected = 'cpu';
+    // an adapter that is hidden from the list can still be looked at (opened from the page "Networks")
+    if (!items.some((x) => x.key === this.selected) && !(this.selected.startsWith('net:') && factsOf(s).some((n) => `net:${n.name}` === this.selected))) this.selected = 'cpu';
 
     // left: the list of resources, each with a small live graph; updated in place, so that it stays scrolled
     patch(
       this.side,
       items.map((it) =>
-        h(
-          'button',
-          { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, onclick: () => ((this.selected = it.key), this.schedule()) },
-          h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }),
-          h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub)),
-        ),
+        it.key === 'hidden'
+          ? h('button', { class: 'tm-item x-hidden', 'data-testid': 'md-item-hidden', onclick: () => ((this.selected = 'nets'), this.schedule()) }, it.title)
+          : h(
+              'button',
+              { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, 'data-net': it.net, onclick: () => ((this.selected = it.key), this.schedule()) },
+              h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }),
+              h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub), it.sub2 !== undefined ? h('div', { class: 'tm-sub' }, it.sub2) : null),
+            ),
       ),
     );
     const { n } = windowOf(this.src.history, iv);
     items.forEach((it, i) => {
+      if (it.key === 'hidden') return;
       const th = this.side.children[i].firstElementChild as HTMLCanvasElement;
       if (it.key === 'space') spaceThumb(th, this.src.space.cards ?? []);
       else drawChart(th, [{ data: it.data, color: it.color, fill: true }, ...(it.data2 ? [{ data: it.data2, color: it.color, dash: true }] : [])], { max: it.max, min: it.max ? undefined : 125 * 1024, frame: it.color, points: n });

@@ -170,6 +170,9 @@ struct V2Doc {
     global: Map<String, Value>,
     folders: BTreeMap<String, Map<String, Value>>,
     hosts: BTreeMap<String, Map<String, Value>>,
+    /// The page "Networks" of the monitor, per target ("local", "server:<id>"). 1.10.1 does not know the field and
+    /// keeps it as it is, like every unknown one.
+    networks: Map<String, Value>,
     /// Top-level fields this version does not know (kept when saving).
     extra: Map<String, Value>,
 }
@@ -202,6 +205,7 @@ pub struct SettingsStore {
 enum Op {
     Put(Layer, String, Option<Value>),
     Forget(Layer),
+    Networks(String, Option<Value>),
 }
 
 impl std::fmt::Debug for SettingsStore {
@@ -395,7 +399,9 @@ impl SettingsStore {
         let global = take_map(top.remove("global"));
         let folders = by_id(top.remove("folders"));
         let hosts = by_id(top.remove("hosts"));
+        let networks = take_map(top.remove("networks"));
         V2Doc {
+            networks,
             global,
             folders,
             hosts,
@@ -588,7 +594,33 @@ impl SettingsStore {
                 };
                 self.dirty_v2 = true;
             }
+            Op::Networks(target, value) => {
+                match value {
+                    Some(v) => {
+                        self.v2.networks.insert(target.clone(), v.clone());
+                    }
+                    None => {
+                        self.v2.networks.remove(target);
+                    }
+                }
+                self.dirty_v2 = true;
+            }
         }
+    }
+
+    /// What the user arranged on the page "Networks" of this target.
+    pub fn networks(&self, target: &str) -> Option<Value> {
+        self.v2.networks.get(target).cloned()
+    }
+
+    /// Keep (or with `None` forget) it. Nothing is changed in a file of a newer version.
+    pub fn set_networks(&mut self, target: &str, value: Option<Value>) {
+        if self.newer_schema || (value.is_none() && !self.v2.networks.contains_key(target)) {
+            return;
+        }
+        let op = Op::Networks(target.to_owned(), value);
+        self.apply_op(&op);
+        self.ops.push(op);
     }
 
     /// Drop an empty folder / host entry.
@@ -770,6 +802,9 @@ impl SettingsStore {
             };
             top.insert("folders".into(), ids(&self.v2.folders));
             top.insert("hosts".into(), ids(&self.v2.hosts));
+            if !self.v2.networks.is_empty() {
+                top.insert("networks".into(), Value::Object(self.v2.networks.clone()));
+            }
             for (k, v) in &self.v2.extra {
                 top.entry(k.clone()).or_insert_with(|| v.clone());
             }

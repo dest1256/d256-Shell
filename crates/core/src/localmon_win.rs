@@ -3,9 +3,8 @@
 //! performance counters in `winpdh.rs` (the only source of the video load). "Automatic" asks Windows first and the
 //! counters only for what Windows did not give. None of it needs an administrator, and nothing is changed.
 //! What cannot be read is sent as "no value" with the reason, never as zero.
-use crate::localmon::{
-    disk_name, parse_luid, pick, shown_adapter, Adapter, GpuProcs, Picked, Proc, WinSource,
-};
+use crate::localmon::{disk_name, parse_luid, pick, Adapter, GpuProcs, Picked, Proc, WinSource};
+use crate::netinfo::{self, counter_key};
 use crate::windisk;
 use crate::winpdh::{self, Counters, Wanted};
 use serde_json::{json, Value};
@@ -17,7 +16,14 @@ use windows_sys::Wdk::Graphics::Direct3D::{
     KMTQAITYPE_ADAPTERREGISTRYINFO, KMTQAITYPE_ADAPTERTYPE,
 };
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
-use windows_sys::Win32::NetworkManagement::IpHelper::{FreeMibTable, GetIfTable2, MIB_IF_TABLE2};
+use windows_sys::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetAdaptersAddresses, GetIfTable2, GetIpForwardTable2, GAA_FLAG_SKIP_ANYCAST,
+    GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH, MIB_IF_TABLE2,
+    MIB_IPFORWARD_TABLE2,
+};
+use windows_sys::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_IN, SOCKADDR_IN6,
+};
 use windows_sys::Win32::System::Power::{
     CallNtPowerInformation, ProcessorInformation, PROCESSOR_POWER_INFORMATION,
 };
@@ -256,57 +262,185 @@ fn video_adapter_name(high: i32, low: u32) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// A network adapter that is real hardware and connected.
-struct Iface {
-    name: String,
-    rx: u64,
-    tx: u64,
-    speed_mbit: Option<i64>,
-    mac: Option<String>,
+/// A network adapter with its counters.
+pub(crate) struct Iface {
+    pub net: netinfo::Adapter,
+    pub rx: u64,
+    pub tx: u64,
 }
 
-fn interfaces() -> Option<Vec<Iface>> {
+fn wide(p: *const u16) -> String {
+    if p.is_null() {
+        return String::new();
+    }
+    // SAFETY: a zero-terminated string of the system.
+    unsafe {
+        let len = (0..512).take_while(|i| *p.add(*i) != 0).count();
+        String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
+            .trim()
+            .to_string()
+    }
+}
+
+/// Counters and hardware flags by interface index: (flags, media state, received, sent).
+fn counters_by_index() -> HashMap<u32, (u8, i32, u64, u64)> {
+    let mut out = HashMap::new();
     let mut table: *mut MIB_IF_TABLE2 = std::ptr::null_mut();
     // SAFETY: a valid out pointer; the table is freed below.
     if unsafe { GetIfTable2(&mut table) } != 0 || table.is_null() {
-        return None;
+        return out;
     }
     // SAFETY: the table holds NumEntries rows.
     let rows = unsafe {
         std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
     };
-    let out = rows
-        .iter()
-        .filter(|r| {
-            shown_adapter(
+    for r in rows {
+        out.insert(
+            r.InterfaceIndex,
+            (
                 r.InterfaceAndOperStatusFlags._bitfield,
-                r.OperStatus,
-                r.Type,
+                r.MediaConnectState,
+                r.InOctets,
+                r.OutOctets,
+            ),
+        );
+    }
+    // SAFETY: the table from GetIfTable2, freed once.
+    unsafe { FreeMibTable(table.cast()) };
+    out
+}
+
+/// The interfaces that carry a default route.
+fn default_route_indexes() -> std::collections::HashSet<u32> {
+    let mut out = std::collections::HashSet::new();
+    let mut table: *mut MIB_IPFORWARD_TABLE2 = std::ptr::null_mut();
+    // SAFETY: a valid out pointer; the table is freed below.
+    if unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table) } != 0 || table.is_null() {
+        return out;
+    }
+    // SAFETY: the table holds NumEntries rows.
+    let rows = unsafe {
+        std::slice::from_raw_parts((*table).Table.as_ptr(), (*table).NumEntries as usize)
+    };
+    for r in rows {
+        if r.DestinationPrefix.PrefixLength == 0 && !r.Loopback {
+            out.insert(r.InterfaceIndex);
+        }
+    }
+    // SAFETY: the table from GetIpForwardTable2, freed once.
+    unsafe { FreeMibTable(table.cast()) };
+    out
+}
+
+/// Every adapter Windows has bound to the network stack (loopback left out), and those with a default route.
+pub(crate) fn interfaces() -> Option<(Vec<Iface>, std::collections::BTreeSet<String>)> {
+    const FLAGS: u32 = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    let mut size: u32 = 32 * 1024;
+    // 8-byte aligned room for the list
+    let mut buf: Vec<u64> = Vec::new();
+    let mut code = 111; // ERROR_BUFFER_OVERFLOW
+    for _ in 0..3 {
+        buf.resize((size as usize).div_ceil(8), 0);
+        // SAFETY: the buffer holds `size` bytes.
+        code = unsafe {
+            GetAdaptersAddresses(
+                u32::from(AF_UNSPEC),
+                FLAGS,
+                std::ptr::null(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
             )
-        })
-        .map(|r| {
-            // the name of the adapter itself, not of the connection ("Ethernet 2")
-            let text = &r.Description;
-            let len = text.iter().position(|c| *c == 0).unwrap_or(text.len());
-            let mac = &r.PhysicalAddress[..(r.PhysicalAddressLength as usize).min(8)];
-            Iface {
-                name: String::from_utf16_lossy(&r.Description[..len]),
-                rx: r.InOctets,
-                tx: r.OutOctets,
-                speed_mbit: (r.ReceiveLinkSpeed > 0 && r.ReceiveLinkSpeed != u64::MAX)
-                    .then_some((r.ReceiveLinkSpeed / 1_000_000) as i64),
+        };
+        if code != 111 {
+            break;
+        }
+    }
+    if code != 0 {
+        return None;
+    }
+    let counters = counters_by_index();
+    let default = default_route_indexes();
+    let mut routes = std::collections::BTreeSet::new();
+    let mut out = Vec::new();
+    let mut p = buf.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
+    while !p.is_null() {
+        // SAFETY: an entry of the list in `buf`.
+        let a = unsafe { &*p };
+        p = a.Next;
+        if a.IfType == 24 {
+            continue;
+        }
+        // SAFETY: the union holds the index in this structure.
+        let mut index = unsafe { a.Anonymous1.Anonymous.IfIndex };
+        if index == 0 {
+            index = a.Ipv6IfIndex;
+        }
+        let (flags, media, rx, tx) = counters.get(&index).copied().unwrap_or((0, 0, 0, 0));
+        let name = wide(a.Description);
+        let up = a.OperStatus == 1;
+        let (group, kind, state) = netinfo::windows(&netinfo::WinFacts {
+            name: name.clone(),
+            if_type: a.IfType,
+            hardware: flags & 1 != 0,
+            up,
+            disconnected: media == 2 || a.OperStatus == 2,
+        });
+        let mut v4 = Vec::new();
+        let mut v6 = Vec::new();
+        let mut u = a.FirstUnicastAddress;
+        while !u.is_null() {
+            // SAFETY: an entry of the address list in `buf`.
+            let one = unsafe { &*u };
+            u = one.Next;
+            let sa = one.Address.lpSockaddr;
+            if sa.is_null() {
+                continue;
+            }
+            // SAFETY: the family says which structure it is.
+            unsafe {
+                if (*sa).sa_family == AF_INET {
+                    let s = (*sa.cast::<SOCKADDR_IN>()).sin_addr.S_un.S_addr;
+                    let ip = std::net::Ipv4Addr::from(s.to_ne_bytes());
+                    if !ip.is_link_local() {
+                        v4.push(ip.to_string());
+                    }
+                } else if (*sa).sa_family == AF_INET6 {
+                    let ip =
+                        std::net::Ipv6Addr::from((*sa.cast::<SOCKADDR_IN6>()).sin6_addr.u.Byte);
+                    if ip.segments()[0] & 0xffc0 != 0xfe80 {
+                        v6.push(ip.to_string());
+                    }
+                }
+            }
+        }
+        v4.append(&mut v6);
+        let mac = &a.PhysicalAddress[..(a.PhysicalAddressLength as usize).min(8)];
+        if up && default.contains(&index) && !netinfo::transition_tunnel(&name) {
+            routes.insert(name.clone());
+        }
+        out.push(Iface {
+            net: netinfo::Adapter {
+                label: Some(wide(a.FriendlyName)).filter(|l| !l.is_empty()),
+                name,
+                group,
+                kind,
+                state,
+                speed_mbit: (up && a.ReceiveLinkSpeed > 0 && a.ReceiveLinkSpeed != u64::MAX)
+                    .then_some((a.ReceiveLinkSpeed / 1_000_000) as i64),
+                ips: v4,
                 mac: (!mac.is_empty()).then(|| {
                     mac.iter()
                         .map(|b| format!("{b:02x}"))
                         .collect::<Vec<_>>()
                         .join(":")
                 }),
-            }
-        })
-        .collect();
-    // SAFETY: the table from GetIfTable2, freed once.
-    unsafe { FreeMibTable(table.cast()) };
-    Some(out)
+                ..Default::default()
+            },
+            rx,
+            tx,
+        });
+    }
+    Some((out, routes))
 }
 
 pub struct WinCounters {
@@ -466,24 +600,19 @@ impl WinCounters {
                 .map_err(fail)?
                 .ok_or_else(|| "counters:no data".to_string())
         });
+        // what the adapters are comes from Windows itself with either source; the source gives the traffic
+        let (mut facts, routes) =
+            interfaces().map_or_else(|| (None, Default::default()), |(l, r)| (Some(l), r));
         let ifaces = pick(
             source,
             || {
-                let list = interfaces();
-                list.map(|l| {
-                    l.into_iter()
-                        .map(|i| (i.name, i.rx, i.tx, i.speed_mbit, i.mac))
-                        .collect::<Vec<_>>()
-                })
+                facts
+                    .as_ref()
+                    .map(|l| l.iter().map(|i| (i.net.name.clone(), i.rx, i.tx)).collect())
             },
             || {
                 wanted.net = true;
-                Ok(pdh
-                    .ifaces()
-                    .map_err(fail)?
-                    .into_iter()
-                    .map(|(n, rx, tx)| (n, rx, tx, None, None))
-                    .collect())
+                pdh.ifaces().map_err(fail)
             },
         );
         let found = if source == WinSource::Counters {
@@ -606,8 +735,32 @@ impl WinCounters {
                 .iter()
                 .fold([0u64; 2], |a, c| [a[0] + c[0], a[1] + c[1]])
         });
-        let cards = ifaces.value.unwrap_or_default();
-        let net = (!cards.is_empty()).then(|| json!({ "rx": cards.iter().map(|i| i.1).sum::<u64>(), "tx": cards.iter().map(|i| i.2).sum::<u64>() }));
+        // every adapter Windows knows, and what the source counts for it
+        let cards: Vec<(String, u64, u64)> = ifaces.value.unwrap_or_default();
+        let mut known: HashMap<String, (u64, u64)> = cards
+            .iter()
+            .map(|(n, rx, tx)| (counter_key(n), (*rx, *tx)))
+            .collect();
+        let mut nets: Vec<netinfo::Adapter> = Vec::new();
+        let mut traffic: Vec<(String, u64, u64)> = Vec::new();
+        for i in facts.take().unwrap_or_default() {
+            let (rx, tx) = known.remove(&counter_key(&i.net.name)).unwrap_or((0, 0));
+            if !cards.is_empty() {
+                traffic.push((i.net.name.clone(), rx, tx));
+                nets.push(i.net);
+            }
+        }
+        for (name, rx, tx) in cards {
+            if known.remove(&counter_key(&name)).is_some() {
+                nets.push(netinfo::Adapter {
+                    name: name.clone(),
+                    ..Default::default()
+                });
+                traffic.push((name, rx, tx));
+            }
+        }
+        let net_by = netinfo::finish(&mut nets, &routes);
+        let net = (!traffic.is_empty()).then(|| json!({ "rx": 0, "tx": 0 }));
         let disk_list: Vec<Value> = disks
             .value
             .unwrap_or_default()
@@ -637,7 +790,7 @@ impl WinCounters {
             "cpu": total,
             "cores": cores,
             "mem": mem, "load": Value::Null, "uptime": uptime, "net": net, "disks": disk_list,
-            "ifaces": cards.iter().map(|i| json!({ "name": i.0, "rx": i.1, "tx": i.2 })).collect::<Vec<_>>(),
+            "ifaces": traffic.iter().map(|i| json!({ "name": i.0, "rx": i.1, "tx": i.2 })).collect::<Vec<_>>(),
             "cpu_mhz": mhz.value, "source": used, "why": why, "windows_source": source.key(),
         });
         if with_info {
@@ -652,15 +805,6 @@ impl WinCounters {
                 ),
                 std::env::var("COMPUTERNAME").ok().as_deref(),
             );
-            let ifs: serde_json::Map<String, Value> = cards
-                .iter()
-                .map(|i| {
-                    (
-                        i.0.clone(),
-                        json!({ "speed_mbit": i.3, "state": "up", "mac": i.4 }),
-                    )
-                })
-                .collect();
             // the counters say nothing about what a disk is
             let mut dks: serde_json::Map<String, Value> = disk_list
                 .iter()
@@ -675,9 +819,10 @@ impl WinCounters {
             for (_, name, p) in &found {
                 dks.insert(name.clone(), json!({ "size": p.size, "kind": p.kind, "model": (!p.model.is_empty()).then_some(&p.model) }));
             }
-            info["devices"] = json!({ "disks": dks, "ifaces": ifs });
+            info["devices"] = json!({ "disks": dks });
             v["info"] = info;
         }
+        crate::monitor::attach_nets(&mut v, &nets, net_by);
         v
     }
 
@@ -808,6 +953,33 @@ mod tests {
             assert_eq!(v["why"][k], "counters:0xC0000BB8", "{k}");
         }
         cards_without_figures(&w);
+    }
+
+    /// Reads only: what the monitor says about every adapter of this computer.
+    #[test]
+    fn probe_of_the_adapters() {
+        if on_ci() {
+            return;
+        }
+        for source in [WinSource::Auto, WinSource::Counters] {
+            let mut w = WinCounters::new(source);
+            w.sample(false);
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let v = w.sample(false);
+            println!(
+                "== {}: net_by {}, total {}",
+                source.key(),
+                v["net_by"],
+                v["net"]
+            );
+            for a in v["nets"].as_array().unwrap() {
+                println!("PROBE {a}");
+            }
+            assert_eq!(
+                v["nets"].as_array().unwrap().len(),
+                v["ifaces"].as_array().unwrap().len()
+            );
+        }
     }
 
     /// Prints what the two sources say about this computer, side by side.

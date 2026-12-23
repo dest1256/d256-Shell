@@ -615,6 +615,8 @@ impl Service {
             "set_settings" => self.set_settings_all(&params),
             "sync_external" => self.sync_external(),
             "registry" => Ok(self.registry_list()),
+            "nets_get" => self.nets_get(&need("target")?),
+            "nets_set" => self.nets_set(&need("target")?, params.get("prefs")),
             "layer_get" => self.layer_get(&params),
             "layer_set" => self.layer_set(&params),
             "layer_reset" => self.layer_reset(&params),
@@ -781,7 +783,10 @@ impl Service {
                     v.data.servers.retain(|s| s.id != id);
                     v.save().map(|_| json!({}))
                 })
-                .inspect(|_| self.forget_layer(&crate::registry::Layer::Host(id.clone())))
+                .inspect(|_| {
+                    self.forget_layer(&crate::registry::Layer::Host(id.clone()));
+                    let _ = self.nets_set(&format!("server:{id}"), None);
+                })
             }
             _ => Err(ApiError::new(
                 "unknown_method",
@@ -1161,6 +1166,41 @@ mod tests {
             ),
             root,
         )
+    }
+
+    #[test]
+    fn network_arrangements_are_kept_per_target_and_survive_what_does_not_know_them() {
+        let (s, root) = svc("nets");
+        let prefs = json!({"show":{"docker0":true},"names":{"enp2s0":"LAN"},"grouping":"own"});
+        assert!(s.call("nets_get", json!({"target":"local"})).unwrap()["prefs"].is_null());
+        s.call("nets_set", json!({"target":"server:a","prefs":prefs}))
+            .unwrap();
+        s.call(
+            "nets_set",
+            json!({"target":"local","prefs":{"grouping":"none"}}),
+        )
+        .unwrap();
+        // another setting of the same file leaves them alone
+        s.call("set_settings", json!({"monitor_engine":"builtin"}))
+            .unwrap();
+        let get = |t: &str| s.call("nets_get", json!({"target":t})).unwrap()["prefs"].clone();
+        assert_eq!(get("server:a"), prefs);
+        let file = std::fs::read_to_string(root.join("settings.v2.json")).unwrap();
+        assert!(file.contains("\"networks\""), "{file}");
+        // too big or not an object: refused; "reset" removes the entry
+        assert!(s
+            .call("nets_set", json!({"target":"local","prefs":"x"}))
+            .is_err());
+        assert!(s
+            .call(
+                "nets_set",
+                json!({"target":"local","prefs":{"names":{"a":"x".repeat(70_000)}}})
+            )
+            .is_err());
+        s.call("nets_set", json!({"target":"server:a","prefs":null}))
+            .unwrap();
+        assert!(get("server:a").is_null());
+        assert_eq!(get("local")["grouping"], "none");
     }
 
     fn state(s: &Service) -> String {

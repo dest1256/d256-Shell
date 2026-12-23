@@ -160,13 +160,6 @@ pub fn parse_luid(key: &str) -> Option<(i32, u32)> {
     Some((high, hex()?))
 }
 
-/// Which adapters of `GetIfTable2` are shown: real hardware that is connected. Virtual adapters (VPN, Hyper-V,
-/// loopback), the filter layers on top of an adapter and disconnected ones are left out. `flags` are
-/// `InterfaceAndOperStatusFlags` (bit 0 hardware, bit 1 filter), `status` 1 is "up", `kind` 24 is the loopback.
-pub fn shown_adapter(flags: u8, status: i32, kind: u32) -> bool {
-    flags & 0b11 == 0b01 && status == 1 && kind != 24
-}
-
 // ------------------------------------------------------------------ the source of the figures on Windows
 
 /// Where the figures of a Windows computer come from (the setting `monitor_windows_source`).
@@ -496,7 +489,54 @@ pub(crate) mod linux {
             info["devices"] = devices(&v);
             v["info"] = info;
         }
+        let (nets, by) = adapters(&v);
+        crate::monitor::attach_nets(&mut v, &nets, by);
         v
+    }
+
+    /// The adapters of this computer, from the same files as those of a server.
+    fn adapters(sample: &Value) -> (Vec<crate::netinfo::Adapter>, &'static str) {
+        use crate::netinfo::{safe_name, ProcNet, SysNet};
+        let link = |p: String| {
+            fs::read_link(p)
+                .ok()
+                .map(|l| l.to_string_lossy().into_owned())
+        };
+        let sys: Vec<SysNet> = sample["ifaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|i| i["name"].as_str())
+            .filter(|n| safe_name(n))
+            .map(|n| {
+                let dir = format!("/sys/class/net/{n}");
+                let file = |f: &str| read(&format!("{dir}/{f}"));
+                SysNet {
+                    name: n.to_string(),
+                    link: link(dir.clone()),
+                    uevent: file("uevent"),
+                    arp_type: file("type"),
+                    ifindex: file("ifindex"),
+                    iflink: file("iflink"),
+                    master: link(format!("{dir}/master")),
+                    wireless: fs::metadata(format!("{dir}/phy80211")).is_ok(),
+                    tun_flags: file("tun_flags"),
+                    operstate: file("operstate"),
+                    carrier: file("carrier"),
+                    speed: file("speed"),
+                    address: file("address"),
+                }
+            })
+            .collect();
+        crate::netinfo::linux(
+            &sys,
+            &ProcNet {
+                route: read("/proc/net/route"),
+                ipv6_route: read("/proc/net/ipv6_route"),
+                if_inet6: read("/proc/net/if_inet6"),
+                fib_trie: read("/proc/net/fib_trie"),
+            },
+        )
     }
 
     fn devices(sample: &Value) -> Value {
@@ -528,19 +568,7 @@ pub(crate) mod linux {
                 crate::monitor::parse_disk_info(s.as_deref(), r.as_deref(), m.as_deref()),
             );
         }
-        let mut ifaces = serde_json::Map::new();
-        for n in names("ifaces").iter().filter(|n| safe(n)) {
-            let (sp, st, mac) = (
-                read(&format!("/sys/class/net/{n}/speed")),
-                read(&format!("/sys/class/net/{n}/operstate")),
-                read(&format!("/sys/class/net/{n}/address")),
-            );
-            ifaces.insert(
-                n.clone(),
-                crate::monitor::parse_iface_info(sp.as_deref(), st.as_deref(), mac.as_deref()),
-            );
-        }
-        json!({ "disks": disks, "ifaces": ifaces })
+        json!({ "disks": disks })
     }
 
     /// Cards of AMD (and others that expose it) through sysfs: `gpu_busy_percent`, VRAM and the hwmon sensors.
@@ -775,16 +803,6 @@ mod tests {
         assert_eq!(parse_luid("luid_0x00000000_0x0000D1F3"), Some((0, 0xD1F3)));
         assert_eq!(parse_luid("luid_0xFFFFFFFF_0x1"), Some((-1, 1)));
         assert_eq!(parse_luid("GPU 1"), None);
-    }
-
-    #[test]
-    fn only_connected_hardware_adapters_are_shown() {
-        assert!(shown_adapter(0b01, 1, 6));
-        assert!(shown_adapter(0b01, 1, 71)); // wireless
-        assert!(!shown_adapter(0b00, 1, 6)); // virtual: VPN, Hyper-V
-        assert!(!shown_adapter(0b11, 1, 6)); // a filter layer
-        assert!(!shown_adapter(0b01, 2, 6)); // disconnected
-        assert!(!shown_adapter(0b01, 1, 24)); // loopback
     }
 
     #[test]

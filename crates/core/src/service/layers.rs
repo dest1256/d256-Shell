@@ -187,6 +187,30 @@ impl Service {
         json!({ "defs": Registry::standard().defs().iter().map(def_json).collect::<Vec<_>>() })
     }
 
+    pub(super) fn nets_get(&self, target: &str) -> Result<Value, ApiError> {
+        let mut st = self.layers();
+        st.reload();
+        Ok(json!({ "prefs": st.networks(target) }))
+    }
+
+    /// `prefs`: the whole arrangement of one target; `null` or nothing: back to the default.
+    pub(super) fn nets_set(&self, target: &str, prefs: Option<&Value>) -> Result<Value, ApiError> {
+        const MOST: usize = 64 * 1024;
+        if target.is_empty() || target.len() > 220 {
+            return Err(invalid("Invalid value."));
+        }
+        let value = prefs.filter(|v| !v.is_null());
+        if value.is_some_and(|v| !v.is_object() || v.to_string().len() > MOST) {
+            return Err(invalid("Invalid value."));
+        }
+        let mut st = self.layers();
+        st.reload();
+        st.set_networks(target, value.cloned());
+        st.save()
+            .map_err(|e| ApiError::new("io", format!("Could not save the settings: {e}")))?;
+        Ok(json!({}))
+    }
+
     /// The settings of one folder or host: what it sets itself and what it inherits (and from where).
     pub(super) fn layer_get(&self, params: &Value) -> Result<Value, ApiError> {
         let layer = layer_of(params)?;

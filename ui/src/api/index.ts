@@ -299,6 +299,8 @@ export const api = {
   disconnect: (session_id: string) => call<object>('disconnect', { session_id }),
   getSettings: () => call<Settings>('get_settings'),
   settingsRegistry: () => call<{ defs: SettingDef[] }>('registry').then((r) => r.defs),
+  netsGet: (target: string) => call<{ prefs: unknown }>('nets_get', { target }),
+  netsSet: (target: string, prefs: Record<string, unknown> | null) => call<Record<string, never>>('nets_set', { target, prefs }),
   layerGet: (kind: 'folder' | 'host', id: string) => call<LayerView>('layer_get', { kind, id }),
   layerSet: (kind: 'folder' | 'host', id: string, key: string, value: unknown) => call<object>('layer_set', { kind, id, key, value }),
   /** Remove one override (`key`), those of a section (`section`) or all of them. */

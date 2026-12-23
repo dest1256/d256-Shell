@@ -5,6 +5,7 @@ import { t } from './i18n';
 import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
 import { countersDown, whyText } from './winsource';
+import { countedText } from './nets';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { renderSpace, SpaceHistory } from './space';
 import { diskTitle, fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
@@ -80,7 +81,7 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
       out.push({
         id: 'net',
         title: t('Network'),
-        tip: whyText(s.why?.net),
+        tip: whyText(s.why?.net) || countedText(s),
         value: s.why?.net ? t('No data') : last ? `↓ ${fmtRate(last.rx)}  ↑ ${fmtRate(last.tx)}` : '…',
         color: COLORS.rx,
         series: [

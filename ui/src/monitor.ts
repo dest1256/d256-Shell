@@ -25,6 +25,9 @@ export interface Sample {
   /** No `c`: the computer does not say what this disk does. */
   disks?: { name: string; c?: number[] }[] | null;
   ifaces?: { name: string; rx: number; tx: number }[] | null;
+  /** What every adapter is, and how the total speed was made. */
+  nets?: NetFact[];
+  net_by?: 'route' | 'physical';
   /** Average current core frequency, MHz (null when the kernel does not report it). */
   cpu_mhz?: number | null;
   /** This computer only: video cards, processor temperature (°C) and the busiest processes. */
@@ -37,9 +40,23 @@ export interface Sample {
     cpu_model: string | null;
     devices?: {
       disks: Record<string, { size: number | null; kind: string; model: string | null }>;
-      ifaces: Record<string, { speed_mbit: number | null; state: string | null; mac: string | null }>;
     };
   };
+}
+
+export interface NetFact {
+  name: string;
+  /** Windows: the name of the connection. */
+  label?: string | null;
+  group: 'physical' | 'bridge' | 'docker' | 'virtual' | 'vpn';
+  kind: 'ethernet' | 'wifi' | 'switch_port' | 'cpu_port' | 'bridge' | 'docker_bridge' | 'veth' | 'vlan' | 'bond' | 'tunnel' | 'vpn' | 'virtual';
+  state: 'up' | 'down' | 'no_cable' | 'no_link';
+  speed_mbit: number | null;
+  ips: string[];
+  mac: string | null;
+  auto_hidden: boolean;
+  counted: boolean;
+  under: boolean;
 }
 
 export interface GpuSample {
@@ -188,6 +205,8 @@ export class MonitorSource {
   paused = false;
   /** Interval set for the server or its folders (ms); `undefined`: the general one. */
   private intervalOverride: number | undefined;
+  /** What is monitored: "local", "server:<id>" or "adhoc:<tab>". */
+  target = LOCAL_TARGET;
 
   constructor(
     private session: () => string,
@@ -250,7 +269,7 @@ export class MonitorSource {
     const dev = this.info?.devices;
     const l = this.last;
     if (!dev || !l) return false;
-    return (l.disks ?? []).some((d) => !(d.name in dev.disks)) || (l.ifaces ?? []).some((i) => !(i.name in dev.ifaces));
+    return (l.disks ?? []).some((d) => !(d.name in dev.disks));
   }
 
   private async tick(): Promise<void> {
@@ -337,6 +356,9 @@ export class MonitorSource {
       temp: g.temp,
       power: g.power,
     }));
+    // the total speed: the counted adapters only, each by its own counters (one that joins the count brings no jump)
+    const counted = b.s.nets && new Set(b.s.nets.filter((n) => n.counted).map((n) => n.name));
+    const total = (f: 'rx' | 'tx') => ifaces.reduce((n, i) => n + (counted!.has(i.name) ? i[f] : 0), 0);
     return {
       gpus,
       cpuTemp: b.s.cpu_temp ?? null,
@@ -350,8 +372,8 @@ export class MonitorSource {
       mhz: b.s.cpu_mhz ?? null,
       dr: disks.reduce((n, d) => n + d.r, 0),
       dw: disks.reduce((n, d) => n + d.w, 0),
-      rx: rate(a.s.net?.rx, b.s.net?.rx),
-      tx: rate(a.s.net?.tx, b.s.net?.tx),
+      rx: counted ? total('rx') : rate(a.s.net?.rx, b.s.net?.rx),
+      tx: counted ? total('tx') : rate(a.s.net?.tx, b.s.net?.tx),
     };
   }
 }
@@ -427,6 +449,7 @@ export const monitors = {
         return [...new Set((on as Part[][]).flat())];
       },
     );
+    e.src.target = key;
     if (key === LOCAL_TARGET || e.sessions.size) e.src.start();
     const src = e.src;
     return {

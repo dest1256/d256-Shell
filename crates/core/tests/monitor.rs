@@ -25,15 +25,24 @@ async fn samples_proc_files_over_sftp() {
         a["ifaces"].is_array() && a["cpu_mhz"].is_number() && a["mem"]["free"].is_u64(),
         "{a}"
     );
-    assert!(
-        a["info"]["devices"]["disks"].is_object() && a["info"]["devices"]["ifaces"].is_object(),
-        "{a}"
-    );
+    assert!(a["info"]["devices"]["disks"].is_object(), "{a}");
     assert!(a["disks"].is_array(), "{a}"); // /proc/diskstats is read (the list may be empty on idle hosts)
     for d in a["disks"].as_array().unwrap() {
         assert_eq!(d["c"].as_array().unwrap().len(), 8);
     }
     assert!(a["info"]["hostname"].is_string(), "{a}");
+    // the adapters, read from /sys and /proc: the only card of a container carries the default route
+    let eth = a["nets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["name"] == "eth0")
+        .unwrap_or_else(|| panic!("{a}"));
+    assert_eq!(a["net_by"], "route", "{a}");
+    assert_eq!(eth["counted"], true, "{eth}");
+    assert_eq!(eth["auto_hidden"], false, "{eth}");
+    assert_eq!(eth["kind"], "veth", "{eth}");
+    assert!(!eth["ips"].as_array().unwrap().is_empty(), "{eth}");
     // counters grow between two samples
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     let b = c.monitor_sample(false).await.unwrap();
