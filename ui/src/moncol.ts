@@ -38,6 +38,8 @@ function available(s: Sample | null, space: SpaceHistory | undefined): Set<Ind> 
   if (space?.cards !== null) out.add('space'); // not offered where the computer cannot say
   if (!s) return out;
   for (const k of GPU_KINDS) if (s.gpus?.some((g) => gpuHas(k, g))) out.add(k); // CUDA: only the Windows counters tell it
+  // a server whose cards are not read yet: ticked, they are
+  if (!s.gpus?.length && s.gpu_cards) for (const k of ['gpu3d', 'vram', 'gputemp'] as const) out.add(k);
   if (s.cpu_temp != null) out.add('cputemp');
   if (s.procs) out.add('procs');
   return out;
@@ -218,7 +220,7 @@ export class MonitorColumn {
     const lines: { k: Ind; g?: GpuSample }[] = [];
     for (const k of ORDER) {
       if (!have.has(k)) continue;
-      if (!isGpu(k)) lines.push({ k });
+      if (!isGpu(k) || !gpus.length) lines.push({ k });
       else for (const g of gpus) if (gpuHas(k, g)) lines.push({ k, g });
     }
     const sig = lines.map((l) => `${l.k}:${l.g?.id ?? ''}:${l.g ? gpuOn(on, l.k, l.g, first) : on.has(l.k)}`).join() + '|' + this.key;

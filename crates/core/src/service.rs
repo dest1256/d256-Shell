@@ -757,6 +757,10 @@ impl Service {
                 self.hub.term_context_cancel(&need("token")?);
                 Ok(json!({}))
             }
+            "monitor_gpu_stop" => {
+                self.hub.monitor_gpu_stop(&need("session_id")?);
+                Ok(json!({}))
+            }
             "monitor_sample" => {
                 let info = params.get("info").and_then(Value::as_bool).unwrap_or(false);
                 // the parts on screen (cpu, mem, load, uptime, net, disks); without the list: everything

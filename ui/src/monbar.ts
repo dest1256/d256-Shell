@@ -55,12 +55,12 @@ function diskItems(cards: Card[]): Item[] {
 }
 
 /** Everything this computer can show, in the default order, with the default ticks. */
-function available(s: Sample, cards: Card[]): Item[] {
+function available(s: Sample, cards: Card[], server: boolean): Item[] {
   const item = (id: string, name: string, on: boolean, view: View, views: View[] = SPARK): Item => ({ id, name, on, view, views });
   const g = s.gpus?.[0];
-  // the video card of a server that gives no figures still has its places
-  const server = s.gpu_procs !== undefined;
-  const silent = server && !!s.why?.gpu && !!g;
+  // the video card of a server is off until it is ticked (its figures cost a running nvidia-smi), and has its own
+  // ticks: the ones saved for this computer do not switch it on
+  const theirs = server && (!!g || !!s.gpu_cards);
   return [
     item('cpu', 'CPU', true, 'graph'),
     item('mem', 'RAM', true, 'graph'),
@@ -69,9 +69,10 @@ function available(s: Sample, cards: Card[]): Item[] {
     ...(s.cpu_temp != null ? [item('cputemp', t('CPU temp.'), true, 'num')] : []),
     ...diskItems(cards),
     item('net', t('Network'), true, 'graph'),
-    ...(g ? [item('gpu3d', server ? 'GPU' : t('GPU 3D'), true, 'graph'), item('cuda', 'CUDA', true, 'num')] : []),
-    ...(g && (g.vram_used !== null || silent) ? [item('vram', t('VRAM'), true, 'graph')] : []),
-    ...(g && (g.temp !== null || g.power !== null || silent) ? [item('gputemp', server ? t('Temperature') : t('GPU'), true, 'num')] : []),
+    ...(g && !server ? [item('gpu3d', t('GPU 3D'), true, 'graph'), item('cuda', 'CUDA', true, 'num')] : []),
+    ...(g && !server && g.vram_used !== null ? [item('vram', t('VRAM'), true, 'graph')] : []),
+    ...(g && !server && (g.temp !== null || g.power !== null) ? [item('gputemp', t('GPU'), true, 'num')] : []),
+    ...(theirs ? [item('server.gpu3d', 'GPU', false, 'graph'), item('server.vram', t('VRAM'), false, 'graph'), item('server.gputemp', t('Temperature'), false, 'num')] : []),
     item('uptime', t('Uptime'), true, 'num', ['num']),
   ];
 }
@@ -115,16 +116,16 @@ function save(items: Item[], custom: boolean): void {
 /** What a server has to read for the ticked items. */
 export function barParts(): Part[] {
   const off = new Set(saved().filter((x) => x.on === false).map((x) => x.id));
+  const added = saved().some((x) => x.id.startsWith('server.') && x.on === true);
   const parts: [string[], Part][] = [
     [['cpu'], 'cpu'],
     [['mem', 'swap'], 'mem'],
     [['load'], 'load'],
     [['uptime'], 'uptime'],
     [['net'], 'net'],
-    [['gpu3d', 'cuda', 'vram', 'gputemp'], 'gpu'],
   ];
   // the disks are always asked: which of them there are is not known before
-  return [...parts.filter(([ids]) => ids.some((i) => !off.has(i))).map(([, p]) => p), 'space'];
+  return [...parts.filter(([ids]) => ids.some((i) => !off.has(i))).map(([, p]) => p), ...(added ? ['gpu' as const] : []), 'space'];
 }
 
 export class MonitorBar {
@@ -181,7 +182,7 @@ export class MonitorBar {
 
   private items(): Item[] {
     const s = this.src.last;
-    return s ? arrange(available(s, this.src.space.cards ?? []), saved()) : [];
+    return s ? arrange(available(s, this.src.space.cards ?? [], !this.src.local), saved()) : [];
   }
 
   private render(): void {
@@ -257,8 +258,10 @@ export class MonitorBar {
     const line = (color: string, f: (x: Point) => number | null): Series[] => [{ data: hist.map(f), color, fill: true }];
     const g = s.gpus?.[0];
     const gp = p?.gpus[0];
-    const make = (value: string, extra: HTMLElement | null, cls = '', tip = '') => this.span(it.name, value, extra, cls, `mon-${it.id}`, tip);
-    switch (it.id) {
+    // the items of a server's video card are shown like those of this computer
+    const kind = it.id.replace('server.', '');
+    const make = (value: string, extra: HTMLElement | null, cls = '', tip = '') => this.span(it.name, value, extra, cls, `mon-${kind}`, tip);
+    switch (kind) {
       case 'cpu':
         return make(pct(p?.cpu), spark(line(COLORS.cpu, (x) => x.cpu), { max: 100 }), level(p?.cpu ?? null), whyText(s.why?.cpu));
       case 'mem': {
@@ -355,7 +358,7 @@ export class MonitorBar {
       };
       draw();
       const reset = () => {
-        items = this.src.last ? arrange(available(this.src.last, this.src.space.cards ?? []), []) : [];
+        items = this.src.last ? arrange(available(this.src.last, this.src.space.cards ?? [], !this.src.local), []) : [];
         custom = false;
         void updateSettings({ monitor_bar: [] });
         draw();

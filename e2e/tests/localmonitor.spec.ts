@@ -241,9 +241,9 @@ test('server monitor: only the parts on screen are asked of the server; a second
   await acceptHostKey(page);
   await expect(page.getByTestId('mon-cpu')).toContainText(/\d+%/, { timeout: 15_000 });
   await expect.poll(() => asked.length).toBeGreaterThan(2);
-  // the bar shows processor, memory, load, uptime, network and the video card: the disks are not read
+  // the bar shows processor, memory, load, uptime and network: the disks and the video card are not read
   const bar = asked[asked.length - 1].want!;
-  expect([...bar].sort()).toEqual(['cpu', 'gpu', 'load', 'mem', 'net', 'uptime']);
+  expect([...bar].sort()).toEqual(['cpu', 'load', 'mem', 'net', 'uptime']);
   // the full Monitor tab needs everything: no restriction is sent
   await page.getByTestId('monitor-bar').click({ position: { x: 20, y: 5 } });
   const mark = asked.length;

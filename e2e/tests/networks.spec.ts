@@ -174,12 +174,14 @@ test('40 adapters and more: the page "Networks" stays where it is scrolled', asy
 
 /** A server monitor answered by the test: an NVIDIA card (`state.why`: no figures) and an AMD one from /sys. */
 async function gpuServer(page: Page) {
-  const state = { samples: 0, why: null as string | null, cards: true };
+  const state = { samples: 0, why: null as string | null, cards: true, asked: [] as (string[] | undefined)[], stops: 0 };
   await page.route('**/rpc', async (route) => {
     const body = route.request().postData() ?? '';
     if (body.includes('"disk_space"')) return route.fulfill({ json: { ok: true, result: { disks: [] } } });
+    if (body.includes('"monitor_gpu_stop"')) state.stops++;
     if (!body.includes('"monitor_sample"')) return route.fallback();
     const n = ++state.samples;
+    state.asked.push((JSON.parse(body) as { params: { want?: string[] } }).params.want);
     const none = { util: null, engines: {}, vram_used: null, vram_total: null, temp: null, power: null, power_limit: null, fan: null, clock: null };
     const figures = { util: 65, vram_used: 14 * G, vram_total: 24 * G, temp: 68, power: 250, power_limit: 350, fan: 56, clock: 1700 };
     const gpus = state.cards ? [{ ...none, id: '0', name: 'NVIDIA GeForce RTX 3090', ...(state.why ? {} : figures) }, { ...none, id: 'sys0', name: 'AMD Radeon', temp: 47 }] : [];
@@ -200,6 +202,23 @@ test('the video cards of a server: figures, processes, "No data" with advice, no
   await connectFirst(page);
   await acceptHostKey(page);
   const bar = page.getByTestId('monitor-bar').filter({ visible: true });
+  // by default the bar does not show the video card, and nothing asks for it
+  await expect(bar.getByTestId('mon-cpu')).toContainText('%', { timeout: 15_000 });
+  await expect.poll(() => state.asked.length).toBeGreaterThan(2);
+  await expect(bar.getByTestId('mon-gpu3d')).toHaveCount(0);
+  expect(state.asked.every((w) => w && !w.includes('gpu'))).toBe(true);
+  expect(state.stops).toBe(0);
+  // the monitor tab shows the card: it is asked for; back at the terminal it is stopped
+  await bar.click({ position: { x: 20, y: 5 } });
+  await expect.poll(() => state.asked.at(-1)).toBeUndefined();
+  await page.getByTestId('pane-term').filter({ visible: true }).click();
+  await expect.poll(() => state.stops).toBe(1);
+  await expect.poll(() => state.asked.at(-1)?.includes('gpu')).toBe(false);
+  // added to the bar by hand
+  await bar.getByTestId('mon-bar-gear').click();
+  for (const id of ['server.gpu3d', 'server.vram', 'server.gputemp']) await page.locator(`[data-testid="bar-row"][data-id="${id}"] input`).check();
+  await page.getByTestId('bar-done').click();
+  await expect.poll(() => state.asked.at(-1)?.includes('gpu')).toBe(true);
   await expect(bar.getByTestId('mon-gpu3d')).toContainText('65%', { timeout: 15_000 });
   await expect(bar.getByTestId('mon-vram')).toContainText('24 GB');
   await expect(bar.getByTestId('mon-gputemp')).toContainText('68 °C');

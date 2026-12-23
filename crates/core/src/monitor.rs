@@ -402,6 +402,22 @@ struct GpuState {
     /// The names of the NVIDIA cards (the driver tells them without any command); empty: there is none.
     nvidia: Vec<String>,
     smi: Option<SmiWatch>,
+    /// When a program that did not answer was stopped: another one is not started at once (one stuck in the driver
+    /// cannot be killed, and switching tabs must not pile them up).
+    silent: Option<Instant>,
+}
+
+/// A silent `nvidia-smi` is not started again sooner than this.
+const SILENT_WAIT: Duration = Duration::from_secs(60);
+
+impl GpuState {
+    fn stop(&mut self) {
+        if let Some(smi) = self.smi.take() {
+            if smi.read() == Err(servergpu::Trouble::Silent) {
+                self.silent = Some(Instant::now());
+            }
+        }
+    }
 }
 
 /// Read the whole file from the start. `None` when it cannot be read.
@@ -549,6 +565,8 @@ impl SftpConnection {
         drop(st);
         if want.gpu {
             self.sample_gpus(&mut v).await;
+        } else {
+            self.idle_gpus(&mut v).await;
         }
         if with_info {
             let (h, os) = tokio::join!(
@@ -571,6 +589,19 @@ impl SftpConnection {
             program: Some(program.to_string()),
             ..Default::default()
         };
+    }
+
+    /// Nobody looks at the video cards: `nvidia-smi` ends.
+    pub async fn monitor_gpu_stop(&self) {
+        self.mon.lock().await.gpu.stop();
+    }
+
+    /// The video cards are not asked for: only whether there are any (from `/sys`, so that they can be offered).
+    async fn idle_gpus(&self, v: &mut Value) {
+        let mut st = self.mon.lock().await;
+        st.gpu.stop();
+        self.find_cards(&mut st.gpu).await;
+        v["gpu_cards"] = json!(st.gpu.cards.len() + st.gpu.nvidia.len());
     }
 
     async fn find_cards(&self, g: &mut GpuState) {
@@ -640,11 +671,15 @@ impl SftpConnection {
         let mut gpus: Vec<Gpu> = Vec::new();
         let mut procs = Vec::new();
         if !g.nvidia.is_empty() {
-            if g.smi.as_ref().is_none_or(SmiWatch::retry) {
+            let waiting = g.silent.is_some_and(|at| at.elapsed() < SILENT_WAIT);
+            if !waiting && g.smi.as_ref().is_none_or(SmiWatch::retry) {
                 let program = g.program.clone().unwrap_or_else(|| "nvidia-smi".into());
                 g.smi = Some(self.start_smi(&program).await);
             }
-            let answer = g.smi.as_ref().map(SmiWatch::read);
+            let answer = match &g.smi {
+                Some(smi) => Some(smi.read()),
+                None => waiting.then_some(Err(servergpu::Trouble::Silent)),
+            };
             match answer {
                 Some(Ok((cards, p))) if !cards.is_empty() => (gpus, procs) = (cards, p),
                 other => {

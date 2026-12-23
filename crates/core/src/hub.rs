@@ -1379,6 +1379,23 @@ impl Hub {
         Ok(json!({ "disks": self.rt.block_on(conn.disk_space()) }))
     }
 
+    /// The video cards of the server are on no screen any more: its `nvidia-smi` ends. Opens nothing.
+    pub fn monitor_gpu_stop(&self, session_id: &str) {
+        let found = {
+            let g = self.sessions.lock().expect("lock");
+            g.get(session_id)
+                .map(|s| (s.monitor_via.is_some(), s.mon_slot.clone()))
+        };
+        let conn = match found {
+            Some((false, _)) => self.sftp(session_id).ok(),
+            Some((true, slot)) => slot.lock().expect("lock").clone(),
+            None => None,
+        };
+        if let Some(conn) = conn {
+            self.rt.spawn(async move { conn.monitor_gpu_stop().await });
+        }
+    }
+
     /// Server load sample, read from `/proc` over SFTP (no command is run on the server).
     pub fn monitor_sample(
         &self,

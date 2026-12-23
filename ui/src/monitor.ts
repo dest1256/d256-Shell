@@ -35,6 +35,8 @@ export interface Sample {
   cpu_temp?: number | null;
   procs?: ProcSample[];
   /** A server only: the processes that hold video memory. */
+  /** The video cards there are, told while they are not asked for. */
+  gpu_cards?: number;
   gpu_procs?: { pid: number; name: string; vram: number | null; gpu: string }[];
   info?: {
     hostname: string | null;
@@ -203,6 +205,9 @@ export class MonitorSource {
   readonly space = new SpaceHistory();
   private spaceAt = -Infinity;
   private spaceBusy = false;
+  /** The connection the video cards were asked through, while they may still be read there. */
+  private gpuSession = '';
+  private gpuCheck = 0;
   /** The user paused the graphs (no polling until resumed). */
   paused = false;
   /** Interval set for the server or its folders (ms); `undefined`: the general one. */
@@ -260,6 +265,21 @@ export class MonitorSource {
   stop(): void {
     this.stopped = true;
     window.clearTimeout(this.timer);
+    this.stopGpu();
+  }
+
+  /** Are the video cards of this server on a screen: a monitor tab, or a bar or a column that shows them. */
+  private gpuSeen(): boolean {
+    return !this.paused && getSettings().monitor_enabled && !document.hidden && this.active() && (this.wants()?.includes('gpu') ?? true);
+  }
+
+  /** `nvidia-smi` on the server runs only while its figures are seen: asked for, it is watched and then stopped. */
+  private stopGpu(): void {
+    window.clearInterval(this.gpuCheck);
+    this.gpuCheck = 0;
+    const session = this.gpuSession;
+    this.gpuSession = '';
+    if (session) void api.monitorGpuStop(session).catch(() => {});
   }
 
   private schedule(): void {
@@ -283,7 +303,15 @@ export class MonitorSource {
       // device facts (disk size / model, link speed) are read with the first sample and again when a disk or an
       // interface shows up later (idle disks are hidden at first)
       const wantInfo = !this.info || this.missingDevices();
-      const s = (this.local ? await api.localMonitorSample(wantInfo) : await api.monitorSample(this.session(), wantInfo, this.wants()?.filter((p) => p !== 'space') ?? null)) as unknown as Sample;
+      const want = this.wants()?.filter((p) => p !== 'space') ?? null;
+      const session = this.local ? '' : this.session();
+      if (!this.local && this.gpuSeen()) {
+        this.gpuSession = session;
+        this.gpuCheck ||= window.setInterval(() => !this.gpuSeen() && this.stopGpu(), 500);
+      }
+      const s = (this.local ? await api.localMonitorSample(wantInfo) : await api.monitorSample(session, wantInfo, want)) as unknown as Sample;
+      // hidden while the answer was on its way
+      if (this.gpuSession && (this.stopped || !this.gpuSeen())) this.stopGpu();
       const at = performance.now();
       // another data source: the figures cannot be compared, the graphs start again
       if (this.last && s.windows_source !== this.last.windows_source) {

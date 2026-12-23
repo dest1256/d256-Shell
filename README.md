@@ -33,7 +33,8 @@ d256 Shell puts everything you need to work with servers into a single window st
 ### File browser (SFTP)
 
 - Virtualized list (10,000+ files), a `..` entry, breadcrumbs, sorting, hidden files.
-- Create, rename, copy, cut, paste, delete (with object count), permissions (including recursive), properties.
+- Create, rename, copy, cut, paste, delete (with object count), permissions (including recursive).
+- **Properties** and folder sizes: `Space` or the properties window counts a folder in the background — the exact number of bytes, and the number of files and folders inside where the folder was walked.
 - Upload and download files and folders through a transfer queue: progress, speed, cancel, retry, conflict prompts.
 - Safe writes: temporary file → size check → replace. If the connection drops, the original stays untouched.
 - Drag and drop: from Explorer into the panel, within the panel (move), and from the panel out.
@@ -88,7 +89,9 @@ English, Русский, Español, Deutsch, Français, Português (Brasil), 简�
 
 ### Server monitor
 
-A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus a detailed tab with charts, per-core and per-disk load. Data is read from `/proc` over SFTP: **not a single command is executed on the server**.
+A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus a detailed tab with charts, per-core and per-disk load. Data is read from `/proc` and `/sys` over SFTP, without commands on the server, with one exception: the figures of an **NVIDIA video card** come from one `nvidia-smi` per connection, which runs only while they are on screen (the monitor tab, or a column or bar you added the card to; in the bar it is off by default). AMD and Intel cards are read from `/sys`.
+
+A **Networks** page lists every network of the machine with its state, addresses and speed; virtual and Docker networks are kept off the side list by default, and you can group, hide and rename them. The total speed counts each byte once. The same page works for this computer.
 
 ![Server monitor](docs/screenshots/monitor.png)
 
@@ -98,7 +101,7 @@ A status bar under the terminal (CPU, RAM, swap, load average, network, uptime a
 |---|---|
 | **Host keys** | Always verified. A changed key means refusal; replacing it requires an explicit double confirmation. |
 | **Passwords** | Never written to logs, `ssh` arguments or environment variables (only a one-time askpass token is passed). |
-| **Server** | The program runs no service commands and no `sudo`. Everything goes through SFTP or the interactive shell you opened. |
+| **Server** | No `sudo`. Files and the monitor work over SFTP, the terminal is your own shell. The program runs a command of its own in two places only: `du` when you ask for the size of a folder (built-in client), and `nvidia-smi` while the figures of an NVIDIA card are on screen. |
 | **Network** | SSH to your servers, plus one optional HTTPS request to `api.github.com` at start to see whether a newer release exists (Settings → Updates; nothing about you is sent, nothing is downloaded or installed by itself). No telemetry. |
 | **Dependencies** | crates.io and npm only, pinned versions; `cargo audit`, `cargo deny` and `npm audit` report no issues. |
 | **UI** | Fully bundled into the program — no CDNs or remote fonts, strict CSP. |

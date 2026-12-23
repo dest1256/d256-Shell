@@ -257,11 +257,26 @@ async fn one_nvidia_smi_per_connection_and_it_ends_with_the_connection() {
     let started = pids(&looking, &smi).await;
     assert_eq!(started.len(), 1, "one process however many samples");
     assert!(alive(&looking, &started[0]).await);
-    c.close().await; // the tab is closed
+
+    // the video cards are on no screen: a sample without them ends the program; the cards are still counted
+    let without = d256shell_core::monitor::Want::from_names(&["cpu", "mem"]);
+    let v = c.monitor_sample_for(false, without).await.expect("sample");
+    assert!(v["gpus"].is_null() && v["gpu_cards"] == 2, "{v}");
     assert!(
         gone(&looking, &started[0]).await,
-        "still running after the close"
+        "running with nobody looking"
     );
+    // looked at again: another one; told that the screen is gone: that one ends as well
+    until(&c, 15, |v| v["gpus"][0]["util"] == 55.0).await;
+    let again = pids(&looking, &smi).await.pop().expect("started again");
+    assert_ne!(again, started[0]);
+    c.monitor_gpu_stop().await;
+    assert!(gone(&looking, &again).await, "running after the stop");
+    until(&c, 15, |v| v["gpus"][0]["util"] == 55.0).await;
+    let last = pids(&looking, &smi).await.pop().expect("started again");
+
+    c.close().await; // the tab is closed
+    assert!(gone(&looking, &last).await, "still running after the close");
 
     // the connection is lost without a goodbye
     let c = connect("gpu1c").await;
@@ -299,10 +314,15 @@ async fn an_nvidia_smi_that_hangs_or_is_missing_holds_nothing_up() {
     assert_eq!(v["gpus"][0]["name"], "NVIDIA Test 24G");
     let started = pids(&c, &smi).await;
     assert_eq!(started.len(), 1, "a hung program is not started again");
+    // hidden and shown again: the hung one is ended, and another one is not started at once
+    c.monitor_gpu_stop().await;
+    let v = c.monitor_sample(false).await.expect("sample");
+    assert_eq!(v["why"]["gpu"], "silent", "{v}");
+    assert_eq!(pids(&c, &smi).await.len(), 1);
 
     let other = connect("gpu2b").await;
     other.monitor_gpu_paths(&base, "/nowhere/nvidia-smi").await;
     until(&other, 10, |v| v["why"]["gpu"] == "no_program").await;
-    c.close().await;
     assert!(gone(&other, &started[0]).await);
+    c.close().await;
 }
