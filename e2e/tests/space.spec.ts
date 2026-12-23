@@ -199,9 +199,9 @@ test('this computer as Windows sends it: disk names, "No data" instead of 0%, a 
   await expect(item('1')).toContainText('Disk 1');
   await expect(item('1')).toContainText('No data');
   await expect(tab.getByTestId('md-item-cpu')).toContainText('No data');
-  // processor, memory, disk space, disks, network, video cards, processes
+  // processor, memory, disk space, disks, networks, the adapter, video cards, processes
   const order = await tab.locator('[data-testid^="md-item-"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.testid));
-  expect(order).toEqual(['md-item-cpu', 'md-item-mem', 'md-item-space', 'md-item-disk-0 C:', 'md-item-disk-1', 'md-item-net-Intel(R) Wi-Fi 6E', 'md-item-gpu-1', 'md-item-gpu-2', 'md-item-procs']);
+  expect(order).toEqual(['md-item-cpu', 'md-item-mem', 'md-item-space', 'md-item-disk-0 C:', 'md-item-disk-1', 'md-item-nets', 'md-item-net-Intel(R) Wi-Fi 6E', 'md-item-gpu-1', 'md-item-gpu-2', 'md-item-procs']);
   await expect(tab.getByTestId('md-item-gpu-1')).toContainText('Intel(R) UHD Graphics 770');
   await expect(tab.getByTestId('md-item-gpu-2')).toContainText('3D No data');
   await item('1').click();
