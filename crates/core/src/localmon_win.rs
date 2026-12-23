@@ -727,6 +727,16 @@ mod tests {
     use super::*;
     use crate::localmon::merge_gpus;
 
+    /// These tests ask for the disks, the video card and the counters of a real computer: a virtual machine of CI
+    /// has not all of them, so there they are not run.
+    fn on_ci() -> bool {
+        let ci = std::env::var_os("CI").is_some();
+        if ci {
+            println!("SKIPPED on CI: needs the hardware of a real computer");
+        }
+        ci
+    }
+
     /// Two samples two seconds apart.
     fn two(source: WinSource, counters: bool) -> (WinCounters, Value, Value) {
         let mut w = WinCounters::with_counters(source, counters);
@@ -769,6 +779,9 @@ mod tests {
 
     #[test]
     fn automatic_and_direct_work_without_the_performance_counters() {
+        if on_ci() {
+            return;
+        }
         for source in [WinSource::Auto, WinSource::Direct] {
             let (w, first, v) = two(source, false);
             all_direct(&w, &first, &v);
@@ -784,6 +797,9 @@ mod tests {
 
     #[test]
     fn counters_that_do_not_answer_give_a_reason_and_no_zeros() {
+        if on_ci() {
+            return;
+        }
         let (w, _, v) = two(WinSource::Counters, false);
         assert!(v["cpu"].is_null() && v["cpu_mhz"].is_null() && v["net"].is_null());
         assert!(v["disks"].as_array().unwrap().is_empty());
@@ -797,6 +813,9 @@ mod tests {
     /// Prints what the two sources say about this computer, side by side.
     #[test]
     fn compare_the_two_sources() {
+        if on_ci() {
+            return;
+        }
         let mut a = WinCounters::new(WinSource::Direct);
         let mut b = WinCounters::new(WinSource::Counters);
         let mut both = Vec::new();

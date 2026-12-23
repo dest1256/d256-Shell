@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.10.1 — 2026-12-22
+## 1.10.1 — 2026-12-23
 **Added**
 - **Disk space in the monitor.** A “Disk space” page under “Memory”: a card for every disk with its mount points, used of total, free, percent, a bar that changes colour at 80% and at 95% and, after a few minutes of watching, how fast it fills up; the page of a disk has a “Space” block. The partitions of one disk are added up; a volume on several disks (LVM, RAID, btrfs) and a ZFS pool have cards of their own; unused disks say “Not mounted”; bind mounts and the folders of Docker and containerd are counted once; network shares are not part of the totals, and one that does not answer does not stop the monitor. On a server everything is read from `/proc`, `/sys` and the SFTP extension `statvfs@openssh.com`, without commands, root or a new login; a server without the extension shows no page. On Windows there is a card for every drive letter. A disk temperature is shown where the kernel gives it to an ordinary user.
 - **The bar under the terminal can be arranged** (the gear on the bar): what it shows, in which order and in which form; the disks are items of it too. What does not fit goes behind “…”, the fullest disks stay longest. The small charts now stand next to their numbers. The choice is kept when 1.10.0 is started on the same data.
