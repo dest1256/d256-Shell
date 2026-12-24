@@ -496,9 +496,40 @@ pub static DEFS: &[Def] = &[
             Kind::StrListMap {
                 max_items: 200,
                 max_list: 60,
+                max_len: 100,
             },
             Dv::Empty,
             "Monitor column: indicators",
+            Section::Monitor,
+        )
+    },
+    Def {
+        export: false,
+        visible: false,
+        ..row(
+            "monitor_order",
+            Kind::StrListMap {
+                max_items: 200,
+                max_list: 500,
+                max_len: 300,
+            },
+            Dv::Empty,
+            "Monitor column: order",
+            Section::Monitor,
+        )
+    },
+    Def {
+        export: false,
+        visible: false,
+        ..row(
+            "monitor_side_order",
+            Kind::StrListMap {
+                max_items: 200,
+                max_list: 500,
+                max_len: 300,
+            },
+            Dv::Empty,
+            "Monitor list: order",
             Section::Monitor,
         )
     },

@@ -1,15 +1,15 @@
 # Maintainer: dest1256
 # Installs the prebuilt d256 Shell binary (built on Ubuntu 22.04: needs only glibc >= 2.34 and WebKitGTK 4.1).
-# Put this file next to d256shell-@VER@-linux-x86_64.tar.gz, desktop file and LICENSE, then: makepkg -si
+# Put this file next to d256shell-@VER@-linux-@ARCH@.tar.gz, desktop file and LICENSE, then: @MAKEPKG@
 pkgname=d256shell
 pkgver=@VER@
 pkgrel=1
 pkgdesc="Portable SSH client: terminal, SFTP explorer and editor"
-arch=('x86_64')
+arch=('@ARCH@')
 url="https://github.com/dest1256"
 license=('GPL-3.0-only')
 depends=('webkit2gtk-4.1' 'gtk3' 'openssh')
-source=("d256shell-$pkgver-linux-x86_64.tar.gz" "d256shell.desktop" "LICENSE")
+source=("d256shell-$pkgver-linux-@ARCH@.tar.gz" "d256shell.desktop" "LICENSE")
 sha256sums=('@SUM@' 'SKIP' 'SKIP')
 options=('!strip')
 

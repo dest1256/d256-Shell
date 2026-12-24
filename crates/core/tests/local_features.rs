@@ -1,14 +1,14 @@
 //! Local features through `Service::call` (the API the UI uses): notes in the vault, scripts (own files and links),
 //! local shells, icons. No SSH server is needed.
 mod common;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use base64ct::{Base64, Encoding};
 use common::tmp;
 use d256shell_core::paths;
 use d256shell_core::service::Service;
 use d256shell_core::vault::KdfParams;
 use serde_json::{json, Value};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::{Duration, Instant};
 
 const KDF: KdfParams = KdfParams {
@@ -30,7 +30,7 @@ fn call(svc: &Service, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {}", e.message))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn read_until(svc: &Service, term: &str, needle: &str) -> String {
     let t = Instant::now();
     let mut all = String::new();
@@ -740,4 +740,47 @@ fn local_monitor_samples_have_the_server_shape_plus_gpu_temperature_and_processe
         0
     );
     std::env::remove_var("D256SHELL_NVIDIA_SMI");
+}
+
+/// Run by the CI of Windows (x64 and ARM64): a local shell in ConPTY and the monitor of this computer.
+#[cfg(windows)]
+#[test]
+fn windows_runs_a_local_shell_and_samples_this_computer() {
+    let (svc, _root) = service("win-local");
+    let p = call(&svc, "shell_profiles", json!({}));
+    let cmd = p["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["kind"] == "cmd")
+        .unwrap_or_else(|| panic!("no cmd.exe profile: {p}"));
+    let t = call(
+        &svc,
+        "local_term_open",
+        json!({"profile_id": cmd["id"], "cols": 100, "rows": 30}),
+    );
+    let term = t["term_id"].as_str().unwrap().to_string();
+    let send = |text: &[u8]| {
+        let data = Base64::encode_string(text);
+        call(
+            &svc,
+            "term_write",
+            json!({"term_id": term, "data_b64": data}),
+        );
+    };
+    send(b"\x1b[1;1R"); // the answer to the question of ConPTY about the cursor
+    send(b"echo local-^42\r");
+    read_until(&svc, &term, "local-42");
+    call(&svc, "term_close", json!({"term_id": term}));
+
+    let first = call(&svc, "local_monitor_sample", json!({"info": true}));
+    assert!(!first["cores"].as_array().unwrap().is_empty(), "{first}");
+    assert!(first["mem"]["total"].as_u64().unwrap() > 0, "{first}");
+    std::thread::sleep(Duration::from_millis(1100));
+    let second = call(&svc, "local_monitor_sample", json!({}));
+    assert!(
+        second["cpu"][1].as_u64() > first["cpu"][1].as_u64(),
+        "{second}"
+    );
+    assert!(second["disks"].is_array() && second["ifaces"].is_array());
 }

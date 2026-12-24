@@ -153,6 +153,8 @@ export interface Settings {
   tabs_position: string;
   check_updates: boolean;
   monitor_cols: Record<string, string[]>;
+  monitor_order: Record<string, string[]>;
+  monitor_side_order: Record<string, string[]>;
   monitor_col_target: string;
   confirm_restart: boolean;
   sftp_log: boolean;
@@ -252,6 +254,9 @@ export const onNotices = (f: (n: Notice[]) => void): void => {
   noticeHandler = f;
 };
 
+/** What the running copy is: "windows" / "linux", "x86_64" / "aarch64", the kind of package. */
+export interface BuildTarget { os: string; arch: string; package: string }
+
 async function call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
   const r = await callRaw<T>(method, params);
   const n = (r as { notices?: Notice[] } | null)?.notices;
@@ -339,6 +344,7 @@ export const api = {
   dirsizePoll: (id: number) => call<{ folders: DirSize[]; finished: boolean }>('dirsize_poll', { id }),
   dirsizeCancel: (id: number) => call<unknown>('dirsize_cancel', { id }),
   localDiskSpace: () => call<{ disks: Card[] | null }>('local_disk_space'),
+  buildTarget: () => call<BuildTarget>('build_target'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),
   shellProfiles: () => call<{ profiles: ShellProfile[]; startup: string }>('shell_profiles'),
   localOpen: (profile_id: string, cols: number, rows: number) => call<{ term_id: string }>('local_term_open', { profile_id, cols, rows }),

@@ -10,6 +10,13 @@ test.afterEach(async () => bridge?.stop());
 const current = JSON.parse(readFileSync(join(__dirname, '..', '..', 'ui', 'package.json'), 'utf8')).version as string;
 const GH = 'https://api.github.com/repos/dest1256/d256-Shell/releases/latest';
 
+/** The files a release has: x64 and ARM64, Windows and Linux. */
+function assets(tag: string) {
+  const v = tag.replace(/^v/, '');
+  const names = ['d256Shell.zip', 'd256Shell-arm64.zip', `d256shell_${v}_amd64.deb`, `d256shell_${v}_arm64.deb`, `d256shell-${v}-linux-x86_64.tar.gz`, `d256shell-${v}-linux-aarch64.tar.gz`, 'PKGBUILD', 'PKGBUILD-aarch64'];
+  return names.map((name) => ({ name, browser_download_url: `https://github.com/dest1256/d256-Shell/releases/download/${tag}/${name}` }));
+}
+
 /** Pretend to be GitHub: `tag` is the latest release; null = the network is down. Returns the request counter. */
 async function mockGithub(page: Page, tag: string | null): Promise<{ n: number }> {
   const hits = { n: 0 };
@@ -20,7 +27,7 @@ async function mockGithub(page: Page, tag: string | null): Promise<{ n: number }
       status: 200,
       contentType: 'application/json',
       headers: { 'access-control-allow-origin': '*' },
-      body: JSON.stringify({ tag_name: tag, html_url: `https://github.com/dest1256/d256-Shell/releases/tag/${tag}` }),
+      body: JSON.stringify({ tag_name: tag, html_url: `https://github.com/dest1256/d256-Shell/releases/tag/${tag}`, assets: assets(tag) }),
     });
   });
   return hits;
@@ -91,4 +98,37 @@ test('updates: no network is not an error at start; "Check now" explains; switch
   await expect(page.getByTestId('rail-sessions')).toBeVisible();
   await page.waitForTimeout(1000);
   expect(hits.n).toBe(before);
+});
+
+test('updates: the file offered is the one of this system and processor', async ({ page }) => {
+  await mockGithub(page, 'v99.0.0');
+  bridge = await startBridge();
+  let target: Record<string, string> | null = null; // null: what the bridge really is
+  await page.route(`${bridge.url}/rpc`, async (route) => {
+    if (target && route.request().postData()?.includes('"build_target"')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, result: target }) });
+    return route.continue();
+  });
+  await page.goto(bridge.url);
+  await createVault(page);
+  const banner = page.getByTestId('update-banner');
+  // the test machine: an x86_64 Linux copy that is not installed under /usr
+  await expect(banner.getByTestId('update-download')).toHaveText('Download d256shell-99.0.0-linux-x86_64.tar.gz');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  const cases: [string, string, string, string][] = [
+    ['windows', 'aarch64', 'zip', 'd256Shell-arm64.zip'],
+    ['windows', 'x86_64', 'zip', 'd256Shell.zip'],
+    ['linux', 'aarch64', 'deb', 'd256shell_99.0.0_arm64.deb'],
+    ['linux', 'aarch64', 'tar.gz', 'd256shell-99.0.0-linux-aarch64.tar.gz'],
+    ['linux', 'aarch64', 'pkgbuild', 'PKGBUILD-aarch64'],
+  ];
+  for (const [os, arch, pkg, name] of cases) {
+    target = { os, arch, package: pkg };
+    await page.getByTestId('update-check').click();
+    await expect(page.getByTestId('update-file')).toHaveText(`Download ${name}`);
+  }
+  // another processor: only the page of the release
+  target = { os: 'linux', arch: 'riscv64', package: 'deb' };
+  await page.getByTestId('update-check').click();
+  await expect(page.getByTestId('update-open')).toBeVisible();
+  await expect(page.getByTestId('update-file')).toHaveCount(0);
 });

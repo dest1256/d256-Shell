@@ -1295,6 +1295,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         icon('download', 12),
         ' ' + t('Update {0} is available', r.latest) + ' ',
         h('button', { class: 'link', 'data-testid': 'update-release', onclick: () => void openRelease(r.url) }, t('Release page')),
+        ...(r.file ? [h('button', { class: 'link', 'data-testid': 'update-download', title: r.file.name, onclick: () => void openRelease(r.file!.url) }, t('Download {0}', r.file.name))] : []),
         h('button', { class: 'icon-btn', title: t('Hide'), 'aria-label': t('Hide'), 'data-testid': 'update-hide', onclick: () => (dismissUpdate(r.latest), (statusUpdate.style.display = 'none')) }, icon('close', 10)),
       );
     });

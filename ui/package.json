@@ -1,7 +1,7 @@
 {
   "name": "d256shell-ui",
   "private": true,
-  "version": "1.10.3",
+  "version": "1.10.4",
   "author": "dest1256",
   "license": "GPL-3.0-only",
   "type": "module",

@@ -1089,5 +1089,10 @@ const catalog: Record<string, string> = {
   "Source code": "源代码",
   "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you may redistribute it under the terms of its license.": "本程序不提供任何担保。它是自由软件：您可以按照其许可证条款再分发。",
   "License text": "许可证全文",
+  "Drag to reorder (or Alt+↑ / Alt+↓). With Shift the whole video card or all disks move.": "拖动可调整顺序（或 Alt+↑ / Alt+↓）。按住 Shift 移动整块显卡或全部磁盘。",
+  "Default order": "默认顺序",
+  "Download {0}": "下载 {0}",
+  "Monitor column: order": "监视器栏：顺序",
+  "Monitor list: order": "监视器列表：顺序",
 };
 export default catalog;

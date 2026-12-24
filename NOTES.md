@@ -283,3 +283,8 @@ Author: dest1256.
 - The license changed from MIT to GPL-3.0-only with additional terms under section 7 (7b attribution, 7c modified versions, 7e name and icon), see `LICENSE` and `NOTICE`. Versions up to and including 1.10.2 were published under MIT (`LICENSES/MIT-old.txt`). Before the change the history was checked: every commit is by dest1256, no pull requests.
 - `LICENSE` is the unchanged text from https://ftp.gnu.org/gnu/Licenses/gpl-3.0.txt. `THIRD-PARTY.txt` in the builds is `ui/src/licenses.txt` (`scripts/gen-licenses.mjs`; texts that no package manager knows are in `packaging/third-party/`).
 - The WebView2 loader is linked statically from the binary `WebView2LoaderStatic.lib` of the Microsoft SDK (BSD-3-Clause, no source).
+
+## 1.10.4: order of the indicators, ARM64
+
+- Order: `monitor_order` (column) and `monitor_side_order` (list of the "Monitor" tab) in `settings.json`, a list of keys per target, apart from `monitor_cols` (what is ticked); empty = default. Merge of saved and present keys: `ui/src/reorder.ts`. A Windows disk is keyed by its number (the letters change). Dragging uses pointer events: by the comment in `explorer.ts` the HTML5 drag does not work while Tauri's file drop is on, so the dialog of the bottom bar and the own groups of the Networks page, which use it, need a check on Windows.
+- ARM64: `.github/workflows/arm64.yml`. The lock file of `ui/` lists only the x86_64 native packages of TypeScript, rolldown and lightningcss; the ARM64 ones are added at the same versions. Windows ARM64 needs clang-cl (aws-lc-sys). Linux packages are built in the Ubuntu 22.04 image (same glibc floor as x86_64). `ci-test` in the compose file runs the core, integration and terminal tests on the machine's own processor.

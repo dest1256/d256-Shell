@@ -57,6 +57,19 @@ services:
     ports: ["127.0.0.1:2224:22"]
     volumes: ["sshlogs:/var/log/sshtest"]
 
+  # The tests of the core on the machine's own processor (the ARM64 runner of CI), without the tools of `dev`:
+  #   docker compose --profile ci-test run --rm ci-test
+  ci-test:
+    profiles: ["ci-test"]
+    image: rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8
+    command: bash /workspaces/shellport/scripts/ci/linux-core-tests.sh
+    init: true
+    volumes:
+      - ..:/workspaces/shellport
+      - sshlogs:/sshlogs:ro
+      - testkeys:/testkeys:ro
+    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner, sshd-sftponly]
+
   # Linux build (Ubuntu 22.04 base): docker compose run --rm linux bash scripts/build-linux.sh
   linux:
     profiles: ["linux"]

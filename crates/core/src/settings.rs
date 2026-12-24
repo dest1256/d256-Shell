@@ -73,6 +73,11 @@ pub struct Settings {
     pub monitor_cols: std::collections::BTreeMap<String, Vec<String>>,
     /// Monitor column: which target it shows, "auto" = the one the tab is connected to, or a target key.
     pub monitor_col_target: String,
+    /// The order the user gave the indicators of a target (its monitor column); empty = the default order. It knows
+    /// more than is ticked and keeps the places of devices that are not there now.
+    pub monitor_order: std::collections::BTreeMap<String, Vec<String>>,
+    /// The same for the list on the left of the "Monitor" tab.
+    pub monitor_side_order: std::collections::BTreeMap<String, Vec<String>>,
     /// Ask before a running tab is restarted (the programs in it are stopped).
     pub confirm_restart: bool,
     /// The SFTP manager tab: the status log, the folder trees and the function key bar are shown.
@@ -131,6 +136,8 @@ impl Default for Settings {
             check_updates: true,
             monitor_cols: Default::default(),
             monitor_col_target: "auto".into(),
+            monitor_order: Default::default(),
+            monitor_side_order: Default::default(),
             confirm_restart: true,
             sftp_log: true,
             sftp_trees: true,
@@ -180,6 +187,17 @@ impl Settings {
         for v in self.monitor_cols.values_mut() {
             v.retain(|x| !x.is_empty() && x.len() <= 100);
             v.truncate(60);
+        }
+        for map in [&mut self.monitor_order, &mut self.monitor_side_order] {
+            map.retain(|k, _| !k.is_empty() && k.len() <= 200);
+            let extra: Vec<String> = map.keys().skip(200).cloned().collect();
+            for k in extra {
+                map.remove(&k);
+            }
+            for v in map.values_mut() {
+                v.retain(|x| !x.is_empty() && x.len() <= 300);
+                v.truncate(500);
+            }
         }
         self.monitor_col_target = self.monitor_col_target.chars().take(200).collect();
         self.app_theme = self.app_theme.chars().take(64).collect();
@@ -493,6 +511,30 @@ mod language_tests {
         }
         .sanitized();
         assert_eq!(s.language, "auto");
+    }
+
+    fn tempfile_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!("d256-settings-{name}-{}.json", std::process::id()))
+    }
+
+    #[test]
+    fn the_order_of_the_monitor_is_kept_per_target_and_limited() {
+        let dir = tempfile_path("order");
+        let mut s = Settings::default();
+        assert!(s.monitor_order.is_empty() && s.monitor_side_order.is_empty());
+        s.monitor_order
+            .insert("local".into(), vec!["net".into(), "cpu".into()]);
+        s.monitor_side_order
+            .insert("server:1".into(), vec!["mem".into(), String::new()]);
+        s.monitor_side_order
+            .insert(String::new(), vec!["cpu".into()]);
+        let s = s.sanitized();
+        assert!(!s.monitor_side_order.contains_key(""));
+        assert_eq!(s.monitor_side_order["server:1"], vec!["mem"]);
+        s.save(&dir).unwrap();
+        let back = Settings::load(&dir);
+        assert_eq!(back.monitor_order["local"], vec!["net", "cpu"]);
+        let _ = std::fs::remove_file(&dir);
     }
 
     #[test]

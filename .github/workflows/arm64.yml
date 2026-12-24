@@ -1,0 +1,141 @@
+# ARM64 builds, made and tested on real ARM64 machines: Windows (d256Shell-arm64.zip) and Linux (.deb, .tar.gz,
+# PKGBUILD-aarch64). Runs on a push to the branch 1.10.4, by hand, and as a part of the release (release.yml).
+# Actions are pinned by commit SHA, permissions are minimal. The x64 builds are made elsewhere and are not touched.
+name: arm64
+
+on:
+  push:
+    branches: ['1.10.4']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: clang (the crypto library of the SSH client needs it on ARM64)
+        shell: pwsh
+        run: |
+          $llvm = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path "$llvm\clang-cl.exe") -and -not (Get-Command clang-cl -ErrorAction SilentlyContinue)) { throw 'clang-cl was not found on the runner' }
+          Add-Content $env:GITHUB_PATH $llvm
+          rustc -vV
+
+      - name: Frontend
+        shell: bash
+        working-directory: ui
+        run: |
+          npm ci
+          # the lock file lists the Linux x64 native packages only: the same versions for Windows ARM64 (official packages)
+          npm install --no-save --ignore-scripts --no-audit @typescript/typescript-win32-arm64@7.0.2 @rolldown/binding-win32-arm64-msvc@1.2.15 lightningcss-win32-arm64-msvc@1.33.0
+          npm run build
+          test -f dist/index.html
+
+      - name: Lint
+        shell: bash
+        run: cargo clippy --locked -p d256shell-core -p d256shell-devbridge --all-targets -- -D warnings
+
+      - name: Unit tests of the core
+        shell: bash
+        run: cargo test --locked --no-fail-fast -p d256shell-core --lib
+
+      - name: Local shell (ConPTY) and the monitor of this computer
+        shell: bash
+        run: cargo test --locked -p d256shell-core --test local_features windows_ -- --nocapture
+
+      - name: Test sshd (OpenSSH Server of the runner, throw-away user)
+        shell: powershell
+        run: ./scripts/ci/setup-win-sshd.ps1
+
+      - name: Terminal, files and monitor over SSH
+        shell: bash
+        run: cargo test --locked --no-fail-fast -p d256shell-devbridge --test windows_ssh -- --test-threads=1 --nocapture
+
+      - name: Build exe
+        shell: bash
+        run: |
+          cargo install --locked tauri-cli --version "^2"
+          cargo tauri build --no-bundle -- --locked
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $exe = 'target/release/d256shell.exe'
+          $b = [System.IO.File]::ReadAllBytes($exe)
+          $machine = [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 0x3C) + 4)
+          if ($machine -ne 0xAA64) { throw ('the exe is not ARM64: machine 0x{0:X4}' -f $machine) }
+          New-Item -ItemType Directory -Force dist/d256Shell/data | Out-Null
+          Copy-Item $exe dist/d256Shell/d256Shell.exe
+          Copy-Item LICENSE, NOTICE dist/d256Shell/
+          Copy-Item ui/src/licenses.txt dist/d256Shell/THIRD-PARTY.txt
+          Compress-Archive -Path dist/d256Shell -DestinationPath dist/d256Shell-arm64.zip
+          (Get-FileHash dist/d256Shell-arm64.zip -Algorithm SHA256).Hash.ToLower() + "  d256Shell-arm64.zip" | Out-File -Encoding ascii dist/SHA256SUMS-windows-arm64.txt
+
+      - name: The window of the built program
+        shell: pwsh
+        run: ./scripts/ci/smoke-window.ps1 -Exe dist/d256Shell/d256Shell.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-arm64
+          path: |
+            dist/d256Shell-arm64.zip
+            dist/SHA256SUMS-windows-arm64.txt
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-windows-arm64
+          path: ci-logs/
+          if-no-files-found: ignore
+
+  linux:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Built in the Ubuntu 22.04 image, as the x64 packages are on a 22.04 runner: the program then runs on 22.04 and newer.
+      - name: Packages (tar.gz, deb, PKGBUILD-aarch64)
+        run: |
+          docker build -q -t d256-linux-build -f .devcontainer/Dockerfile.linux .devcontainer
+          docker run --rm -u root -v "$PWD":/workspaces/shellport d256-linux-build bash scripts/build-linux.sh
+          sudo chown -R "$(id -u):$(id -g)" dist ui
+
+      - name: Tests of the core, terminal, monitor of this computer
+        run: |
+          docker volume create d256rust-cargo >/dev/null   # named in the compose file, only the dev container uses it
+          docker compose -f .devcontainer/docker-compose.yml --profile ci-test run --rm --build ci-test
+
+      - name: Install the package and open the window (Ubuntu 22.04 and 24.04)
+        run: |
+          mkdir -p e2e/screenshots && chmod 777 e2e/screenshots
+          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2204
+          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2404
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-arm64
+          path: |
+            dist/linux/*.tar.gz
+            dist/linux/*.deb
+            dist/linux/PKGBUILD-aarch64
+            dist/linux/SHA256SUMS-linux-arm64.txt
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-linux-arm64
+          path: e2e/screenshots/*.png
+          if-no-files-found: ignore

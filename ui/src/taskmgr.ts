@@ -2,9 +2,10 @@
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h, patch, setText } from './dom';
-import { getSettings, updateSettings } from './settings';
+import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
 import { countersDown, whyText } from './winsource';
+import { attachReorder, Grouping, keepFocus, mergeOrder, moveKeys } from './reorder';
 import { t, locale } from './i18n';
 import { countedText, factsOf, kindName, linkText, NET, netMenu, netsPage, NetStore, realName, stateName } from './nets';
 
@@ -475,6 +476,18 @@ function procsView(): View {
 
 // ------------------------------------------------------------------ the tab
 
+/** The disks, the networks and the video cards of the list move as groups; every one of them is also an item alone. */
+const SIDE_GROUPS: Grouping = {
+  group: (key) => {
+    if (key.startsWith('disk:') || key === 'none:disks') return 'disk';
+    if (key.startsWith('net:') || key === 'nets' || key === 'none:net') return 'net';
+    return key.startsWith('gpu:') ? 'gpu' : key;
+  },
+  unit: () => null,
+};
+/** A disk in the order: Windows names it by number and letters, and the letters come and go. */
+const orderKey = (key: string): string => key.replace(/^disk:(\d+) .*$/, 'disk:$1');
+
 export class MonitorDetail {
   readonly el: HTMLElement;
   private side = h('div', { class: 'tm-side', role: 'listbox', 'data-testid': 'md-side' });
@@ -485,14 +498,30 @@ export class MonitorDetail {
   private off: () => void;
   private raf = 0;
   private nets: NetStore;
+  /** The keys of what there is now, in the default order. */
+  private have: string[] = [];
+  private resetOrder = h('button', { class: 'tool-sm tm-order-reset', type: 'button', 'data-testid': 'md-order-reset', onclick: () => this.saveOrder(undefined) }, t('Default order'));
 
   constructor(private src: MonitorSource) {
-    this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left' }, this.side, this.rateBox()), this.main);
+    this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left' }, this.side, this.resetOrder, this.rateBox()), this.main);
     this.nets = NetStore.of(src.target);
     const offSrc = src.subscribe(() => this.schedule());
     const offNets = this.nets.subscribe(() => this.schedule());
     this.off = () => (offSrc(), offNets());
     void this.nets.load();
+    this.resetOrder.hidden = true;
+    attachReorder({
+      root: this.side,
+      scroller: this.side,
+      // the page "Networks" stands for all of them
+      moving: (key, shift) => (shift || key === 'nets' ? this.order().filter((k) => SIDE_GROUPS.group(k) === SIDE_GROUPS.group(key)) : [key]),
+      move: (keys, target, after) => this.saveOrder(moveKeys(this.order(), keys, target, after)),
+      place: (key) => this.order().indexOf(key),
+    });
+    this.off = ((off) => {
+      const offSettings = onSettings(() => this.schedule());
+      return () => (off(), offSettings());
+    })(this.off);
     this.side.addEventListener('contextmenu', (e) => {
       const name = (e.target as Element).closest<HTMLElement>('[data-net]')?.dataset.net;
       const n = this.src.last && factsOf(this.src.last).find((x) => x.name === name);
@@ -614,6 +643,17 @@ export class MonitorDetail {
     return out;
   }
 
+  private order(): string[] {
+    return mergeOrder(getSettings().monitor_side_order[this.src.target], this.have, SIDE_GROUPS);
+  }
+
+  private saveOrder(order: string[] | undefined): void {
+    const all = { ...getSettings().monitor_side_order };
+    if (order) all[this.src.target] = order;
+    else delete all[this.src.target];
+    void updateOrder({ monitor_side_order: all });
+  }
+
   private viewFor(key: Key): View {
     if (key === 'nets') {
       const page = netsPage(
@@ -653,24 +693,35 @@ export class MonitorDetail {
       return;
     }
     const iv = this.src.intervalSec;
-    const items = this.items(s, this.src.history, iv, this.src.info);
+    let items = this.items(s, this.src.history, iv, this.src.info);
+    // the user's order; "Hidden: N" stays under the last network
+    const hidden = items.find((x) => x.key === 'hidden');
+    this.have = items.filter((x) => x.key !== 'hidden').map((x) => orderKey(x.key));
+    const order = this.order();
+    items = items.filter((x) => x.key !== 'hidden').sort((a, b) => order.indexOf(orderKey(a.key)) - order.indexOf(orderKey(b.key)));
+    if (hidden) {
+      let at = items.length;
+      while (at > 0 && SIDE_GROUPS.group(items[at - 1].key) !== 'net') at--;
+      items.splice(at || items.length, 0, hidden);
+    }
+    this.resetOrder.hidden = !getSettings().monitor_side_order[this.src.target];
     // an adapter that is hidden from the list can still be looked at (opened from the page "Networks")
     if (!items.some((x) => x.key === this.selected) && !(this.selected.startsWith('net:') && factsOf(s).some((n) => `net:${n.name}` === this.selected))) this.selected = 'cpu';
 
     // left: the list of resources, each with a small live graph; updated in place, so that it stays scrolled
-    patch(
+    keepFocus(this.side, () => patch(
       this.side,
       items.map((it) =>
         it.key === 'hidden'
-          ? h('button', { class: 'tm-item x-hidden', 'data-testid': 'md-item-hidden', onclick: () => ((this.selected = 'nets'), this.schedule()) }, it.title)
+          ? h('button', { class: 'tm-item x-hidden', 'data-key': 'hidden', 'data-testid': 'md-item-hidden', onclick: () => ((this.selected = 'nets'), this.schedule()) }, it.title)
           : h(
               'button',
-              { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, 'data-net': it.net, onclick: () => ((this.selected = it.key), this.schedule()) },
+              { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, 'data-net': it.net, 'data-key': it.key, 'data-order': orderKey(it.key), 'data-label': it.title, onclick: () => ((this.selected = it.key), this.schedule()) },
               h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }),
               h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub), it.sub2 !== undefined ? h('div', { class: 'tm-sub' }, it.sub2) : null),
             ),
       ),
-    );
+    ));
     const { n } = windowOf(this.src.history, iv);
     items.forEach((it, i) => {
       if (it.key === 'hidden') return;

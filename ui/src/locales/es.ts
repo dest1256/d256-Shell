@@ -1089,5 +1089,10 @@ const catalog: Record<string, string> = {
   "Source code": "Código fuente",
   "This program comes with ABSOLUTELY NO WARRANTY. It is free software: you may redistribute it under the terms of its license.": "Este programa se ofrece SIN NINGUNA GARANTÍA. Es software libre: puede redistribuirlo según los términos de su licencia.",
   "License text": "Texto de la licencia",
+  "Drag to reorder (or Alt+↑ / Alt+↓). With Shift the whole video card or all disks move.": "Arrastre para reordenar (o Alt+↑ / Alt+↓). Con Shift se mueve toda la tarjeta de vídeo o todos los discos.",
+  "Default order": "Orden predeterminado",
+  "Download {0}": "Descargar {0}",
+  "Monitor column: order": "Columna del monitor: orden",
+  "Monitor list: order": "Lista del monitor: orden",
 };
 export default catalog;

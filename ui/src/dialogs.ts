@@ -329,7 +329,7 @@ export async function settingsDialog(): Promise<void> {
     clear(updMsg);
     if (r.state === 'current') updMsg.textContent = t('You have the latest version ({0}).', r.latest);
     else if (r.state === 'error') updMsg.textContent = t('Could not check for updates: {0}', r.message);
-    else updMsg.append(t('Version {0} is available.', r.latest) + ' ', h('button', { type: 'button', class: 'link', 'data-testid': 'update-open', onclick: () => void openRelease(r.url) }, t('Release page')));
+    else updMsg.append(t('Version {0} is available.', r.latest) + ' ', h('button', { type: 'button', class: 'link', 'data-testid': 'update-open', onclick: () => void openRelease(r.url) }, t('Release page')), r.file ? h('button', { type: 'button', class: 'link', 'data-testid': 'update-file', onclick: () => void openRelease(r.file!.url) }, t('Download {0}', r.file.name)) : '');
   } }, t('Check now'));
   const startClean = h('input', { type: 'radio', name: 'set-start', id: 'set-start-clean', 'data-testid': 'set-start-clean' }) as HTMLInputElement;
   const startRemember = h('input', { type: 'radio', name: 'set-start', id: 'set-start-remember', 'data-testid': 'set-start-remember' }) as HTMLInputElement;

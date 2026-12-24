@@ -188,6 +188,8 @@ pub enum Kind {
         max_items: usize,
         /// Most items of a list.
         max_list: usize,
+        /// Longest item, bytes.
+        max_len: usize,
     },
 }
 
@@ -334,6 +336,7 @@ impl Def {
             Kind::StrListMap {
                 max_items,
                 max_list,
+                max_len,
             } => {
                 let mut out = Map::new();
                 for (k, val) in v.as_object()? {
@@ -345,7 +348,7 @@ impl Def {
                         .into_iter()
                         .flatten()
                         .filter_map(Value::as_str)
-                        .filter(|x| !x.is_empty() && x.len() <= 100)
+                        .filter(|x| !x.is_empty() && x.len() <= max_len)
                         .map(str::to_owned)
                         .collect();
                     items.truncate(max_list);

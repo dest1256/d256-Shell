@@ -75,8 +75,12 @@ jobs:
             dist/linux/LICENSE
             dist/linux/SHA256SUMS.txt
 
+  # ARM64: built and tested on ARM64 machines, see arm64.yml
+  arm64:
+    uses: ./.github/workflows/arm64.yml
+
   release:
-    needs: [windows, linux]
+    needs: [windows, linux, arm64]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -86,6 +90,7 @@ jobs:
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           path: out
+          pattern: "{windows,linux,windows-arm64,linux-arm64}"
           merge-multiple: true
       - name: Create the release, or add the files to the one that exists
         env:

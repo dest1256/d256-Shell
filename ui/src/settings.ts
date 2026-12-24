@@ -32,7 +32,7 @@ const DEFAULTS: Settings = {
   icons: {},
   tabs_position: 'top',
   check_updates: true,
-  monitor_cols: {},
+  monitor_cols: {}, monitor_order: {}, monitor_side_order: {},
   monitor_col_target: 'auto',
   confirm_restart: true,
   sftp_log: true,
@@ -68,6 +68,18 @@ export async function updateSettings(patch: Partial<Settings>): Promise<Settings
   current = { ...DEFAULTS, ...(await api.setSettings(patch)) };
   subs.forEach((f) => f(current));
   return current;
+}
+
+let orderSaves = 0;
+/** The order of the indicators: taken at once, so that a key pressed again moves on from the new place. */
+export async function updateOrder(patch: Partial<Pick<Settings, 'monitor_cols' | 'monitor_order' | 'monitor_side_order'>>): Promise<void> {
+  current = { ...current, ...patch };
+  subs.forEach((f) => f(current));
+  const mine = ++orderSaves;
+  const saved = await api.setSettings(patch);
+  if (mine !== orderSaves) return;
+  current = { ...DEFAULTS, ...saved };
+  subs.forEach((f) => f(current));
 }
 
 /** Re-read the settings after another copy of the program changed the file; subscribers apply them. */

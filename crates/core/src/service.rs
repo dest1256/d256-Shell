@@ -633,6 +633,7 @@ impl Service {
             "engines_for" => Ok(self.engines_json(params.get("server_id").and_then(Value::as_str))),
             "shell_profiles" => Ok(self.shell_profiles()),
             "archive_create" => self.archive_create(&params),
+            "build_target" => Ok(build_target()),
             "local_monitor_sample" => Ok(self.local_monitor_sample(&params)),
             "local_disk_space" => {
                 let v = self.localspace.lock().expect("lock").sample();
@@ -1147,6 +1148,24 @@ impl Service {
             .ok_or_else(|| ApiError::new("locked", "The vault is locked."))?;
         f(v).map_err(ApiError::from)
     }
+}
+
+/// What this copy of the program is, so that the update check offers the file for it: the system, the processor of the
+/// build and the kind of package ("zip", "deb", "tar.gz", "pkgbuild"; "" when it cannot be told).
+fn build_target() -> Value {
+    let exe = std::env::current_exe().unwrap_or_default();
+    let package = if cfg!(windows) {
+        "zip"
+    } else if !exe.starts_with("/usr") {
+        "tar.gz"
+    } else if std::path::Path::new("/etc/debian_version").exists() {
+        "deb"
+    } else if std::path::Path::new("/etc/arch-release").exists() {
+        "pkgbuild"
+    } else {
+        ""
+    };
+    json!({ "os": std::env::consts::OS, "arch": std::env::consts::ARCH, "package": package })
 }
 
 #[cfg(test)]

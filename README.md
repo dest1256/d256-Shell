@@ -110,21 +110,34 @@ A **Networks** page lists every network of the machine with its state, addresses
 
 Prebuilt packages are available on the [Releases](../../releases) page.
 
-### Windows 10 / 11 (x64)
+### Which file to choose
 
-1. Extract `d256Shell.zip` into any folder you have write access to.
+Take the processor of your computer first: **x64** (Intel and AMD, almost every PC) or **ARM64** (Snapdragon laptops, Raspberry Pi 4/5 with a 64-bit system, ARM servers). Windows says it in Settings → System → About (“System type”), Linux with `uname -m` (`x86_64` is x64, `aarch64` is ARM64).
+
+| System | x64 | ARM64 |
+|---|---|---|
+| Windows 10 / 11 | `d256Shell.zip` | `d256Shell-arm64.zip` (Windows 11) |
+| Ubuntu / Debian | `d256shell_1.10.4_amd64.deb` | `d256shell_1.10.4_arm64.deb` |
+| Arch | `PKGBUILD` | `PKGBUILD-aarch64` |
+| Any Linux, portable | `d256shell-1.10.4-linux-x86_64.tar.gz` | `d256shell-1.10.4-linux-aarch64.tar.gz` |
+
+The update check offers the file that matches the copy you run.
+
+### Windows 10 / 11
+
+1. Extract `d256Shell.zip` (ARM64: `d256Shell-arm64.zip`) into any folder you have write access to.
 2. Run `d256Shell.exe`. Requires WebView2 (included in Windows 11). The OpenSSH client of Windows (Settings → Optional features) is used for the terminal when installed; without it the built-in client is used.
-3. Verify the SHA-256 against `SHA256SUMS-windows.txt`.
+3. Verify the SHA-256 against `SHA256SUMS-windows.txt` (ARM64: `SHA256SUMS-windows-arm64.txt`; Linux: `SHA256SUMS.txt`, ARM64 `SHA256SUMS-linux-arm64.txt`).
 
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.10.3_amd64.deb
+sudo apt install ./d256shell_1.10.4_amd64.deb   # ARM64: _arm64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.10.3-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run:
+Put `PKGBUILD`, `d256shell-1.10.4-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
 
 ```bash
 makepkg -si
@@ -133,7 +146,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.10.3-linux-x86_64.tar.gz && ./d256shell/d256shell
+tar xzf d256shell-1.10.4-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.
