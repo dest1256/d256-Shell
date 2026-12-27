@@ -235,6 +235,8 @@ export interface TermOpened {
   ssh_version: string;
   /** Which client runs the terminal. */
   engine?: 'openssh' | 'builtin';
+  /** This ssh may stay silent here (Windows, through a jump host): say what to do when nothing comes. */
+  silence_hint?: boolean;
 }
 
 export interface Status {

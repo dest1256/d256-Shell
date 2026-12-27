@@ -5,4 +5,8 @@ ignore = [
   # d256 Shell never performs RSA private-key operations (password login only; host keys are only
   # verified with the server's PUBLIC key). No fixed release exists. Comes in via russh -> ssh-key.
   "RUSTSEC-2023-0071",
+  # zbus < 6.9.0: a D-Bus message with an unknown header field can cut the program off from D-Bus (a denial of service by
+  # a local program, medium). Linux only; comes in via tauri-plugin-opener, and no compatible update exists. Remove this
+  # line as soon as zbus >= 6.9.0 is in Cargo.lock (see SECURITY.md and RELEASING.md).
+  "RUSTSEC-2026-0724",
 ]

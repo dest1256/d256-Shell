@@ -1101,5 +1101,7 @@ const catalog: Record<string, string> = {
   "By traffic": "Por tráfego",
   "Reset order": "Redefinir ordem",
   "Drag to reorder (or Alt+↑ / Alt+↓).": "Arraste para reordenar (ou Alt+↑ / Alt+↓).",
+  "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH.": "Automático: no Windows, o terminal através de um host de salto usa o cliente integrado, pois o OpenSSH do sistema pode ficar sem responder. O encaminhamento de portas e outros argumentos do OpenSSH deste servidor só funcionam com o OpenSSH do sistema.",
+  "No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.": "Sem resposta do ssh há 20 segundos: nem saída nem pergunta. Através de um host de salto, o OpenSSH do sistema no Windows pode ficar sem responder. Escolha “Integrado” ou “Automático” como mecanismo do terminal deste servidor e abra o terminal novamente.",
 };
 export default catalog;

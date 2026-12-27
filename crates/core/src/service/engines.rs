@@ -19,6 +19,11 @@ pub(super) struct Plan {
     pub extra_error: Option<String>,
     /// The system ssh that takes over the files and the monitor when the built-in client cannot agree with the server.
     pub fallback: Option<(PathBuf, ssh::SshVersion)>,
+    /// The connection goes through jump hosts.
+    pub jumps: bool,
+    /// The terminal is built-in only because of [`jump_terminal_is_builtin`]: the system ssh still takes it when the
+    /// built-in client could not agree with the server.
+    pub jump_rule: bool,
 }
 
 impl Plan {
@@ -74,14 +79,34 @@ pub(super) fn resolve(
     }
 }
 
+/// Windows: `ssh.exe` on ConPTY through a jump host was seen to show nothing at all (Windows 11 and Server 2025), so
+/// Automatic takes the built-in terminal there. A terminal engine named by the user is left alone.
+fn jump_terminal_is_builtin(want: &str, windows: bool, jumps: bool) -> bool {
+    windows && jumps && want == "auto"
+}
+
 impl Service {
-    pub(super) fn plan_engines(&self, server_id: Option<&str>) -> Plan {
+    /// `server_extra`: the additional arguments of this connection (its jump hosts are among them).
+    pub(super) fn plan_engines(&self, server_id: Option<&str>, server_extra: &str) -> Plan {
         let ssh = self.resolve_ssh();
         let hinted = server_id.is_some_and(|id| self.asks_for_code(id));
         let shared_login = self.multiplex_dir().is_some();
         let want = |k: &str| self.engine_for(k, server_id);
         let (w_files, w_mon) = (want("sftp_engine"), want("monitor_engine"));
-        let (terminal, n1) = resolve(&want("terminal_engine"), true, &ssh, false, shared_login);
+        let extra = self.global_ssh_args();
+        let all_args = format!("{} {server_extra}", extra.as_deref().unwrap_or("").trim());
+        let jumps = crate::terminal::args::jump_hops(all_args.trim()).is_ok_and(|h| !h.is_empty());
+        let w_term = want("terminal_engine");
+        let (mut terminal, mut n1) = resolve(&w_term, true, &ssh, false, shared_login);
+        let jump_rule =
+            terminal == Engine::OpenSsh && jump_terminal_is_builtin(&w_term, cfg!(windows), jumps);
+        if jump_rule {
+            terminal = Engine::Builtin;
+            n1 = Some(
+                "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH."
+                    .into(),
+            );
+        }
         let (mut files, n2) = resolve(&w_files, false, &ssh, hinted, shared_login);
         let (mut monitor, n3) = resolve(&w_mon, false, &ssh, hinted, shared_login);
         // Automatic never makes a second login: when a part needs the built-in client anyway, the files and the
@@ -94,11 +119,10 @@ impl Service {
                 monitor = Engine::Builtin;
             }
         }
-        let extra = self.global_ssh_args();
         // the fallback exists only while Automatic alone chose the built-in client and nothing needs it otherwise
         let fallback = match &ssh {
             Ok((p, v))
-                if terminal == Engine::OpenSsh
+                if (terminal == Engine::OpenSsh || jump_rule)
                     && w_files == "auto"
                     && w_mon == "auto"
                     && files == Engine::Builtin
@@ -121,6 +145,8 @@ impl Service {
             extra: extra.clone().unwrap_or_default(),
             extra_error: extra.err(),
             fallback,
+            jumps,
+            jump_rule,
         }
     }
 
@@ -240,7 +266,20 @@ impl Service {
 
     /// For tests and the Settings screen: what Automatic decides for a server.
     pub(super) fn engines_json(&self, server_id: Option<&str>) -> Value {
-        let p = self.plan_engines(server_id);
+        let server_extra = server_id
+            .and_then(|id| {
+                self.with_vault(|v| {
+                    Ok(v.data
+                        .servers
+                        .iter()
+                        .find(|s| s.id == id)
+                        .and_then(|s| s.ssh_extra_args.clone()))
+                })
+                .ok()
+                .flatten()
+            })
+            .unwrap_or_default();
+        let p = self.plan_engines(server_id, &server_extra);
         json!({
             "terminal": p.terminal.name(), "files": p.files.name(), "monitor": p.monitor.name(),
             "notes": p.notes,
@@ -308,6 +347,16 @@ mod tests {
                 raw: raw.into(),
             },
         ))
+    }
+
+    #[test]
+    fn automatic_takes_the_built_in_terminal_through_a_jump_host_on_windows_only() {
+        assert!(jump_terminal_is_builtin("auto", true, true));
+        // elsewhere, without a jump host, or with an engine the user named: nothing changes
+        assert!(!jump_terminal_is_builtin("auto", false, true));
+        assert!(!jump_terminal_is_builtin("auto", true, false));
+        assert!(!jump_terminal_is_builtin("openssh", true, true));
+        assert!(!jump_terminal_is_builtin("builtin", true, true));
     }
 
     #[test]

@@ -1829,6 +1829,25 @@ impl Hub {
             .and_then(|s| s.info.server_id.clone())
     }
 
+    /// The additional ssh arguments the session was opened with.
+    pub fn session_extra_args(&self, session_id: &str) -> String {
+        self.sessions
+            .lock()
+            .expect("lock")
+            .get(session_id)
+            .map(|s| s.info.extra_args.clone())
+            .unwrap_or_default()
+    }
+
+    /// Has the session a connection of the built-in client that is still open?
+    pub fn has_builtin_link(&self, session_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .expect("lock")
+            .get(session_id)
+            .is_some_and(|s| s.link.as_ref().is_some_and(|l| !l.is_closed()))
+    }
+
     pub fn term_session(&self, id: &str) -> Option<String> {
         self.term(id).ok().map(|t| t.ssh_session.clone())
     }

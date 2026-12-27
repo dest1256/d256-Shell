@@ -7,14 +7,17 @@ Then for every update:
    `bash scripts/bump-version.sh patch` (fixes) · `minor` (new features) · `major` (incompatible changes).
    The script changes the number everywhere and adds a heading to `CHANGELOG.md`.
 2. **Describe the changes** in `CHANGELOG.md` under the new heading (Added / Changed / Fixed).
-3. **Check and build** (in the dev container, from `.devcontainer`):
+3. **Review the ignored advisories** (`.cargo/audit.toml`, `deny.toml`). `RUSTSEC-2026-0724` (`zbus`, Linux): run
+   `cargo update` and see whether `zbus` is 6.9.0 or newer in `Cargo.lock`; if it is, remove the ID and its paragraph in `SECURITY.md`.
+   Do not commit the other updates of this run unless they are meant.
+4. **Check and build** (in the dev container, from `.devcontainer`):
    ```
    docker compose exec dev bash scripts/check-all.sh
    docker compose exec dev bash scripts/make-dist.sh
    docker compose --profile linux run --rm linux bash scripts/build-linux.sh
    ```
-4. **Prepare the GitHub folder:** `bash scripts/sync-github.sh` updates `github/` (sources, documents) and `github/releases/` (builds).
-5. **Commit and tag** (in the `github` folder, a new commit, never rewrite history, do not use `--amend`):
+5. **Prepare the GitHub folder:** `bash scripts/sync-github.sh` updates `github/` (sources, documents) and `github/releases/` (builds).
+6. **Commit and tag** (in the `github` folder, a new commit, never rewrite history, do not use `--amend`):
    ```
    cd github
    git add -A
@@ -22,7 +25,7 @@ Then for every update:
    git tag -a vX.Y.Z -m "d256 Shell X.Y.Z"
    git push origin main --tags
    ```
-6. **Create the release on GitHub:** repository → Releases → Draft a new release → Tag `vX.Y.Z` → Title `d256 Shell X.Y.Z` →
+7. **Create the release on GitHub:** repository → Releases → Draft a new release → Tag `vX.Y.Z` → Title `d256 Shell X.Y.Z` →
    description from `CHANGELOG.md` → attach **all** files from `github/releases/` → Publish release.
    (If `.github/workflows/release.yml` is enabled, GitHub Actions builds and attaches the packages for a `v*` tag.)
 

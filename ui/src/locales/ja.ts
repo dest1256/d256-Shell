@@ -1101,5 +1101,7 @@ const catalog: Record<string, string> = {
   "By traffic": "通信量順",
   "Reset order": "順序をリセット",
   "Drag to reorder (or Alt+↑ / Alt+↓).": "ドラッグして並べ替え（または Alt+↑ / Alt+↓）。",
+  "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH.": "自動：Windows では踏み台ホスト経由のターミナルは内蔵クライアントを使います。システムの OpenSSH は無応答になることがあります。このサーバーのポート転送やその他の OpenSSH 引数は、システムの OpenSSH でのみ有効です。",
+  "No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.": "ssh から 20 秒間応答がありません。出力も確認もありません。踏み台ホスト経由では Windows のシステム OpenSSH が無応答になることがあります。このサーバーのターミナルエンジンを「内蔵」か「自動」にして、ターミナルを開き直してください。",
 };
 export default catalog;

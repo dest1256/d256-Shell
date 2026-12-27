@@ -18,6 +18,13 @@ import { decimal, t } from './i18n';
 
 export type TermState = 'busy' | 'ok' | 'off';
 
+/** How long a terminal that may stay silent is waited for. */
+const SILENCE_MS = 20_000;
+/** The output without its complete escape sequences (ConPTY sends some at once); an unfinished one stays at the end. */
+const withoutEscapes = (s: string) => s.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[^[\]]/g, '');
+/** Is there anything to read before the unfinished sequence? */
+const readable = (s: string) => /[^\s\x00-\x1f\x7f]/.test(s.split('\x1b')[0]);
+
 export interface TerminalHooks {
   /** Esc after the session ended: close the tab. */
   onClose: () => void;
@@ -99,6 +106,8 @@ export class TerminalView {
   private startupTimer = 0;
   private startedAt = 0;
   private lastOutput = 0;
+  /** Runs while a terminal that may stay silent has shown nothing and asked nothing. */
+  private silenceTimer = 0;
   private typedByUser = false;
   /** The last line the user submitted (to tell a full-screen program before the server says anything). */
   private lastCmd = '';
@@ -275,12 +284,25 @@ export class TerminalView {
       this.armStartup();
       // askpass may ask questions (2FA code, a second password) while ssh logs in
       this.stopPrompts?.();
-      this.stopPrompts = this.local ? null : watchPrompts(r.term_id, { serverId: this.serverId, maxMs: 120_000 });
+      this.stopPrompts = this.local ? null : watchPrompts(r.term_id, { serverId: this.serverId, maxMs: 120_000, onAsk: () => this.heard() });
+      this.heard();
+      let start = '';
+      if ('silence_hint' in r && r.silence_hint) {
+        this.silenceTimer = window.setTimeout(() => {
+          this.silenceTimer = 0;
+          this.term.write(`\r\n\x1b[33m${t('No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.')}\x1b[0m\r\n`);
+        }, SILENCE_MS);
+      }
       this.stopStream?.();
       this.stopStream = termStream(
         r.term_id,
         (b) => {
           if (gen !== this.gen) return;
+          if (this.silenceTimer) {
+            start = withoutEscapes(start + new TextDecoder().decode(b));
+            if (readable(start)) this.heard();
+            else start = start.slice(start.indexOf('\x1b') < 0 ? start.length : start.indexOf('\x1b'));
+          }
           this.term.write(b);
           this.hooks.onState('ok');
           this.lastOutput = Date.now();
@@ -308,6 +330,7 @@ export class TerminalView {
     this.stopPrompts?.();
     this.stopPrompts = null;
     const id = this.termId;
+    this.heard();
     this.gen++;
     this.termId = null;
     this.exited = true;
@@ -320,7 +343,14 @@ export class TerminalView {
     this.term.focus();
   }
 
+  /** Something came from this terminal, or it is over: no message about silence. */
+  private heard(): void {
+    window.clearTimeout(this.silenceTimer);
+    this.silenceTimer = 0;
+  }
+
   private onExit(code: number): void {
+    this.heard();
     this.exited = true;
     this.stopPrompts?.();
     this.stopPrompts = null;
@@ -368,6 +398,7 @@ export class TerminalView {
   dispose(): void {
     this.disposed = true;
     window.clearTimeout(this.startupTimer);
+    this.heard();
     this.unsub();
     this.stopStream?.();
     this.stopPrompts?.();

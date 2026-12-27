@@ -291,9 +291,20 @@ impl Service {
                 .unwrap_or(d)
                 .clamp(1, 1000) as u16
         };
-        let plan = self.plan_engines(self.hub.session_server_id(sid).as_deref());
+        let plan = self.plan_engines(
+            self.hub.session_server_id(sid).as_deref(),
+            &self.hub.session_extra_args(sid),
+        );
         self.ensure_args_valid(&plan)?;
-        let (engine, program, mode, version_raw) = match (plan.terminal, plan.ssh) {
+        // the session of a jump host that the system ssh had to take over has no built-in connection for the terminal
+        let terminal = if plan.jump_rule && !self.hub.has_builtin_link(sid) {
+            Engine::OpenSsh
+        } else {
+            plan.terminal
+        };
+        // `ssh.exe` through a jump host may show nothing: the window says what to do when it stays silent
+        let silence_hint = cfg!(windows) && plan.jumps && terminal == Engine::OpenSsh;
+        let (engine, program, mode, version_raw) = match (terminal, plan.ssh) {
             (Engine::Builtin, _) => (
                 Engine::Builtin,
                 std::path::PathBuf::new(),
@@ -319,7 +330,7 @@ impl Service {
             .hub
             .term_open(sid, dim("cols", 80), dim("rows", 24), &ctx)?;
         Ok(
-            json!({ "term_id": term_id, "engine": engine.name(), "mode": mode.name(), "ssh_version": version_raw }),
+            json!({ "term_id": term_id, "engine": engine.name(), "mode": mode.name(), "ssh_version": version_raw, "silence_hint": silence_hint }),
         )
     }
 
@@ -1080,7 +1091,7 @@ impl Service {
                     .unwrap_or_default(),
                 _ => Vec::new(),
             };
-        let plan = self.plan_engines(server_id.as_deref());
+        let plan = self.plan_engines(server_id.as_deref(), &extra_args);
         self.ensure_args_valid(&plan)?;
         let (sftp_ssh, monitor_via) = self.component_ctx(&plan)?;
         let interactive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));

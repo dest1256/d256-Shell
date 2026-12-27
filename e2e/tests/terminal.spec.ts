@@ -285,3 +285,41 @@ test('paste window: the text can be edited, the edited text is pasted', async ({
   await page.waitForTimeout(400);
   expect(await buffer(page)).not.toContain('echo never-1');
 });
+
+/** A terminal the backend marks as one that may stay silent (Windows through a jump host). */
+async function silentCase(page: Page, mute: boolean) {
+  await page.route('**/rpc', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (body.includes('"term_open"')) {
+      const res = await route.fetch();
+      const json = (await res.json()) as { ok: boolean; result: Record<string, unknown> };
+      json.result.silence_hint = true;
+      return route.fulfill({ json });
+    }
+    // escape sequences only, as ConPTY sends them, and then nothing
+    if (mute && body.includes('"term_read"')) await new Promise((r) => setTimeout(r, 200));
+    if (mute && body.includes('"term_read"')) return route.fulfill({ json: { ok: true, result: { data: Buffer.from('\x1b[6n\x1b]0;ssh.exe\x07\x1b[?25h').toString('base64'), exit: null } } });
+    return route.fallback();
+  });
+  bridge = await startBridge();
+  await page.goto(bridge.url);
+  await createVault(page);
+  await addServer(page, { name: 'T', host: 'sshd-password', password: PASS });
+  await connectFirst(page);
+  await acceptHostKey(page);
+  await expect(page.getByTestId('tab-s1')).toBeVisible();
+}
+
+test('a terminal that may stay silent says what to do after 20 seconds of nothing', async ({ page }) => {
+  await silentCase(page, true);
+  await page.waitForTimeout(15_000);
+  expect(await buffer(page)).not.toContain('No answer from ssh');
+  await waitFor(page, 'No answer from ssh', 15_000);
+});
+
+test('a terminal that answers gets no such message', async ({ page }) => {
+  await silentCase(page, false);
+  await waitFor(page, /\$ $/m);
+  await page.waitForTimeout(22_000);
+  expect(await buffer(page)).not.toContain('No answer from ssh');
+});

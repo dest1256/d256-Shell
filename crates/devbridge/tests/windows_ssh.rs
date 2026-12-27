@@ -577,6 +577,32 @@ fn a_jump_host_127_0_0_1_to_localhost_with_a_key() {
     jump_host("key");
 }
 
+/// What a user gets who changes nothing: through a jump host “Automatic” takes the built-in terminal on Windows.
+#[test]
+fn automatic_opens_the_terminal_through_a_jump_host_with_the_built_in_client() {
+    let e = need_env!();
+    for (password, key) in [(e.pass.as_str(), ""), ("", e.key.as_str())] {
+        let svc = svc_in(
+            &format!("w-jump-auto-{}", password.is_empty()),
+            json!({"terminal_engine": "auto", "sftp_engine": "auto", "monitor_engine": "auto"}),
+        );
+        let sid = jump_server(&svc, &e, password, key);
+        let r = connect_full(&svc, &sid, |_| Some(e.pass.clone()));
+        assert!(
+            r["engine_notes"].to_string().contains("jump host"),
+            "the reason is not told: {r}"
+        );
+        let session = r["session_id"].as_str().unwrap().to_string();
+        let (mut t, info) = Term::open(&svc, &session);
+        assert_eq!(info["engine"], "builtin", "{info}");
+        t.expect_prompt(T);
+        run_marker(&mut t, "ja");
+        assert_eq!(svc.term_pid(&t.id), None);
+        svc.call("disconnect", json!({"session_id": session}))
+            .unwrap();
+    }
+}
+
 // The same way with the system ssh alone (`ssh -J`, no program, no askpass): when these pass and the two above fail, the
 // fault is ours; when these fail too, it is that of Windows' OpenSSH.
 

@@ -110,7 +110,7 @@ async function handlePrompt(p: Prompt, closers: Array<() => void>, serverId?: st
  * Poll the backend for questions of `attempt` (a connect attempt or a terminal id) and show dialogs.
  * Stops itself after `maxMs`; the returned function stops it earlier and closes open dialogs.
  */
-export function watchPrompts(attempt: string, opts: { serverId?: string; maxMs?: number } = {}): () => void {
+export function watchPrompts(attempt: string, opts: { serverId?: string; maxMs?: number; onAsk?: () => void } = {}): () => void {
   const closers: Array<() => void> = [];
   const shown = new Set<number>();
   let stop = false;
@@ -121,6 +121,7 @@ export function watchPrompts(attempt: string, opts: { serverId?: string; maxMs?:
         for (const p of await api.pollPrompts(attempt)) {
           if (!shown.has(p.id)) {
             shown.add(p.id);
+            opts.onAsk?.();
             void handlePrompt(p, closers, opts.serverId);
           }
         }

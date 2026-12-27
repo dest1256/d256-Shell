@@ -1101,5 +1101,7 @@ const catalog: Record<string, string> = {
   "By traffic": "按流量",
   "Reset order": "重置顺序",
   "Drag to reorder (or Alt+↑ / Alt+↓).": "拖动可调整顺序（或按 Alt+↑ / Alt+↓）。",
+  "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH.": "自动：在 Windows 上，经跳板机的终端使用内置客户端，系统 OpenSSH 在此可能没有任何响应。此服务器的端口转发及其他 OpenSSH 参数仅在使用系统 OpenSSH 时生效。",
+  "No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.": "ssh 已 20 秒没有任何响应：既无输出也无提问。经跳板机时，Windows 的系统 OpenSSH 可能没有响应。请将此服务器的终端引擎设为“内置”或“自动”，然后重新打开终端。",
 };
 export default catalog;
