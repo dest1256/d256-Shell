@@ -1,4 +1,4 @@
-import { test, expect, Page } from '@playwright/test';
+import { test, expect, Locator, Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,14 +22,14 @@ function server() {
 }
 
 async function mocked(page: Page) {
-  const state = { samples: 0, nets: server() };
+  const state = { samples: 0, nets: server(), rate: {} as Record<string, number>, mhz: 3000 as number | null, model: 'x' as string | null };
   await page.route('**/rpc', async (route) => {
     const body = route.request().postData() ?? '';
     if (body.includes('"local_disk_space"')) return route.fulfill({ json: { ok: true, result: { disks: [] } } });
     if (!body.includes('"local_monitor_sample"')) return route.fallback();
     const n = ++state.samples;
-    const ifaces = state.nets.map((x) => ({ name: x.name, rx: n * 1_000_000, tx: n * 250_000 }));
-    await route.fulfill({ json: { ok: true, result: { cpu: [n * 30, n * 100], cores: [[n * 30, n * 100]], mem: { total: 16 * G, available: 8 * G, free: 4 * G, cached: 2 * G, swap_total: 0, swap_free: 0 }, load: null, uptime: n, net: { rx: n * 1_000_000, tx: n * 250_000 }, disks: [], ifaces, nets: state.nets, net_by: 'route', cpu_mhz: 3000, info: { hostname: 'nas', os: 'Linux', cpu_model: 'x', devices: { disks: {} } } } } });
+    const ifaces = state.nets.map((x) => ({ name: x.name, rx: n * (state.rate[x.name] ?? 1_000_000), tx: n * 250_000 }));
+    await route.fulfill({ json: { ok: true, result: { cpu: [n * 30, n * 100], cores: [[n * 30, n * 100]], mem: { total: 16 * G, available: 8 * G, free: 4 * G, cached: 2 * G, swap_total: 0, swap_free: 0 }, load: null, uptime: n, net: { rx: n * 1_000_000, tx: n * 250_000 }, disks: [], ifaces, nets: state.nets, net_by: 'route', cpu_mhz: state.mhz, info: { hostname: 'nas', os: 'Linux', cpu_model: state.model, devices: { disks: {} } } } } });
   });
   const refreshed = async () => {
     const from = state.samples;
@@ -148,6 +148,20 @@ test('the list hides the virtual networks, the page "Networks" shows all of them
   expect(errors).toEqual([]);
 });
 
+test('a computer that tells no frequency and no model: neither is shown, and no dash in their place', async ({ page }) => {
+  const { state } = await mocked(page);
+  state.mhz = null;
+  state.model = null;
+  bridge = await startBridge();
+  await rpc(bridge.url, 'set_settings', { monitor_interval_ms: 250 });
+  await openMonitor(page);
+  const tab = page.getByTestId('monitor');
+  await expect(tab.getByTestId('md-item-cpu').locator('.tm-sub')).toHaveText(/^\d+%$/);
+  await expect(tab.getByTestId('stat-cpu-util')).toHaveText(/\d+%/);
+  await expect(tab.getByTestId('stat-cpu-speed')).toBeHidden();
+  await expect(tab.getByTestId('md-main').locator('.tm-model')).toHaveText('');
+});
+
 test('40 adapters and more: the page "Networks" stays where it is scrolled', async ({ page }) => {
   const { state, refreshed } = await mocked(page);
   for (let i = 0; i < 20; i++) state.nets.push(net(`vethx${i}`, 'docker', 'veth', { under: true }));
@@ -168,6 +182,111 @@ test('40 adapters and more: the page "Networks" stays where it is scrolled', asy
   await refreshed();
   expect(await box.evaluate((el) => el === document.activeElement)).toBe(true);
   expect(Math.abs((await tab.getByTestId('md-main').evaluate((el) => el.scrollTop)) - top)).toBeLessThan(45);
+});
+
+/** Drag by the mouse onto the upper or the lower half of the target. */
+async function dragTo(page: Page, from: Locator, to: Locator, after = false) {
+  await from.scrollIntoViewIfNeeded();
+  const a = (await from.boundingBox())!;
+  await page.mouse.move(a.x + 60, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a.x + 60, a.y + a.height / 2 + 12, { steps: 3 });
+  const b = (await to.boundingBox())!;
+  await page.mouse.move(b.x + 60, b.y + (after ? b.height - 3 : 3), { steps: 6 });
+  await expect(page.getByTestId('order-ghost')).toBeVisible();
+  await page.mouse.up();
+}
+
+test('the order of the networks: dragged and by keys, one for the page and the list, sorting, and the reset of the order alone', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const { state, refreshed } = await mocked(page);
+  state.nets.splice(1, 0, net('enp3s0', 'physical', 'ethernet'), net('enp4s0', 'physical', 'ethernet'));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  bridge = await startBridge();
+  await rpc(bridge.url, 'set_settings', { monitor_interval_ms: 250 });
+  await openMonitor(page);
+  const tab = page.getByTestId('monitor');
+  await tab.getByTestId('md-item-nets').click();
+  const row = (name: string) => tab.locator(`.x-row[data-net="${name}"]`);
+  const names = () => tab.getByTestId('nets-row').evaluateAll((l) => l.map((x) => x.getAttribute('data-net')!));
+  const physical = async () => (await names()).filter((n) => n.startsWith('enp'));
+  const listed = () => tab.locator('.tm-item[data-net]').evaluateAll((l) => l.map((x) => x.getAttribute('data-net')!));
+  const groups = () => tab.getByTestId('nets-group').evaluateAll((l) => l.map((x) => x.getAttribute('data-order')!));
+  const header = (id: string) => tab.locator(`[data-order="g:type:${id}"]`);
+  const stored = async () => (await rpc(bridge.url, 'nets_get', { target: 'local' })).prefs;
+  await expect(tab.getByTestId('nets-reset-order')).toBeDisabled();
+
+  // dragged within its group; the list on the left follows
+  await dragTo(page, row('enp4s0'), row('enp2s0'));
+  await expect.poll(physical).toEqual(['enp4s0', 'enp2s0', 'enp3s0']);
+  await expect.poll(listed).toEqual(['enp4s0', 'enp2s0', 'enp3s0']);
+  await expect(tab.getByTestId('md-title')).toHaveText('Networks'); // the drag opened nothing
+  await row('enp4s0').focus();
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect.poll(physical).toEqual(['enp2s0', 'enp4s0', 'enp3s0']);
+  await expect(row('enp4s0')).toBeFocused();
+  // a network does not leave its type
+  await dragTo(page, row('enp4s0'), row('docker0'), true);
+  await expect.poll(async () => (await names()).slice(0, 3)).toEqual(['enp2s0', 'enp4s0', 'enp3s0']);
+
+  // the groups among themselves, the standard ones too
+  expect(await groups()).toEqual(['g:type:physical', 'g:type:docker']);
+  await dragTo(page, header('docker'), header('physical'));
+  await expect.poll(groups).toEqual(['g:type:docker', 'g:type:physical']);
+  await expect.poll(async () => (await names())[0]).toBe('docker0');
+  await header('physical').focus();
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect.poll(groups).toEqual(['g:type:physical', 'g:type:docker']);
+
+  // a hidden network keeps its place
+  await row('enp4s0').locator('input').uncheck();
+  await dragTo(page, row('enp3s0'), row('enp2s0'));
+  await expect.poll(physical).toEqual(['enp3s0', 'enp2s0', 'enp4s0']);
+  await row('enp4s0').locator('input').check();
+  await expect.poll(listed).toEqual(['enp3s0', 'enp2s0', 'enp4s0']);
+  // the list on the left is dragged too, and the page follows
+  await dragTo(page, tab.getByTestId('md-item-net-enp4s0'), tab.getByTestId('md-item-net-enp3s0'));
+  await expect.poll(physical).toEqual(['enp4s0', 'enp3s0', 'enp2s0']);
+
+  // a new network: the end of its group; veth have no place of their own
+  state.nets.push(net('enp0s9', 'physical', 'ethernet'), net('veth00000', 'docker', 'veth', { under: true }));
+  await refreshed();
+  await expect.poll(physical).toEqual(['enp4s0', 'enp3s0', 'enp2s0', 'enp0s9']);
+  await expect.poll(async () => (await names()).filter((n) => n.startsWith('veth')).slice(0, 2)).toEqual(['veth0000', 'veth00000']);
+  expect((await names()).at(-1)!.startsWith('veth')).toBe(true);
+  expect((await stored()).order.filter((n: string) => n.startsWith('veth'))).toEqual([]);
+
+  // sorting by name; by speed: not under the mouse and not more often than every 5 s
+  await tab.getByTestId('nets-sort').selectOption('name');
+  await expect.poll(physical).toEqual(['enp0s9', 'enp2s0', 'enp3s0', 'enp4s0']);
+  state.rate = { enp2s0: 9_000_000, enp3s0: 5_000_000, enp4s0: 3_000_000, enp0s9: 2_000_000 };
+  await refreshed();
+  await tab.getByTestId('nets-sort').selectOption('speed');
+  await expect.poll(physical).toEqual(['enp2s0', 'enp3s0', 'enp4s0', 'enp0s9']);
+  await row('enp2s0').hover();
+  state.rate = { enp0s9: 9_000_000, enp4s0: 5_000_000 };
+  await page.waitForTimeout(6500);
+  expect(await physical()).toEqual(['enp2s0', 'enp3s0', 'enp4s0', 'enp0s9']);
+  await page.mouse.move(5, 5);
+  await expect.poll(async () => (await physical()).slice(0, 2), { timeout: 8000 }).toEqual(['enp0s9', 'enp4s0']);
+  // dragging takes what is on the screen as the user's own order
+  await dragTo(page, row('enp4s0'), row('enp0s9'));
+  await expect(tab.getByTestId('nets-sort')).toHaveValue('own');
+  await expect.poll(async () => (await physical()).slice(0, 2)).toEqual(['enp4s0', 'enp0s9']);
+
+  // the reset of the order leaves names, hidden ones and the grouping
+  await row('enp2s0').click({ button: 'right' });
+  await page.getByTestId('net-ctx-rename').click();
+  await page.getByTestId('net-name').fill('LAN');
+  await page.getByTestId('net-name-ok').click();
+  await row('enp3s0').locator('input').uncheck();
+  await tab.getByTestId('nets-reset-order').click();
+  await expect.poll(physical).toEqual(['enp2s0', 'enp3s0', 'enp4s0', 'enp0s9']);
+  await expect(row('enp2s0').locator('.x-n1')).toHaveText('LAN');
+  await expect(row('enp3s0').locator('input')).not.toBeChecked();
+  await expect.poll(async () => (await stored()).order).toEqual([]);
+  expect(errors).toEqual([]);
 });
 
 // ------------------------------------------------------------------ the video card of a server

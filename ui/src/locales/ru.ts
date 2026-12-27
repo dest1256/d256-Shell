@@ -1094,5 +1094,12 @@ const catalog: Record<string, string> = {
   "Download {0}": "Скачать {0}",
   "Monitor column: order": "Колонка монитора: порядок",
   "Monitor list: order": "Список монитора: порядок",
+  "Sorting": "Сортировка",
+  "My order": "Свой порядок",
+  "By name": "По имени",
+  "By speed": "По скорости",
+  "By traffic": "По объёму трафика",
+  "Reset order": "Сбросить порядок",
+  "Drag to reorder (or Alt+↑ / Alt+↓).": "Перетащите, чтобы изменить порядок (или Alt+↑ / Alt+↓).",
 };
 export default catalog;

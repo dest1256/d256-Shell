@@ -44,33 +44,45 @@ jobs:
           npm run build
           test -f dist/index.html
 
+      # A failed test fails the job, and the steps after it still run: one push shows everything that is wrong, and the
+      # logs of the tests are in the artifact logs-windows-arm64. (`shell: bash` stops at a failed pipe: pipefail.)
       - name: Lint
         shell: bash
-        run: cargo clippy --locked -p d256shell-core -p d256shell-devbridge --all-targets -- -D warnings
+        run: |
+          mkdir -p ci-logs
+          cargo clippy --locked -p d256shell-core -p d256shell-devbridge --all-targets -- -D warnings 2>&1 | tee ci-logs/lint.log
 
       - name: Unit tests of the core
+        if: ${{ !cancelled() }}
         shell: bash
-        run: cargo test --locked --no-fail-fast -p d256shell-core --lib
+        run: cargo test --locked --no-fail-fast -p d256shell-core --lib 2>&1 | tee ci-logs/unit.log
 
       - name: Local shell (ConPTY) and the monitor of this computer
+        if: ${{ !cancelled() }}
         shell: bash
-        run: cargo test --locked -p d256shell-core --test local_features windows_ -- --nocapture
+        run: cargo test --locked --no-fail-fast -p d256shell-core --test local_features windows_ -- --nocapture 2>&1 | tee ci-logs/local.log
 
       - name: Test sshd (OpenSSH Server of the runner, throw-away user)
+        if: ${{ !cancelled() }}
         shell: powershell
         run: ./scripts/ci/setup-win-sshd.ps1
 
       - name: Terminal, files and monitor over SSH
+        if: ${{ !cancelled() && env.D256_WIN_SSH_USER != '' }}
         shell: bash
-        run: cargo test --locked --no-fail-fast -p d256shell-devbridge --test windows_ssh -- --test-threads=1 --nocapture
+        run: cargo test --locked --no-fail-fast -p d256shell-devbridge --test windows_ssh -- --test-threads=1 --nocapture 2>&1 | tee ci-logs/windows-ssh.log
 
       - name: Build exe
+        id: build
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           cargo install --locked tauri-cli --version "^2"
           cargo tauri build --no-bundle -- --locked
 
       - name: Package
+        id: package
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: pwsh
         run: |
           $exe = 'target/release/d256shell.exe'
@@ -85,10 +97,12 @@ jobs:
           (Get-FileHash dist/d256Shell-arm64.zip -Algorithm SHA256).Hash.ToLower() + "  d256Shell-arm64.zip" | Out-File -Encoding ascii dist/SHA256SUMS-windows-arm64.txt
 
       - name: The window of the built program
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         shell: pwsh
         run: ./scripts/ci/smoke-window.ps1 -Exe dist/d256Shell/d256Shell.exe
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: windows-arm64
           path: |
@@ -109,23 +123,30 @@ jobs:
 
       # Built in the Ubuntu 22.04 image, as the x64 packages are on a 22.04 runner: the program then runs on 22.04 and newer.
       - name: Packages (tar.gz, deb, PKGBUILD-aarch64)
+        id: package
         run: |
           docker build -q -t d256-linux-build -f .devcontainer/Dockerfile.linux .devcontainer
           docker run --rm -u root -v "$PWD":/workspaces/shellport d256-linux-build bash scripts/build-linux.sh
           sudo chown -R "$(id -u):$(id -g)" dist ui
 
+      # runs every suite even after a failed one; the logs go to ci-logs/
       - name: Tests of the core, terminal, monitor of this computer
+        if: ${{ !cancelled() }}
         run: |
           docker volume create d256rust-cargo >/dev/null   # named in the compose file, only the dev container uses it
           docker compose -f .devcontainer/docker-compose.yml --profile ci-test run --rm --build ci-test
 
       - name: Install the package and open the window (Ubuntu 22.04 and 24.04)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: |
           mkdir -p e2e/screenshots && chmod 777 e2e/screenshots
-          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2204
-          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2404
+          rc=0
+          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2204 || rc=1
+          docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2404 || rc=1
+          exit $rc
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: linux-arm64
           path: |
@@ -137,5 +158,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-linux-arm64
-          path: e2e/screenshots/*.png
+          path: |
+            ci-logs/
+            e2e/screenshots/*.png
           if-no-files-found: ignore

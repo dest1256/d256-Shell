@@ -4,6 +4,13 @@ use common::*;
 use d256shell_core::sftp::SftpConnection;
 use std::time::{Duration, Instant};
 
+/// Does the kernel here tell the frequency of the processor? The test server shares it. x86 writes it into cpuinfo;
+/// an ARM machine may have it in `cpufreq`, and a virtual one nowhere.
+fn tells_mhz() -> bool {
+    std::fs::read_to_string("/proc/cpuinfo").is_ok_and(|t| t.contains("cpu MHz"))
+        || std::path::Path::new("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq").exists()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn samples_proc_files_over_sftp() {
     if !enabled() {
@@ -23,7 +30,9 @@ async fn samples_proc_files_over_sftp() {
     assert!(a["load"]["procs"].as_u64().unwrap() > 0);
     assert!(a["net"]["rx"].is_u64());
     assert!(
-        a["ifaces"].is_array() && a["cpu_mhz"].is_number() && a["mem"]["free"].is_u64(),
+        a["ifaces"].is_array()
+            && a["cpu_mhz"].is_number() == tells_mhz()
+            && a["mem"]["free"].is_u64(),
         "{a}"
     );
     assert!(a["info"]["devices"]["disks"].is_object(), "{a}");
@@ -79,7 +88,7 @@ async fn samples_reuse_open_files_and_read_only_what_is_wanted() {
         assert!(now > last, "the counters must grow: {last} -> {now}");
         last = now;
         assert!(s["mem"]["total"].as_u64().unwrap() > 0);
-        assert!(s["cpu_mhz"].is_number(), "{s}");
+        assert_eq!(s["cpu_mhz"].is_number(), tells_mhz(), "{s}");
     }
     assert_eq!(
         c.monitor_opens().await,

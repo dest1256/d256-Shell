@@ -1,6 +1,9 @@
 services:
   dev:
     build: { context: ., dockerfile: Dockerfile }
+    # `up` builds the image again after a change of the Dockerfile (from the layer cache otherwise): without it a
+    # container made from an old image keeps its build cache in itself, and loses it when it is made again
+    pull_policy: build
     command: sleep infinity
     init: true
     volumes:
@@ -8,6 +11,7 @@ services:
       - cargo-home:/home/dev/.cargo   # shared with the Rust rewrite (rust/docker/dev.sh, rust/.devcontainer): d256rust-cargo
       - cargo-target:/home/dev/.cache/d256tauri-target   # the OLD Tauri app's own build directory (scripts/env.sh), volume d256tauri-target; not the target of the Rust rewrite
       - xwin-cache:/home/dev/.cache/cargo-xwin
+      - oldssh:/home/dev/.cache/oldssh   # the old ssh clients of the tests (scripts/oldssh.sh), volume d256tauri-oldssh
       - pw-cache:/home/dev/.cache/ms-playwright
       - node-modules:/workspaces/shellport/ui/node_modules
       - sshlogs:/sshlogs:ro
@@ -139,6 +143,7 @@ volumes:
   # d256rust-target = the Rust rewrite (dev.sh, rust/.devcontainer), d256tauri-target = the old Tauri app (this file)
   cargo-home: { external: true, name: d256rust-cargo }
   cargo-target: { name: d256tauri-target }
+  oldssh: { name: d256tauri-oldssh }
   xwin-cache:
   pw-cache:
   node-modules:

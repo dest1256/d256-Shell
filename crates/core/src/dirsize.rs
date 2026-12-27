@@ -542,13 +542,44 @@ mod tests {
         assert_eq!((f.files, f.folders), (Some(3), Some(4)), "{f:?}");
         assert_eq!(count(ui("d/Мои игры (2)")).bytes, 100);
         assert_eq!(count(ui(long.trim_end_matches("/f"))).bytes, 20);
+        // a folder that cannot be opened: held open so that nobody else may read it. This refuses every account
+        let held = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000; // a folder, not a file
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(base.join("d\\closed"))
+                .unwrap()
+        };
+        let (f, closed) = (count(ui("d")), count(ui("d/closed")));
+        drop(held);
+        assert_eq!((f.bytes, f.partial, f.failed), (120, true, false), "{f:?}");
+        assert!(closed.error.is_some(), "{closed:?}");
         // no right to list a folder of it
         let user = std::env::var("USERNAME").unwrap();
         cmd(&["icacls", &at("d\\closed"), "/deny", &format!("{user}:(RD)")]);
+        // an elevated administrator with the backup privilege (the ARM runner of GitHub) reads it in spite of that
+        let reads_anyway = std::fs::read_dir(base.join("d\\closed")).is_ok();
         let (f, closed) = (count(ui("d")), count(ui("d/closed")));
         cmd(&["icacls", &at("d\\closed"), "/remove:d", &user]);
         cmd(&["rmdir", &at("d\\junction")]);
         std::fs::remove_dir_all(&base).unwrap();
+        if reads_anyway {
+            let groups = std::process::Command::new("whoami")
+                .arg("/groups")
+                .output()
+                .unwrap();
+            let groups = String::from_utf8_lossy(&groups.stdout).into_owned();
+            // high or system integrity: only there may the refusal not hold
+            assert!(
+                groups.contains("S-1-16-12288") || groups.contains("S-1-16-16384"),
+                "an account that is not elevated read a folder it was refused"
+            );
+            assert_eq!((f.bytes, f.partial, f.failed), (127, false, false), "{f:?}");
+            return;
+        }
         assert_eq!((f.bytes, f.partial, f.failed), (120, true, false), "{f:?}");
         assert_eq!(
             closed.error.as_deref(),

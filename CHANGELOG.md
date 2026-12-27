@@ -1,12 +1,18 @@
 # Changelog
 
-## 1.10.4 — 2026-12-24
+## 1.10.4 — 2026-12-27
 **Added**
 - **The order of the indicators is yours.** Drag the cards of the monitor column by their titles and the rows of the “Indicators on the monitor” window, or use Alt+↑ / Alt+↓. With Shift a whole video card or all disks move; the headers in the window move all video cards or all disks. The list on the left of the “Monitor” tab is arranged the same way (Shift moves all disks, networks or video cards; “Default order” brings its order back). The order is kept after a restart, separately for this computer and for every server; a new device goes to the end of its group, an unplugged one keeps its place. “Default set” resets both the choice and the order.
+- **The order of the networks is yours.** On the page “Networks” drag a network within its group, and the groups among themselves (the standard ones too), or use Alt+↑ / Alt+↓. “Sorting” offers “My order”, “By name”, “By speed” and “By traffic”; dragging a network switches to “My order”. A sort by figures is made again at most every 5 seconds and never under the mouse. The page and the list on the left share one order; hidden networks keep their place; a new one goes to the end of its group; veth networks have no place of their own (end of their group, by name). “Reset order” leaves names, groups and hidden networks. The order is kept for every server and for this computer.
 - **ARM64 builds:** Windows (`d256Shell-arm64.zip`) and Linux (`.deb`, `.tar.gz`, `PKGBUILD-aarch64`), built and tested on ARM64 machines. The update check offers the file of the system and processor you run.
 
 **Changed**
 - The default order of the monitor column is that of 1.10.0 again: processor, memory, video cards (then the processor temperature), disk space and disks, network, processes. What you had ticked stays ticked. The list of the “Monitor” tab keeps its order.
+- Where a computer does not tell the frequency or the name of its processor, nothing is shown in their place (no dash).
+
+**Fixed**
+- **Dragging on Windows** in the settings of the bottom bar and between network groups did nothing: the window does not pass the browser’s own drag while files can be dropped into it.
+- **ARM Linux** (Raspberry Pi, OpenWrt, Ampere and others): the frequency of the processor is read from `cpufreq`, its name is told from the codes of the cores (with every kind of core and the number of them) and the board from the device tree, for servers and for this computer.
 
 ## 1.10.3 — 2026-12-23
 **Changed**

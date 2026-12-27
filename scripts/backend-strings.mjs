@@ -27,7 +27,7 @@ export function toKey(raw) {
 }
 
 // Technical strings that only look like messages (markers inside key files, registry paths, shell names).
-const NOT_MESSAGES = new Set(['PUBLIC KEY', 'PRIVATE KEY-----', 'Windows PowerShell', 'Command Prompt', 'C:\\Program Files', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion']);
+const NOT_MESSAGES = new Set(['PUBLIC KEY', 'PRIVATE KEY-----', 'Windows PowerShell', 'Command Prompt', 'TaiShan v110', 'CPU implementer', 'C:\\Program Files', 'HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion']);
 const looksLikeMessage = (s) => !NOT_MESSAGES.has(s) && looksLikeMessage0(s);
 const looksLikeMessage0 = (s) => /^[A-Z][^\n]{9,}$/.test(s) && /[a-z]{2,} [a-z{]/i.test(s) && !/^[A-Z_]+$/.test(s);
 

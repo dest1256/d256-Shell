@@ -231,23 +231,18 @@ pub fn parse_info(
     hostname: Option<&str>,
     os_release: Option<&str>,
     cpuinfo: Option<&str>,
+    board: Option<&str>,
 ) -> Value {
     let os = os_release.and_then(|t| {
         t.lines()
             .find_map(|l| l.strip_prefix("PRETTY_NAME="))
             .map(|v| v.trim().trim_matches('"').to_string())
     });
-    let model = cpuinfo.and_then(|t| {
-        t.lines()
-            .find(|l| {
-                l.starts_with("model name") || l.starts_with("Model") || l.starts_with("Hardware")
-            })
-            .and_then(|l| l.split_once(':'))
-            .map(|(_, v)| v.trim().to_string())
-    });
+    let model = cpuid::model(cpuinfo.unwrap_or(""), board);
     json!({ "hostname": hostname.map(|h| h.trim().to_string()), "os": os, "cpu_model": model })
 }
 
+use crate::cpuid;
 use crate::localmon::Gpu;
 use crate::netinfo::{self, safe_name, Adapter, ProcNet, SysNet};
 use crate::servergpu::{self, SmiWatch, SysCard};
@@ -310,6 +305,8 @@ const MHZ_EVERY: u32 = 10;
 pub struct MonState {
     files: HashMap<&'static str, File>,
     mhz: Option<f64>,
+    /// The frequency was looked for: a machine that does not tell it is not asked at every sample.
+    mhz_looked: bool,
     samples: u32,
     /// The adapters of the last look into `/sys` (it changes rarely: looked at again every [`NETS_EVERY`]).
     nets: Option<(Instant, Vec<Adapter>, &'static str)>,
@@ -479,7 +476,7 @@ impl SftpConnection {
         if want.net && !st.names.is_empty() {
             self.look_at_nets(&mut st, None).await;
         }
-        let mhz_now = want.cpu && (with_info || st.mhz.is_none() || st.samples % MHZ_EVERY == 0);
+        let mhz_now = want.cpu && (with_info || !st.mhz_looked || st.samples % MHZ_EVERY == 0);
         let plan: [(&'static str, bool, u64); 7] = [
             ("/proc/stat", want.cpu, MAX),
             ("/proc/meminfo", want.mem, MAX),
@@ -536,7 +533,8 @@ impl SftpConnection {
         }
         let get = |p: &str| text.get(p).map(String::as_str);
         let cpuinfo = get("/proc/cpuinfo");
-        if let Some(m) = cpuinfo.and_then(avg_mhz) {
+        let from_info = cpuinfo.and_then(avg_mhz);
+        if let Some(m) = from_info {
             st.mhz = Some(m);
         }
         let mut v = parse_sample(&RawSample {
@@ -549,6 +547,14 @@ impl SftpConnection {
             cpuinfo,
         });
         if want.cpu {
+            // ARM and others do not write it into cpuinfo: ask every core
+            if mhz_now && from_info.is_none() {
+                let cores = v["cores"].as_array().map_or(0, Vec::len);
+                if let Some(m) = self.cpufreq(cores).await {
+                    st.mhz = Some(m);
+                }
+            }
+            st.mhz_looked |= mhz_now;
             v["cpu_mhz"] = json!(st.mhz);
         }
         if want.net {
@@ -569,15 +575,42 @@ impl SftpConnection {
             self.idle_gpus(&mut v).await;
         }
         if with_info {
-            let (h, os) = tokio::join!(
+            let (h, os, board) = tokio::join!(
                 self.read_small("/proc/sys/kernel/hostname", 4096),
                 self.read_small("/etc/os-release", 16 * 1024),
+                self.read_small("/proc/device-tree/model", 512),
             );
-            let mut info = parse_info(h.as_deref(), os.as_deref(), cpuinfo_text.as_deref());
+            let mut info = parse_info(
+                h.as_deref(),
+                os.as_deref(),
+                cpuinfo_text.as_deref(),
+                board.as_deref(),
+            );
             info["devices"] = self.device_info(&v).await;
             v["info"] = info;
         }
         Some(v)
+    }
+
+    /// The average current frequency of the cores from `/sys` (MHz); None where the kernel has no `cpufreq`.
+    async fn cpufreq(&self, cores: usize) -> Option<f64> {
+        // the first core tells which file there is, if any: a server without them is asked for nothing else
+        let mut found = None;
+        for file in cpuid::CUR_FREQ {
+            if let Some(t) = self.read_small(&cpuid::freq_path(0, file), 64).await {
+                found = Some((file, t));
+                break;
+            }
+        }
+        let (file, first) = found?;
+        let mut readings = vec![first];
+        let rest: Vec<usize> = cpuid::asked_cores(cores).skip(1).collect();
+        for chunk in rest.chunks(NETS_AT_ONCE) {
+            let paths: Vec<String> = chunk.iter().map(|&i| cpuid::freq_path(i, file)).collect();
+            let looks = paths.iter().map(|p| self.read_small(p, 64)).collect();
+            readings.extend(join_all(looks).await.into_iter().flatten());
+        }
+        cpuid::mhz_of_khz(readings.iter().map(String::as_str))
     }
 
     /// Tests: look for the cards under `root` and run `program`.
@@ -1025,6 +1058,7 @@ mod tests {
             Some("srv1\n"),
             Some("NAME=\"Debian\"\nPRETTY_NAME=\"Debian GNU/Linux 12 (bookworm)\"\n"),
             Some("processor : 0\nmodel name\t: Intel(R) Xeon(R) CPU\n"),
+            None,
         );
         assert_eq!(v["hostname"], "srv1");
         assert_eq!(v["os"], "Debian GNU/Linux 12 (bookworm)");

@@ -454,11 +454,22 @@ impl LocalMonitor {
 #[cfg(not(windows))]
 pub(crate) mod linux {
     use super::*;
+    use crate::cpuid;
     use crate::monitor::{parse_info, parse_sample, RawSample};
     use std::fs;
 
     fn read(p: &str) -> Option<String> {
         fs::read_to_string(p).ok()
+    }
+
+    fn cpufreq(cores: usize) -> Option<f64> {
+        let file = cpuid::CUR_FREQ
+            .into_iter()
+            .find(|f| read(&cpuid::freq_path(0, f)).is_some())?;
+        let readings: Vec<String> = cpuid::asked_cores(cores.max(1))
+            .filter_map(|i| read(&cpuid::freq_path(i, file)))
+            .collect();
+        cpuid::mhz_of_khz(readings.iter().map(String::as_str))
     }
 
     pub fn sample(with_info: bool) -> Value {
@@ -480,11 +491,17 @@ pub(crate) mod linux {
             diskstats: disks.as_deref(),
             cpuinfo: cpuinfo.as_deref(),
         });
+        // ARM and others do not write the frequency into cpuinfo: ask every core
+        if v["cpu_mhz"].is_null() {
+            let cores = v["cores"].as_array().map_or(0, Vec::len);
+            v["cpu_mhz"] = json!(cpufreq(cores));
+        }
         if with_info {
             let mut info = parse_info(
                 read("/proc/sys/kernel/hostname").as_deref(),
                 read("/etc/os-release").as_deref(),
                 cpuinfo.as_deref(),
+                read("/proc/device-tree/model").as_deref(),
             );
             info["devices"] = devices(&v);
             v["info"] = info;

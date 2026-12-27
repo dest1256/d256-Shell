@@ -1094,5 +1094,12 @@ const catalog: Record<string, string> = {
   "Download {0}": "{0} をダウンロード",
   "Monitor column: order": "モニター列: 順序",
   "Monitor list: order": "モニター一覧: 順序",
+  "Sorting": "並び順",
+  "My order": "自分の順序",
+  "By name": "名前順",
+  "By speed": "速度順",
+  "By traffic": "通信量順",
+  "Reset order": "順序をリセット",
+  "Drag to reorder (or Alt+↑ / Alt+↓).": "ドラッグして並べ替え（または Alt+↑ / Alt+↓）。",
 };
 export default catalog;

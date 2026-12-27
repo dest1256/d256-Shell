@@ -5,3 +5,4 @@ target/
 
 # Готовые сборки загружаются в GitHub Releases, а не коммитятся
 /releases/
+ci-logs/

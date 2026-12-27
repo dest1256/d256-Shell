@@ -40,6 +40,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends zip unzip nasm 
  && rm -rf /var/lib/apt/lists/* \
  && rustup component add rustfmt clippy
 
+# mount point of the volume with the old ssh clients: it takes the owner from here (a layer of its own, so that the
+# layers above stay in the cache)
+RUN mkdir -p /home/dev/.cache/oldssh && chown dev:dev /home/dev/.cache/oldssh
+
 ENV PATH=/opt/tools/bin:$PATH \
     CARGO_HOME=/home/dev/.cargo \
     CARGO_TARGET_DIR=/build/target \

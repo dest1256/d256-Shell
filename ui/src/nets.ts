@@ -2,8 +2,9 @@
 // adapter. What an adapter is, whether it is hidden by itself and whether it is counted comes from the core.
 import { api } from './api';
 import { h, modal, patch, popupMenu, promptDialog, type MenuItem, type Painted } from './dom';
-import { t } from './i18n';
+import { locale, t } from './i18n';
 import { drawChart, fmtBits, fmtBytes, type NetFact, type Point, type Sample } from './monitor';
+import { attachReorder, keepAbsent, keepFocus, moveKeys } from './reorder';
 
 export const NET = '#f08a3c';
 
@@ -14,9 +15,15 @@ export interface NetPrefs {
   groups: { id: string; name: string }[];
   member: Record<string, string>;
   folded: Record<string, boolean>;
+  sort: NetSort;
+  /** The user's order of the networks (without veth: their names change at every restart of a container). */
+  order: string[];
+  /** The user's order of the groups ("type:<group>", the id of an own group, "rest"). */
+  groupOrder: string[];
 }
+export type NetSort = 'own' | 'name' | 'speed' | 'total';
 
-const fresh = (): NetPrefs => ({ show: {}, names: {}, grouping: 'type', groups: [], member: {}, folded: {} });
+const fresh = (): NetPrefs => ({ show: {}, names: {}, grouping: 'type', groups: [], member: {}, folded: {}, sort: 'own', order: [], groupOrder: [] });
 
 /** A stored value may be from another version or edited by hand: only what has the right shape is taken. */
 function sanitize(raw: unknown): NetPrefs {
@@ -33,14 +40,30 @@ function sanitize(raw: unknown): NetPrefs {
   p.folded = map(r.folded, bool);
   if (r.grouping === 'own' || r.grouping === 'none') p.grouping = r.grouping;
   if (Array.isArray(r.groups)) p.groups = r.groups.filter((g): g is { id: string; name: string } => !!g && str((g as { id?: unknown }).id) && str((g as { name?: unknown }).name));
+  if (r.sort === 'name' || r.sort === 'speed' || r.sort === 'total') p.sort = r.sort;
+  if (Array.isArray(r.order)) p.order = [...new Set(r.order.filter(str))];
+  if (Array.isArray(r.groupOrder)) p.groupOrder = [...new Set(r.groupOrder.filter(str))];
   return p;
 }
+
+/** A sort by figures that change is made again at most this often. */
+const RESORT_MS = 5000;
+/** The most names an order keeps; the ones that are not there now are dropped first. */
+const MOST_ORDER = 500;
+
+/** The place of a key in a saved order: what it does not know comes after everything. */
+const rankIn = (order: readonly string[]) => {
+  const at = new Map(order.map((k, i) => [k, i]));
+  return (k: string) => at.get(k) ?? order.length;
+};
 
 /** The arrangement of one target ("local", "server:<id>"; a quick connection is kept only while the program runs). */
 export class NetStore {
   prefs = fresh();
   private subs = new Set<() => void>();
   private touched = false;
+  /** The last sort by speed or by traffic. */
+  private ranked: { by: NetSort; names: string[]; at: number } | null = null;
 
   private constructor(private target: string) {}
 
@@ -100,6 +123,81 @@ export class NetStore {
   title(name: string): string {
     return this.prefs.names[name] || name;
   }
+
+  /** The figures the sort by speed or by traffic uses; made again after 5 s, and not while a list is under the mouse. */
+  private figures(s: Sample, now: Point | undefined): string[] {
+    const by = this.prefs.sort;
+    const old = this.ranked?.by === by ? this.ranked : null;
+    if (old && (Date.now() - old.at < RESORT_MS || document.querySelector('[data-netlist]:hover'))) return old.names;
+    const list = by === 'speed' ? now?.ifaces : s.ifaces;
+    if (!list?.length) return old?.names ?? [];
+    const names = [...list].sort((a, b) => (b.rx ?? 0) + (b.tx ?? 0) - ((a.rx ?? 0) + (a.tx ?? 0))).map((i) => i.name);
+    this.ranked = { by, names, at: Date.now() };
+    return names;
+  }
+
+  /** The networks in the chosen order (not yet divided into groups). */
+  private sorted(s: Sample, now: Point | undefined): NetFact[] {
+    const facts = factsOf(s);
+    const sort = this.prefs.sort;
+    if (sort === 'name') return [...facts].sort((a, b) => this.title(a.name).localeCompare(this.title(b.name), locale(), { numeric: true }));
+    if (sort !== 'own') {
+      const rank = rankIn(this.figures(s, now));
+      return [...facts].sort((a, b) => rank(a.name) - rank(b.name));
+    }
+    // veth have no place of their own: the end of their group, by name; what is new keeps the order of the source
+    const rank = rankIn(this.prefs.order);
+    const veth = (n: NetFact) => (n.kind === 'veth' ? 1 : 0);
+    return [...facts].sort((a, b) => veth(a) - veth(b) || (veth(a) ? a.name.localeCompare(b.name, undefined, { numeric: true }) : rank(a.name) - rank(b.name)));
+  }
+
+  /** The groups of the page in the user's order, each with its networks in the chosen order. */
+  blocks(s: Sample, now: Point | undefined, only?: (n: NetFact) => boolean): Block[] {
+    const list = this.sorted(s, now);
+    const out = blocks(this.prefs, only ? list.filter(only) : list);
+    const saved = this.prefs.groupOrder;
+    if (!saved.length) return out;
+    const rank = rankIn(saved);
+    // a new group of the user's own stands before "Without a group" when that was last
+    const at = (b: Block) => (saved.includes(b.id) || saved[saved.length - 1] !== 'rest' ? rank(b.id) : saved.length - 1.5);
+    return out.sort((a, b) => at(a) - at(b));
+  }
+
+  /** The names as every list shows them: group after group. */
+  names(s: Sample, now: Point | undefined): string[] {
+    return this.blocks(s, now).flatMap((b) => b.nets.map((n) => n.name));
+  }
+
+  /**
+   * The user put the networks into this sequence (of everything there is now, the hidden ones too): it becomes their own
+   * order. What is not there now keeps its place.
+   */
+  arrange(s: Sample, sequence: string[], p: NetPrefs = this.prefs): void {
+    const veth = new Set(factsOf(s).filter((n) => n.kind === 'veth').map((n) => n.name));
+    const next = sequence.filter((n) => !veth.has(n));
+    let order = keepAbsent(p.order.filter((n) => !veth.has(n)), next);
+    if (order.length > MOST_ORDER) {
+      const here = new Set(next);
+      let spare = order.length - MOST_ORDER;
+      order = order.filter((n) => here.has(n) || spare-- <= 0);
+    }
+    p.order = order;
+    p.sort = 'own';
+  }
+
+  /** Back to the default order; names, groups and hidden networks stay. */
+  resetOrder(): void {
+    this.ranked = null;
+    this.change((p) => {
+      p.order = [];
+      p.groupOrder = [];
+      p.sort = 'own';
+    });
+  }
+
+  get reordered(): boolean {
+    return this.prefs.order.length > 0 || this.prefs.groupOrder.length > 0 || this.prefs.sort !== 'own';
+  }
 }
 
 /** The adapters of a sample; a source that says nothing about them: every one is an ordinary adapter. */
@@ -119,9 +217,13 @@ export const linkText = (mbit: number | null | undefined): string => (!mbit ? '�
 export const realName = (n: NetFact): string => t('Real name: {0}', n.label ? `${n.name} (${n.label})` : n.name);
 
 /** What the total speed is made of. */
-export function countedText(s: Sample, store?: NetStore): string {
+export function countedText(s: Sample, store?: NetStore, now?: Point): string {
   if (!s.nets) return '';
-  const names = s.nets.filter((n) => n.counted).map((n) => store?.title(n.name) ?? n.name);
+  const order = rankIn(store?.names(s, now) ?? []);
+  const names = s.nets
+    .filter((n) => n.counted)
+    .sort((a, b) => order(a.name) - order(b.name))
+    .map((n) => store?.title(n.name) ?? n.name);
   const list = names.join(', ') || '—';
   return s.net_by === 'route' ? t('Total speed: {0} (they carry the default route)', list) : t('Total speed: {0} (no default route: the physical adapters that are not in a bridge)', list);
 }
@@ -189,7 +291,7 @@ export function netMenu(store: NetStore, n: NetFact, x: number, y: number): void
 
 // ------------------------------------------------------------------ the page "Networks"
 
-interface Block {
+export interface Block {
   id: string;
   name: string | null;
   own?: boolean;
@@ -214,8 +316,9 @@ export interface NetsPage {
 export function netsPage(store: NetStore, host: () => string, open: (name: string) => void, redraw: () => void): NetsPage {
   const el = h('div', { class: 'tm-pane x-nets', 'data-testid': 'md-nets' });
   let search = '';
-  let dragged: string | null = null;
   let last: NetFact[] = [];
+  let sample: Sample | null = null;
+  let point: Point | undefined;
   const factOf = (name: string | undefined) => last.find((n) => n.name === name);
   const at = (e: Event, sel: string) => (e.target as Element).closest<HTMLElement>(sel);
 
@@ -223,6 +326,7 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
     const inBlock = () => blocks(store.prefs, last).find((b) => b.id === id)?.nets ?? [];
     if (what === 'fold') store.change((p) => (p.folded[id] = !p.folded[id]));
     else if (what === 'all' || what === 'none') store.change((p) => inBlock().forEach((n) => (p.show[n.name] = what === 'all')));
+    else if (what === 'order') store.resetOrder();
     else if (what === 'reset') {
       search = '';
       const field = el.querySelector<HTMLInputElement>('input[type=search]');
@@ -258,6 +362,8 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
   el.addEventListener('change', (e) => {
     const sel = at(e, 'select[data-testid="nets-grouping"]') as HTMLSelectElement | null;
     if (sel) store.change((p) => (p.grouping = sel.value as NetPrefs['grouping']));
+    const sort = at(e, 'select[data-testid="nets-sort"]') as HTMLSelectElement | null;
+    if (sort) store.change((p) => (p.sort = sort.value as NetSort));
   });
   el.addEventListener('input', (e) => {
     const field = at(e, 'input[type=search]') as HTMLInputElement | null;
@@ -265,32 +371,76 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
     search = field.value;
     redraw();
   });
-  // own groups: a row is dragged onto a group (its header, one of its rows or its empty place)
-  el.addEventListener('dragstart', (e) => {
-    dragged = at(e, '.x-row[data-net]')?.dataset.net ?? null;
-    if (dragged) e.dataTransfer?.setData('text/plain', dragged);
-  });
-  const clearOver = () => el.querySelectorAll('.x-over').forEach((x) => x.classList.remove('x-over'));
-  el.addEventListener('dragover', (e) => {
-    const to = at(e, '[data-drop]')?.dataset.drop;
-    if (!dragged || to === undefined) return;
-    e.preventDefault();
-    clearOver();
-    el.querySelector(`.x-group[data-drop="${CSS.escape(to)}"]`)?.classList.add('x-over');
-  });
-  el.addEventListener('drop', (e) => {
-    const to = at(e, '[data-drop]')?.dataset.drop;
-    const name = dragged;
-    dragged = null;
-    clearOver();
-    if (!name || to === undefined) return;
-    e.preventDefault();
+  // ---- dragging: a network within its group (onto another of the user's own groups too), a group among the groups
+  const grouped = () => (sample ? store.blocks(sample, point) : []);
+  const isVeth = (name: string) => factOf(name)?.kind === 'veth';
+  const blockOfKey = (key: string): string | undefined => (key[0] === 'n' ? grouped().find((b) => b.nets.some((n) => n.name === key.slice(2)))?.id : key.slice(2));
+  const accepts = (moving: string[], target: string, keys: boolean): boolean => {
+    const [from] = moving;
+    if (from[0] === 'g') return target[0] === 'g';
+    const same = blockOfKey(from) === blockOfKey(target);
+    // the order of veth is not kept: within its own group there is nowhere to put it
+    if (same) return target[0] === 'n' && !isVeth(from.slice(2));
+    return !keys && store.prefs.grouping === 'own';
+  };
+  const move = (moving: string[], target: string, after: boolean) => {
+    if (!sample) return;
+    const s = sample;
+    const [from] = moving;
+    const groups = grouped();
+    if (from[0] === 'g') {
+      const ids = groups.map((b) => b.id);
+      const next = moveKeys(ids, [from.slice(2)], target.slice(2), after);
+      return store.change((p) => (p.groupOrder = keepAbsent(p.groupOrder, next)));
+    }
+    const name = from.slice(2);
+    const to = blockOfKey(target)!;
+    const block = groups.find((b) => b.id === to);
+    if (!block) return;
+    const seq = groups.flatMap((b) => b.nets.map((n) => n.name));
+    let next: string[];
+    if (target[0] === 'n' && !isVeth(target.slice(2))) next = moveKeys(seq, [name], target.slice(2), after);
+    else {
+      // a header, an empty group or a veth as the target: the end of the group
+      const end = block.nets.filter((n) => n.name !== name && n.kind !== 'veth').pop();
+      next = end ? moveKeys(seq, [name], end.name, true) : seq;
+    }
     store.change((p) => {
-      if (to === 'rest') delete p.member[name];
-      else p.member[name] = to;
+      if (p.grouping === 'own') {
+        if (to === 'rest') delete p.member[name];
+        else p.member[name] = to;
+      }
+      if (!isVeth(name)) store.arrange(s, next, p);
     });
+  };
+  attachReorder({
+    root: el,
+    // the tab's right side scrolls
+    get scroller() {
+      return (el.closest('.tm-main') as HTMLElement | null) ?? el;
+    },
+    moving: (key) => [key],
+    move,
+    place: (key) => [...el.querySelectorAll<HTMLElement>('[data-order]')].findIndex((x) => x.dataset.order === key),
+    accepts,
+    // a group that is dragged goes before or after another with all its rows
+    area: (moving, key) => {
+      if (moving[0]?.[0] !== 'g') return null;
+      const header = el.querySelector<HTMLElement>(`[data-order="${CSS.escape(key)}"]`);
+      if (!header) return null;
+      const a = header.getBoundingClientRect();
+      let end = header as Element;
+      while (end.nextElementSibling && !end.nextElementSibling.matches('.x-group')) end = end.nextElementSibling;
+      return new DOMRect(a.left, a.top, a.width, end.getBoundingClientRect().bottom - a.top);
+    },
+    // onto another of the user's groups: its header lights up
+    over: (moving, target) => {
+      el.querySelectorAll('.x-over').forEach((x) => x.classList.remove('x-over'));
+      if (!target || moving[0][0] !== 'n' || target[0] === 'n' || blockOfKey(target) === blockOfKey(moving[0])) return false;
+      el.querySelector(`[data-order="${CSS.escape(`g:${target.slice(2)}`)}"]`)?.classList.add('x-over');
+      return true;
+    },
   });
-  el.addEventListener('dragend', () => ((dragged = null), clearOver()));
 
   const stat = (id: string, label: string, value: string, color?: string, dashed?: boolean) =>
     h('div', { class: 'tm-stat' + (color ? ' bar' : '') + (dashed ? ' dashed' : ''), 'data-key': id, style: color ? `border-left-color:${color}` : undefined }, h('div', { class: 'tm-sl' }, label), h('div', { class: 'tm-sv', 'data-testid': `nets-stat-${id}` }, value));
@@ -299,13 +449,15 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
     el,
     update(s, hist, points) {
       last = factsOf(s);
+      sample = s;
       const p = store.prefs;
       const rates = new Map((hist[hist.length - 1]?.ifaces ?? []).map((i) => [i.name, i]));
       const raw = new Map((s.ifaces ?? []).map((i) => [i.name, i]));
-      const point = hist[hist.length - 1];
+      point = hist[hist.length - 1];
       const bits = (v: number | undefined) => (v === undefined ? '…' : fmtBits(v));
       const q = search.trim().toLowerCase();
-      const list = last.filter((n) => !q || [n.name, store.title(n.name), n.label ?? '', ...n.ips].some((x) => x.toLowerCase().includes(q)));
+      const found = (n: NetFact) => !q || [n.name, store.title(n.name), n.label ?? '', ...n.ips].some((x) => x.toLowerCase().includes(q));
+      const list = last.filter(found);
 
       const spark = (name: string) => {
         const canvas = h('canvas', { class: 'x-spark', 'data-key': 'spark' }) as Painted;
@@ -315,7 +467,7 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
         };
         return canvas;
       };
-      const row = (n: NetFact, block: string) => {
+      const row = (n: NetFact) => {
         const r = rates.get(n.name);
         const total = raw.get(n.name);
         const shown = store.visible(n);
@@ -323,7 +475,7 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
         const conduit = n.kind === 'cpu_port';
         return h(
           'div',
-          { class: 'x-row' + (shown ? '' : ' hid'), 'data-key': n.name, 'data-net': n.name, 'data-testid': 'nets-row', draggable: p.grouping === 'own' ? 'true' : undefined, 'data-drop': p.grouping === 'own' ? block : undefined, tabindex: '0' },
+          { class: 'x-row' + (shown ? '' : ' hid'), 'data-key': n.name, 'data-net': n.name, 'data-testid': 'nets-row', 'data-order': `n:${n.name}`, 'data-label': title, tabindex: '0' },
           h('input', { type: 'checkbox', checked: shown, title: t('Show in the list'), 'aria-label': `${t('Show in the list')}: ${title}` }),
           h('div', { class: 'x-name', title: realName(n) }, h('div', { class: 'x-n1' }, title), h('div', { class: 'x-n2' }, title !== n.name ? n.name : '')),
           h('div', { class: 'x-type', title: conduit ? t('The traffic of the switch ports passes through it') : undefined }, kindName(n)),
@@ -337,9 +489,8 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
       };
 
       const body: HTMLElement[] = [];
-      for (const b of blocks(p, list)) {
+      for (const b of store.blocks(s, point, found)) {
         const folded = !!p.folded[b.id];
-        const drop = p.grouping === 'own' ? b.id : undefined;
         if (b.name !== null) {
           // a packet once within the group too
           const sum = (f: 'rx' | 'tx') => (point ? b.nets.reduce((a, n) => a + (n.under ? 0 : (rates.get(n.name)?.[f] ?? 0)), 0) : undefined);
@@ -347,7 +498,7 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
           body.push(
             h(
               'div',
-              { class: 'x-group', 'data-key': `g:${b.id}`, 'data-drop': drop, 'data-testid': 'nets-group' },
+              { class: 'x-group', 'data-key': `g:${b.id}`, 'data-order': `g:${b.id}`, 'data-label': b.name, 'data-testid': 'nets-group', tabindex: '0', title: t('Drag to reorder (or Alt+↑ / Alt+↓).') },
               button('fold', folded ? '▸' : '▾', 'x-fold'),
               h('b', {}, b.name),
               h('span', { class: 'muted' }, String(b.nets.length)),
@@ -357,17 +508,17 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
           );
         }
         if (folded) continue;
-        for (const n of b.nets) body.push(row(n, b.id));
-        if (drop !== undefined && !b.nets.length) body.push(h('div', { class: 'x-empty muted', 'data-key': `e:${b.id}`, 'data-drop': drop }, t('Drag a network here')));
+        for (const n of b.nets) body.push(row(n));
+        if (p.grouping === 'own' && !b.nets.length) body.push(h('div', { class: 'x-empty muted', 'data-key': `e:${b.id}`, 'data-order': `e:${b.id}` }, t('Drag a network here')));
       }
       if (!list.length) body.push(h('div', { class: 'muted', 'data-key': 'nothing' }, t('Nothing found')));
 
       const option = (v: string, text: string) => h('option', { value: v, 'data-key': v }, text);
-      patch(el, [
+      keepFocus(el, () => patch(el, [
         h('div', { class: 'tm-head', 'data-key': 'head' }, h('h2', { 'data-testid': 'md-title' }, t('Networks')), h('div', { class: 'tm-model' }, host())),
         h(
           'div',
-          { class: 'x-sum', 'data-key': 'sum', title: countedText(s, store) || undefined, 'data-testid': 'nets-sum' },
+          { class: 'x-sum', 'data-key': 'sum', title: countedText(s, store, point) || undefined, 'data-testid': 'nets-sum' },
           stat('rx', t('Receive'), bits(point?.rx), NET),
           stat('tx', t('Send'), bits(point?.tx), NET, true),
           stat('active', t('Active'), String(last.filter((n) => n.state === 'up').length)),
@@ -377,13 +528,15 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
           'div',
           { class: 'x-tools', 'data-key': 'tools' },
           h('label', { 'data-key': 'gl' }, t('Grouping'), h('select', { 'data-testid': 'nets-grouping' }, option('type', t('By type')), option('own', t('My groups')), option('none', t('No groups')))),
+          h('label', { 'data-key': 'sl' }, t('Sorting'), h('select', { 'data-testid': 'nets-sort' }, option('own', t('My order')), option('name', t('By name')), option('speed', t('By speed')), option('total', t('By traffic')))),
           h('input', { type: 'search', 'data-testid': 'nets-search', placeholder: t('Search by name or IP'), 'aria-label': t('Search by name or IP') }),
           p.grouping === 'own' ? h('button', { type: 'button', class: 'tool-sm', 'data-act': 'gadd', 'data-key': 'add', 'data-testid': 'nets-add-group' }, `+ ${t('New group')}`) : null,
+          h('button', { type: 'button', class: 'tool-sm', 'data-act': 'order', 'data-key': 'order', 'data-testid': 'nets-reset-order', disabled: !store.reordered }, t('Reset order')),
           h('button', { type: 'button', class: 'tool-sm', 'data-act': 'reset', 'data-key': 'reset', 'data-testid': 'nets-reset' }, t('Reset')),
         ),
         h(
           'div',
-          { class: 'x-table', 'data-key': 'table' },
+          { class: 'x-table', 'data-key': 'table', 'data-netlist': '' },
           h(
             'div',
             { class: 'x-row x-th', 'data-key': 'th' },
@@ -399,9 +552,11 @@ export function netsPage(store: NetStore, host: () => string, open: (name: strin
           ),
           ...body,
         ),
-      ]);
-      const sel = el.querySelector('select')!;
-      if (sel.value !== p.grouping) sel.value = p.grouping;
+      ]));
+      for (const [id, value] of [['nets-grouping', p.grouping], ['nets-sort', p.sort]]) {
+        const sel = el.querySelector<HTMLSelectElement>(`select[data-testid="${id}"]`)!;
+        if (sel.value !== value) sel.value = value;
+      }
       el.querySelectorAll<Painted>('canvas').forEach((c) => c.paint?.());
     },
   };

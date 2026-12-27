@@ -11,6 +11,9 @@ lap() { [ -n "$STEP" ] && TIMES="$TIMES$(printf '  %-34s %4ds' "$STEP" $((SECOND
 lap "lint"
 bash scripts/clippy.sh | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
 
+lap "no HTML5 drag (it does not work in the window on Windows while file drop is on: use ui/src/reorder.ts)"
+if grep -rnE "dragstart|draggable: ?'true'" ui/src --include=*.ts; then rc=1; fi
+
 lap "i18n catalogs"
 node scripts/check-i18n.mjs | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
 

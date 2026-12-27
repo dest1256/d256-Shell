@@ -1094,5 +1094,12 @@ const catalog: Record<string, string> = {
   "Download {0}": "下载 {0}",
   "Monitor column: order": "监视器栏：顺序",
   "Monitor list: order": "监视器列表：顺序",
+  "Sorting": "排序",
+  "My order": "自定义顺序",
+  "By name": "按名称",
+  "By speed": "按速度",
+  "By traffic": "按流量",
+  "Reset order": "重置顺序",
+  "Drag to reorder (or Alt+↑ / Alt+↓).": "拖动可调整顺序（或按 Alt+↑ / Alt+↓）。",
 };
 export default catalog;

@@ -61,6 +61,12 @@ export interface Reorder {
   move(moving: string[], target: string, after: boolean): void;
   /** Where an element stands now (the screen may be a frame behind). */
   place(key: string): number;
+  /** May `moving` be put next to `target`? Everything may when absent. `keys`: asked for Alt+↑ / Alt+↓. */
+  accepts?(moving: string[], target: string, keys: boolean): boolean;
+  /** The place a target takes, where it is more than its own element (a header with the rows under it). */
+  area?(moving: string[], target: string): DOMRect | null;
+  /** Show the target in its own way (`null`: nothing to show); true: no line is drawn then. */
+  over?(moving: string[], target: string | null): boolean;
 }
 
 const itemOf = (r: Reorder, t: EventTarget | null): HTMLElement | null => {
@@ -74,6 +80,9 @@ export function attachReorder(r: Reorder): void {
   r.root.addEventListener('pointerdown', (e) => {
     const item = itemOf(r, e.target);
     if (!item || e.button !== 0 || (r.handle && !(e.target as Element).closest(r.handle))) return;
+    // a box, a list or a button inside the element is used, not dragged
+    const inner = (e.target as Element).closest('input, select, button, a');
+    if (inner && inner !== item && item.contains(inner)) return;
     const key = item.dataset.order!;
     const label = item.dataset.label ?? item.textContent ?? key;
     const sx = e.clientX;
@@ -82,15 +91,16 @@ export function attachReorder(r: Reorder): void {
     let line: HTMLElement | null = null;
     let moving: string[] = [];
     let drop: { key: string; after: boolean } | null = null;
+    const rectOf = (el: HTMLElement) => r.area?.(moving, el.dataset.order!) ?? el.getBoundingClientRect();
     const find = (x: number, y: number) => {
       drop = null;
       const box = r.scroller.getBoundingClientRect();
       if (x < box.left || x > box.right || y < box.top || y > box.bottom) return;
-      const list = items(r).filter((el) => !moving.includes(el.dataset.order!));
+      const list = items(r).filter((el) => !moving.includes(el.dataset.order!) && (r.accepts?.(moving, el.dataset.order!, false) ?? true));
       let at: HTMLElement | undefined;
       let after = false;
       for (const el of list) {
-        const b = el.getBoundingClientRect();
+        const b = rectOf(el);
         at = el;
         after = y > b.top + b.height / 2;
         if (y < b.bottom) break;
@@ -113,9 +123,10 @@ export function attachReorder(r: Reorder): void {
       else if (m.clientY > box.bottom - 24) r.scroller.scrollTop += 14;
       find(m.clientX, m.clientY);
       const over = drop && items(r).find((el) => el.dataset.order === drop!.key);
-      line!.style.display = over ? '' : 'none';
-      if (over) {
-        const b = over.getBoundingClientRect();
+      const marked = !!r.over?.(moving, over ? drop!.key : null);
+      line!.style.display = over && !marked ? '' : 'none';
+      if (over && !marked) {
+        const b = rectOf(over);
         line!.style.left = `${b.left}px`;
         line!.style.width = `${b.width}px`;
         line!.style.top = `${(drop!.after ? b.bottom : b.top) - 1}px`;
@@ -127,6 +138,7 @@ export function attachReorder(r: Reorder): void {
       window.removeEventListener('pointercancel', end);
       window.removeEventListener('keydown', esc, true);
       if (!ghost) return;
+      r.over?.(moving, null);
       ghost.remove();
       line?.remove();
       ghost = null;
@@ -160,6 +172,7 @@ export function attachReorder(r: Reorder): void {
     const moving = r.moving(key, k.shiftKey);
     const all = items(r)
       .map((el) => el.dataset.order!)
+      .filter((x) => moving.includes(x) || (r.accepts?.(moving, x, true) ?? true))
       .sort((a, b) => r.place(a) - r.place(b));
     const up = k.key === 'ArrowUp';
     const inside = all.map((x, i) => (moving.includes(x) ? i : -1)).filter((i) => i >= 0);
@@ -169,6 +182,22 @@ export function attachReorder(r: Reorder): void {
     if (all[at] === undefined) return;
     r.move(moving, all[at], !up);
   });
+}
+
+/**
+ * A new arrangement of what there is now: what was saved and is not there now stays after the one it stood after.
+ */
+export function keepAbsent(saved: readonly string[], next: readonly string[]): string[] {
+  const out = [...next];
+  const have = new Set(out);
+  saved.forEach((k, i) => {
+    if (have.has(k)) return;
+    let j = i - 1;
+    while (j >= 0 && !have.has(saved[j])) j--;
+    out.splice(j >= 0 ? out.indexOf(saved[j]) + 1 : 0, 0, k);
+    have.add(k);
+  });
+  return out;
 }
 
 /** After the elements were put in their new order: the one that had the focus gets it back (a move drops it). */

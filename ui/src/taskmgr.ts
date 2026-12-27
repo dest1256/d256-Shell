@@ -23,7 +23,8 @@ export const diskTitle = (name: string, idx: number) => {
   if (!win) return t('Disk {0} ({1})', idx, name);
   return win[2] ? t('Disk {0} ({1})', win[1], win[2]) : t('Disk {0}', win[1]);
 };
-export const fmtGhz = (mhz: number | null | undefined) => (mhz ? `${(mhz / 1000).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GHz` : '—');
+/** Empty where the computer does not tell its frequency: nothing is shown then, no dash. */
+export const fmtGhz = (mhz: number | null | undefined) => (mhz ? `${(mhz / 1000).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GHz` : '');
 
 /** The part of the history shown on the graphs (about a minute, like the task manager). */
 export function windowOf(hist: Point[], intervalSec: number): { pts: Point[]; n: number } {
@@ -102,6 +103,7 @@ function cpuView(onToggle: () => void, total: boolean): View {
       util.set(fmtPct(last?.cpu));
       speed.set(s.why?.mhz ? t('No data') : fmtGhz(s.cpu_mhz));
       speed.el.title = whyText(s.why?.mhz);
+      speed.el.style.display = s.cpu_mhz || s.why?.mhz ? '' : 'none';
       util.el.title = whyText(s.why?.cpu);
       threads.set(s.load ? String(s.load.procs) : '—');
       up.set(fmtDuration(s.uptime));
@@ -500,10 +502,10 @@ export class MonitorDetail {
   private nets: NetStore;
   /** The keys of what there is now, in the default order. */
   private have: string[] = [];
-  private resetOrder = h('button', { class: 'tool-sm tm-order-reset', type: 'button', 'data-testid': 'md-order-reset', onclick: () => this.saveOrder(undefined) }, t('Default order'));
+  private resetOrder = h('button', { class: 'tool-sm tm-order-reset', type: 'button', 'data-testid': 'md-order-reset', onclick: () => (this.saveOrder(undefined), this.nets.resetOrder()) }, t('Default order'));
 
   constructor(private src: MonitorSource) {
-    this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left' }, this.side, this.resetOrder, this.rateBox()), this.main);
+    this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left', 'data-netlist': '' }, this.side, this.resetOrder, this.rateBox()), this.main);
     this.nets = NetStore.of(src.target);
     const offSrc = src.subscribe(() => this.schedule());
     const offNets = this.nets.subscribe(() => this.schedule());
@@ -515,7 +517,16 @@ export class MonitorDetail {
       scroller: this.side,
       // the page "Networks" stands for all of them
       moving: (key, shift) => (shift || key === 'nets' ? this.order().filter((k) => SIDE_GROUPS.group(k) === SIDE_GROUPS.group(key)) : [key]),
-      move: (keys, target, after) => this.saveOrder(moveKeys(this.order(), keys, target, after)),
+      move: (keys, target, after) => this.moved(keys, target, after),
+      // a network does not leave its group of the page "Networks"
+      accepts: (keys, target) => {
+        const s = this.src.last;
+        if (!s || keys.length !== 1 || !keys[0].startsWith('net:') || !target.startsWith('net:')) return true;
+        const groups = this.nets.blocks(s, undefined);
+        const of = (key: string) => groups.findIndex((b) => b.nets.some((n) => n.name === key.slice(4)));
+        const veth = factsOf(s).some((n) => `net:${n.name}` === keys[0] && n.kind === 'veth');
+        return of(keys[0]) === of(target) && !veth;
+      },
       place: (key) => this.order().indexOf(key),
     });
     this.off = ((off) => {
@@ -619,7 +630,7 @@ export class MonitorDetail {
     none('disks', t('Disks'), C.disk);
     const facts = factsOf(s);
     if (facts.length) {
-      out.push({ key: 'nets', title: t('Networks'), sub: last ? `↓ ${fmtBits(last.rx)}` : '…', sub2: last ? `↑ ${fmtBits(last.tx)}` : '\u00a0', tip: countedText(s, this.nets), color: C.net, data: pts.map((p) => p.rx), data2: pts.map((p) => p.tx) });
+      out.push({ key: 'nets', title: t('Networks'), sub: last ? `↓ ${fmtBits(last.rx)}` : '…', sub2: last ? `↑ ${fmtBits(last.tx)}` : '\u00a0', tip: countedText(s, this.nets, last), color: C.net, data: pts.map((p) => p.rx), data2: pts.map((p) => p.tx) });
     }
     const shown = facts.filter((n) => this.nets.visible(n));
     for (const n of shown) {
@@ -643,8 +654,37 @@ export class MonitorDetail {
     return out;
   }
 
+  /** The list as it stands: its own order, with the places of the networks filled in the order of the page "Networks". */
   private order(): string[] {
-    return mergeOrder(getSettings().monitor_side_order[this.src.target], this.have, SIDE_GROUPS);
+    const out = mergeOrder(getSettings().monitor_side_order[this.src.target], this.have, SIDE_GROUPS);
+    const s = this.src.last;
+    if (!s) return out;
+    const here = new Set(this.have);
+    const hist = this.src.history;
+    const nets = this.nets.names(s, hist[hist.length - 1]).map((n) => `net:${n}`).filter((k) => here.has(k));
+    const known = new Set(nets);
+    let next = 0;
+    return out.map((k) => (known.has(k) ? nets[next++] : k));
+  }
+
+  /** A move in the list: the sequence of the networks in it is theirs on the page "Networks" too. */
+  private moved(keys: string[], target: string, after: boolean): void {
+    const s = this.src.last;
+    if (!s) return;
+    const order = this.order();
+    const next = moveKeys(order, keys, target, after);
+    const netsOf = (l: string[]) => l.filter((k) => k.startsWith('net:')).map((k) => k.slice(4));
+    const was = netsOf(order);
+    const now = netsOf(next);
+    if (now.join('\n') !== was.join('\n')) {
+      // the hidden networks stay where they are between the ones the list shows
+      const shown = new Set(now);
+      let at = 0;
+      const hist = this.src.history;
+      const all = this.nets.names(s, hist[hist.length - 1]).map((n) => (shown.has(n) ? now[at++] : n));
+      this.nets.change((p) => this.nets.arrange(s, all, p));
+    }
+    if (next.join('\n') !== order.join('\n')) this.saveOrder(next);
   }
 
   private saveOrder(order: string[] | undefined): void {
@@ -704,7 +744,7 @@ export class MonitorDetail {
       while (at > 0 && SIDE_GROUPS.group(items[at - 1].key) !== 'net') at--;
       items.splice(at || items.length, 0, hidden);
     }
-    this.resetOrder.hidden = !getSettings().monitor_side_order[this.src.target];
+    this.resetOrder.hidden = !getSettings().monitor_side_order[this.src.target] && !this.nets.reordered;
     // an adapter that is hidden from the list can still be looked at (opened from the page "Networks")
     if (!items.some((x) => x.key === this.selected) && !(this.selected.startsWith('net:') && factsOf(s).some((n) => `net:${n.name}` === this.selected))) this.selected = 'cpu';
 

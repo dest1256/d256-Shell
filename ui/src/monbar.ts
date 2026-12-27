@@ -7,6 +7,7 @@ import { locale, t } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
 import { whyText } from './winsource';
 import { countedText } from './nets';
+import { attachReorder } from './reorder';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { freeText, mountsOf, ofText, percentFull, stateText } from './space';
 
@@ -296,7 +297,6 @@ export class MonitorBar {
   private async configure(): Promise<void> {
     await modal<void>((close) => {
       const list = h('div', { class: 'cfg-list', 'data-testid': 'bar-list' });
-      let dragged = '';
       /** The list shows the choice at once; the settings answer a moment later. */
       let items = this.items();
       let custom = saved().some((x) => x.id === ORDER);
@@ -313,7 +313,6 @@ export class MonitorBar {
         custom = true;
         commit();
       };
-      const after = (id: string, onto: string) => items.findIndex((x) => x.id === id) < items.findIndex((x) => x.id === onto);
       const draw = () => {
         const top = list.scrollTop;
         clear(list);
@@ -324,39 +323,22 @@ export class MonitorBar {
           const sel = h('select', { 'aria-label': it.name }, ...it.views.map((v) => h('option', { value: v }, VIEW_NAMES[v]()))) as HTMLSelectElement;
           sel.value = it.view;
           sel.addEventListener('change', () => ((it.view = sel.value as View), commit()));
-          const row = h('div', { class: 'cfg-row' + (it.on ? '' : ' off'), draggable: 'true', tabindex: '0', 'data-testid': 'bar-row', 'data-id': it.id }, h('span', { class: 'cfg-grip' }, '⠿'), box, h('span', { class: 'cfg-n', title: it.name }, it.name), sel);
-          row.addEventListener('dragstart', (e) => {
-            dragged = it.id;
-            row.classList.add('drag');
-            (e as DragEvent).dataTransfer!.setData('text/plain', it.id);
-          });
-          row.addEventListener('dragover', (e) => {
-            if (!dragged) return;
-            e.preventDefault();
-            list.querySelectorAll('.over').forEach((x) => x.classList.remove('over'));
-            row.classList.add('over');
-          });
-          row.addEventListener('drop', (e) => {
-            e.preventDefault();
-            const id = dragged;
-            dragged = '';
-            move(id, it.id, after(id, it.id));
-          });
-          row.addEventListener('dragend', () => ((dragged = ''), list.querySelectorAll('.over, .drag').forEach((x) => x.classList.remove('over', 'drag'))));
-          row.addEventListener('keydown', (e) => {
-            const k = e as KeyboardEvent;
-            if (!k.altKey || (k.key !== 'ArrowUp' && k.key !== 'ArrowDown')) return;
-            e.preventDefault();
-            const other = items[items.findIndex((x) => x.id === it.id) + (k.key === 'ArrowUp' ? -1 : 1)];
-            if (!other) return;
-            move(it.id, other.id, k.key === 'ArrowDown');
-            list.querySelector<HTMLElement>(`[data-id="${CSS.escape(it.id)}"]`)?.focus();
-          });
+          const row = h('div', { class: 'cfg-row' + (it.on ? '' : ' off'), tabindex: '0', 'data-testid': 'bar-row', 'data-id': it.id, 'data-order': it.id, 'data-label': it.name }, h('span', { class: 'cfg-grip' }, '⠿'), box, h('span', { class: 'cfg-n', title: it.name }, it.name), sel);
           list.append(row);
         }
         list.scrollTop = top;
       };
       draw();
+      attachReorder({
+        root: list,
+        scroller: list,
+        moving: (id) => [id],
+        move: ([id], onto, below) => {
+          move(id, onto, below);
+          if (document.activeElement === document.body) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)?.focus();
+        },
+        place: (id) => items.findIndex((x) => x.id === id),
+      });
       const reset = () => {
         items = this.src.last ? arrange(available(this.src.last, this.src.space.cards ?? [], !this.src.local), []) : [];
         custom = false;

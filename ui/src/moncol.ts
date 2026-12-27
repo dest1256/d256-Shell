@@ -5,7 +5,7 @@ import { t } from './i18n';
 import { icon } from './icons';
 import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
 import { countersDown, whyText } from './winsource';
-import { countedText } from './nets';
+import { countedText, NetStore } from './nets';
 import { attachReorder, Grouping, keepFocus, mergeOrder, moveKeys } from './reorder';
 import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
 import { renderSpace, SpaceHistory } from './space';
@@ -86,7 +86,7 @@ interface Spec {
   space?: SpaceHistory;
 }
 
-function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory): Spec[] {
+function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory, nets: NetStore): Spec[] {
   const last = pts[pts.length - 1];
   const out: Spec[] = [];
   const multi = (s.gpus?.length ?? 0) > 1;
@@ -108,7 +108,7 @@ function specs(chosen: Set<string>, s: Sample, pts: Point[], space: SpaceHistory
       out.push({
         id: 'net',
         title: t('Network'),
-        tip: whyText(s.why?.net) || countedText(s),
+        tip: whyText(s.why?.net) || countedText(s, nets, last),
         value: s.why?.net ? t('No data') : last ? `↓ ${fmtRate(last.rx)}  ↑ ${fmtRate(last.tx)}` : '…',
         color: COLORS.rx,
         series: [
@@ -246,6 +246,7 @@ export class MonitorColumn {
       this.watch?.release();
       this.key = key;
       this.watch = monitors.watch(key, this.active, () => this.parts());
+      void NetStore.of(key).load();
       this.offSrc = this.watch.src.subscribe(() => this.schedule());
       for (const tl of this.tiles.values()) tl.el.remove();
       this.tiles.clear();
@@ -378,7 +379,7 @@ export class MonitorColumn {
     const { pts, n } = windowOf(src.history, src.intervalSec);
     const order = this.order();
     const place = (x: Spec) => order.indexOf(x.order ?? x.id);
-    const list = specs(this.chosen(), s, pts, src.space).sort((a, b) => place(a) - place(b));
+    const list = specs(this.chosen(), s, pts, src.space, NetStore.of(this.key)).sort((a, b) => place(a) - place(b));
     const keep = new Set(list.map((x) => x.id));
     for (const [id, tl] of this.tiles) {
       if (!keep.has(id)) {
