@@ -237,6 +237,8 @@ export interface TermOpened {
   engine?: 'openssh' | 'builtin';
   /** This ssh may stay silent here (Windows, through a jump host): say what to do when nothing comes. */
   silence_hint?: boolean;
+  /** The built-in terminal was chosen and the arguments ask for port forwarding, which it does not do. */
+  forwarding_ignored?: boolean;
 }
 
 export interface Status {

@@ -1101,7 +1101,8 @@ const catalog: Record<string, string> = {
   "By traffic": "По объёму трафика",
   "Reset order": "Сбросить порядок",
   "Drag to reorder (or Alt+↑ / Alt+↓).": "Перетащите, чтобы изменить порядок (или Alt+↑ / Alt+↓).",
-  "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH.": "Автоматически: в Windows терминал через jump-хост открывается встроенным клиентом, системный OpenSSH там может молчать. Проброс портов и другие аргументы OpenSSH этого сервера действуют только с системным OpenSSH.",
-  "No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.": "Нет ответа от ssh 20 секунд: ни вывода, ни вопроса. Через jump-хост системный OpenSSH в Windows может молчать. Выберите для этого сервера движок терминала «Встроенный» или «Автоматически» и откройте терминал заново.",
+  "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two.": "Автоматически: в Windows терминал через jump-хост открывается встроенным клиентом: один вход вместо двух.",
+  "No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.": "Нет ответа от ssh 20 секунд: ни вывода, ни вопроса. Встроенный движок терминала работает через jump-хост, заданный в аргументах сервера (-J); глобальные и прочие дополнительные аргументы, в том числе проброс портов, он не применяет.",
+  "Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.": "Проброс портов из дополнительных аргументов OpenSSH со встроенным движком терминала не работает. Чтобы он работал, выберите «Системный OpenSSH».",
 };
 export default catalog;

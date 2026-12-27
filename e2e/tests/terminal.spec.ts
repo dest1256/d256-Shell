@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
-import { acceptHostKey, addServer, connectFirst, createVault, PASS, totp } from '../helpers';
+import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc, totp } from '../helpers';
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -309,6 +309,27 @@ async function silentCase(page: Page, mute: boolean) {
   await acceptHostKey(page);
   await expect(page.getByTestId('tab-s1')).toBeVisible();
 }
+
+test('the built-in terminal warns once that port forwarding does not work', async ({ page }) => {
+  bridge = await startBridge();
+  await page.goto(bridge.url);
+  await createVault(page);
+  await rpc(bridge.url, 'set_settings', { terminal_engine: 'builtin' });
+  await rpc(bridge.url, 'save_server', { name: 'F', host: 'sshd-password', port: 22, username: 'tester', password: PASS, ssh_extra_args: '-L 8080:localhost:80' });
+  await page.reload();
+  await expect(page.getByTestId('server-list')).toBeVisible();
+  await connectFirst(page);
+  await acceptHostKey(page);
+  const warning = page.locator('.toast', { hasText: 'Port forwarding' });
+  await expect(warning).toHaveCount(1);
+  await expect(warning).toHaveCount(0, { timeout: 30_000 });
+  // the same server again: not told twice
+  await page.getByTestId('tab-home').click();
+  await connectFirst(page);
+  await expect(page.getByTestId('tab-s2')).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(warning).toHaveCount(0);
+});
 
 test('a terminal that may stay silent says what to do after 20 seconds of nothing', async ({ page }) => {
   await silentCase(page, true);

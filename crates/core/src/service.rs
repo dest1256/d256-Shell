@@ -303,6 +303,7 @@ impl Service {
             plan.terminal
         };
         // `ssh.exe` through a jump host may show nothing: the window says what to do when it stays silent
+        let forwarding_ignored = plan.forwarding_ignored;
         let silence_hint = cfg!(windows) && plan.jumps && terminal == Engine::OpenSsh;
         let (engine, program, mode, version_raw) = match (terminal, plan.ssh) {
             (Engine::Builtin, _) => (
@@ -330,7 +331,7 @@ impl Service {
             .hub
             .term_open(sid, dim("cols", 80), dim("rows", 24), &ctx)?;
         Ok(
-            json!({ "term_id": term_id, "engine": engine.name(), "mode": mode.name(), "ssh_version": version_raw, "silence_hint": silence_hint }),
+            json!({ "term_id": term_id, "engine": engine.name(), "mode": mode.name(), "ssh_version": version_raw, "silence_hint": silence_hint, "forwarding_ignored": forwarding_ignored }),
         )
     }
 

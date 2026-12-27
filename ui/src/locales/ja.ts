@@ -1101,7 +1101,8 @@ const catalog: Record<string, string> = {
   "By traffic": "通信量順",
   "Reset order": "順序をリセット",
   "Drag to reorder (or Alt+↑ / Alt+↓).": "ドラッグして並べ替え（または Alt+↑ / Alt+↓）。",
-  "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH.": "自動：Windows では踏み台ホスト経由のターミナルは内蔵クライアントを使います。システムの OpenSSH は無応答になることがあります。このサーバーのポート転送やその他の OpenSSH 引数は、システムの OpenSSH でのみ有効です。",
-  "No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.": "ssh から 20 秒間応答がありません。出力も確認もありません。踏み台ホスト経由では Windows のシステム OpenSSH が無応答になることがあります。このサーバーのターミナルエンジンを「内蔵」か「自動」にして、ターミナルを開き直してください。",
+  "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two.": "自動：Windows では踏み台ホスト経由のターミナルは内蔵クライアントを使います。ログインは 2 回ではなく 1 回です。",
+  "No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.": "ssh から 20 秒間応答がありません。出力も確認もありません。「内蔵」ターミナルエンジンはサーバーの引数で指定した踏み台ホスト (-J) を経由して動作します。グローバル引数やその他の追加引数（ポート転送を含む）は適用しません。",
+  "Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.": "追加の OpenSSH 引数のポート転送は、「内蔵」ターミナルエンジンでは機能しません。使うには「システムの OpenSSH」を選んでください。",
 };
 export default catalog;

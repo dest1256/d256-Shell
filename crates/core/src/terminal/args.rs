@@ -201,6 +201,48 @@ pub fn jump_hops(extra: &str) -> Result<Vec<JumpSpec>, ArgsError> {
     }
 }
 
+/// The options of the extra arguments as (flag, value); flags without a value have an empty one. `None`: not allowed.
+fn options(extra: &str) -> Option<Vec<(String, String)>> {
+    let mut argv = validate_extra(extra).ok()?.into_iter();
+    let mut out = Vec::new();
+    while let Some(flag) = argv.next() {
+        let takes = flag == "-o" || ARG_FLAGS.iter().any(|c| flag == format!("-{c}"));
+        let value = if takes { argv.next()? } else { String::new() };
+        out.push((flag, value));
+    }
+    Some(out)
+}
+
+fn option_name(spec: &str) -> String {
+    spec.split(|c: char| c == '=' || c.is_whitespace())
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+/// Do the arguments hold nothing but jump hosts (`-J`, `-o ProxyJump=`)? Those are all the built-in client takes from
+/// them.
+pub fn only_jump_args(extra: &str) -> bool {
+    options(extra).is_some_and(|o| {
+        o.iter()
+            .all(|(f, v)| f == "-J" || (f == "-o" && option_name(v) == "proxyjump"))
+    })
+}
+
+/// Do the arguments ask for port forwarding (`-L`, `-R`, `-D` or the options of the same)?
+pub fn has_port_forwarding(extra: &str) -> bool {
+    options(extra).is_some_and(|o| {
+        o.iter().any(|(f, v)| {
+            matches!(f.as_str(), "-L" | "-R" | "-D")
+                || (f == "-o"
+                    && matches!(
+                        option_name(v).as_str(),
+                        "localforward" | "remoteforward" | "dynamicforward"
+                    ))
+        })
+    })
+}
+
 /// Validate user extras and return them as argv elements.
 pub fn validate_extra(extra: &str) -> Result<Vec<String>, ArgsError> {
     let toks = split_extra(extra)?;
@@ -527,6 +569,46 @@ mod tests {
         );
         assert_eq!(split_extra("").unwrap(), Vec::<String>::new());
         assert_eq!(split_extra("''").unwrap(), [""]);
+    }
+
+    #[test]
+    fn what_the_built_in_client_takes_from_the_arguments() {
+        for only in [
+            "",
+            "-J gw",
+            "-Jbob@gw:2222,gw2",
+            "-o ProxyJump=gw",
+            "-oProxyJump=gw",
+            "-J a -o \"ProxyJump b\"",
+        ] {
+            assert!(only_jump_args(only), "{only}");
+        }
+        for more in [
+            "-J gw -L 8080:localhost:80",
+            "-J gw -R9000:localhost:9000",
+            "-D 1080 -J gw",
+            "-J gw -A",
+            "-J gw -v",
+            "-J gw -i key",
+            "-J gw -o Compression=yes",
+            "-oServerAliveInterval=5",
+            "-J gw --", // not allowed at all: the system ssh path reports it
+        ] {
+            assert!(!only_jump_args(more), "{more}");
+        }
+        for fwd in [
+            "-L 8080:localhost:80",
+            "-R9000:localhost:9000",
+            "-J gw -D 1080",
+            "-o \"LocalForward=8080 localhost:80\"",
+            "-o \"RemoteForward 9000 localhost:9000\"",
+            "-oDynamicForward=1080",
+        ] {
+            assert!(has_port_forwarding(fwd), "{fwd}");
+        }
+        for none in ["", "-J gw", "-A -C", "-o Compression=yes"] {
+            assert!(!has_port_forwarding(none), "{none}");
+        }
     }
 
     #[test]

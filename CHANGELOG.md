@@ -8,7 +8,8 @@
 
 **Changed**
 - The default order of the monitor column is that of 1.10.0 again: processor, memory, video cards (then the processor temperature), disk space and disks, network, processes. What you had ticked stays ticked. The list of the “Monitor” tab keeps its order.
-- **Windows, a terminal through a jump host:** “Automatic” opens it with the built-in client (the system OpenSSH was seen to show nothing there); the reason is in the tooltip of the tab badge. “System OpenSSH” chosen by you stays; after 20 seconds without output or a question it says what to do. Port forwarding and other OpenSSH arguments work only with the System OpenSSH.
+- **Windows, a terminal through a jump host:** where the additional arguments of the server hold nothing but the jump host (`-J`) and the global ones are empty, “Automatic” opens it with the built-in client, which the files and the monitor use there already: one login instead of two (the reason is in the tooltip of the tab badge). With port forwarding or any other argument it stays the System OpenSSH, as before. Where the System OpenSSH shows no output and asks nothing for 20 seconds, the window says so.
+- **The built-in terminal chosen by you** says once that port forwarding from the additional arguments does not work with it.
 - Where a computer does not tell the frequency or the name of its processor, nothing is shown in their place (no dash).
 
 **Fixed**

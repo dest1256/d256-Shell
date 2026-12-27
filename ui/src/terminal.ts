@@ -20,6 +20,8 @@ export type TermState = 'busy' | 'ok' | 'off';
 
 /** How long a terminal that may stay silent is waited for. */
 const SILENCE_MS = 20_000;
+/** Servers already told that their port forwarding does not work with the built-in terminal (once per program run). */
+const forwardingTold = new Set<string>();
 /** The output without its complete escape sequences (ConPTY sends some at once); an unfinished one stays at the end. */
 const withoutEscapes = (s: string) => s.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[^[\]]/g, '');
 /** Is there anything to read before the unfinished sequence? */
@@ -286,11 +288,15 @@ export class TerminalView {
       this.stopPrompts?.();
       this.stopPrompts = this.local ? null : watchPrompts(r.term_id, { serverId: this.serverId, maxMs: 120_000, onAsk: () => this.heard() });
       this.heard();
+      if ('forwarding_ignored' in r && r.forwarding_ignored && !forwardingTold.has(this.serverId ?? this.sessionId)) {
+        forwardingTold.add(this.serverId ?? this.sessionId);
+        toast(t('Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.'));
+      }
       let start = '';
       if ('silence_hint' in r && r.silence_hint) {
         this.silenceTimer = window.setTimeout(() => {
           this.silenceTimer = 0;
-          this.term.write(`\r\n\x1b[33m${t('No answer from ssh for 20 seconds: no output and no question. Through a jump host the System OpenSSH of Windows can stay silent. Set the terminal engine of this server to “Built-in” or “Automatic” and open the terminal again.')}\x1b[0m\r\n`);
+          this.term.write(`\r\n\x1b[33m${t('No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.')}\x1b[0m\r\n`);
         }, SILENCE_MS);
       }
       this.stopStream?.();

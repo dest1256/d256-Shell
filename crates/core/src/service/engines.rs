@@ -24,6 +24,8 @@ pub(super) struct Plan {
     /// The terminal is built-in only because of [`jump_terminal_is_builtin`]: the system ssh still takes it when the
     /// built-in client could not agree with the server.
     pub jump_rule: bool,
+    /// The user named the built-in terminal and the arguments ask for port forwarding, which it does not do.
+    pub forwarding_ignored: bool,
 }
 
 impl Plan {
@@ -79,10 +81,18 @@ pub(super) fn resolve(
     }
 }
 
-/// Windows: `ssh.exe` on ConPTY through a jump host was seen to show nothing at all (Windows 11 and Server 2025), so
-/// Automatic takes the built-in terminal there. A terminal engine named by the user is left alone.
-fn jump_terminal_is_builtin(want: &str, windows: bool, jumps: bool) -> bool {
-    windows && jumps && want == "auto"
+/// Windows, a connection through jump hosts: Automatic takes the built-in terminal, so that the terminal, the files and
+/// the monitor use one login instead of two. Only where it does everything that was asked: the arguments of the server
+/// hold nothing but the jump host. With forwarding or anything else the system ssh stays. So it does with any global
+/// argument: the built-in client does not apply those, a global `-J` neither. A terminal engine named by the user is left
+/// alone.
+fn jump_terminal_is_builtin(want: &str, windows: bool, global: &str, server: &str) -> bool {
+    use crate::terminal::args::{jump_hops, only_jump_args};
+    windows
+        && want == "auto"
+        && global.trim().is_empty()
+        && only_jump_args(server)
+        && jump_hops(server).is_ok_and(|h| !h.is_empty())
 }
 
 impl Service {
@@ -94,16 +104,19 @@ impl Service {
         let want = |k: &str| self.engine_for(k, server_id);
         let (w_files, w_mon) = (want("sftp_engine"), want("monitor_engine"));
         let extra = self.global_ssh_args();
-        let all_args = format!("{} {server_extra}", extra.as_deref().unwrap_or("").trim());
+        let global = extra.as_deref().unwrap_or("").trim();
+        let all_args = format!("{global} {server_extra}");
         let jumps = crate::terminal::args::jump_hops(all_args.trim()).is_ok_and(|h| !h.is_empty());
         let w_term = want("terminal_engine");
         let (mut terminal, mut n1) = resolve(&w_term, true, &ssh, false, shared_login);
-        let jump_rule =
-            terminal == Engine::OpenSsh && jump_terminal_is_builtin(&w_term, cfg!(windows), jumps);
+        let jump_rule = terminal == Engine::OpenSsh
+            && jump_terminal_is_builtin(&w_term, cfg!(windows), global, server_extra);
+        let forwarding_ignored =
+            w_term == "builtin" && crate::terminal::args::has_port_forwarding(all_args.trim());
         if jump_rule {
             terminal = Engine::Builtin;
             n1 = Some(
-                "Automatic: on Windows the terminal through a jump host uses the built-in client, the system OpenSSH can stay silent there. Port forwarding and other OpenSSH arguments of this server work only with the System OpenSSH."
+                "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two."
                     .into(),
             );
         }
@@ -147,6 +160,7 @@ impl Service {
             fallback,
             jumps,
             jump_rule,
+            forwarding_ignored,
         }
     }
 
@@ -351,12 +365,23 @@ mod tests {
 
     #[test]
     fn automatic_takes_the_built_in_terminal_through_a_jump_host_on_windows_only() {
-        assert!(jump_terminal_is_builtin("auto", true, true));
+        let takes = jump_terminal_is_builtin;
+        assert!(takes("auto", true, "", "-J gw"));
+        assert!(takes("auto", true, "  ", "-o ProxyJump=gw"));
         // elsewhere, without a jump host, or with an engine the user named: nothing changes
-        assert!(!jump_terminal_is_builtin("auto", false, true));
-        assert!(!jump_terminal_is_builtin("auto", true, false));
-        assert!(!jump_terminal_is_builtin("openssh", true, true));
-        assert!(!jump_terminal_is_builtin("builtin", true, true));
+        assert!(!takes("auto", false, "", "-J gw"));
+        assert!(!takes("auto", true, "", ""));
+        assert!(!takes("auto", true, "", "-J none"));
+        assert!(!takes("openssh", true, "", "-J gw"));
+        assert!(!takes("builtin", true, "", "-J gw"));
+        // anything the built-in terminal would not do keeps the system ssh, from either field
+        for server in ["-J gw -L 1:h:2", "-J gw -R 1:h:2", "-J gw -D 1", "-J gw -A"] {
+            assert!(!takes("auto", true, "", server), "{server}");
+        }
+        for global in ["-L 1:h:2", "-D 1", "-C", "-J gw"] {
+            assert!(!takes("auto", true, global, "-J gw"), "{global}");
+            assert!(!takes("auto", true, global, ""), "{global}");
+        }
     }
 
     #[test]
