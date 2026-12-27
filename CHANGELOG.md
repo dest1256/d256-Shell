@@ -18,6 +18,9 @@
 - **Windows, a program folder with Cyrillic or other letters outside ASCII** on a drive without short (8.3) names: `ssh.exe` could not start the helper that gives it the saved password (“CreateProcessW failed error:2”), with and without a jump host. This was so in earlier versions too.
 - **ARM Linux** (Raspberry Pi, OpenWrt, Ampere and others): the frequency of the processor is read from `cpufreq`, its name is told from the codes of the cores (with every kind of core and the number of them) and the board from the device tree, for servers and for this computer.
 
+**Known issues**
+- **Windows, jump hosts:** the OpenSSH of Windows (`ssh.exe`) occasionally hangs through a jump host: both logins are accepted and then nothing appears. “Automatic” does not use it there (see “Changed”). Otherwise close the tab and open it again.
+
 ## 1.10.3 — 2026-12-23
 **Changed**
 - **The license is now GPL-3.0-only** (it was MIT), with additional terms under section 7 (see `NOTICE`): keep the attribution of the original author, mark modified versions as changed; the name and the icon of d256 Shell are not licensed. Versions up to and including 1.10.2 remain available under the MIT License (`LICENSES/MIT-old.txt`). The program itself works as before.

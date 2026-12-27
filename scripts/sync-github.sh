@@ -23,8 +23,11 @@ tar cf - $RUST_EXCLUDE --exclude=node_modules --exclude=./ui/dist --exclude=targ
 perl -pi -e "s/(d256shell[_-])\d+\.\d+\.\d+([_-](?:amd64|linux))/\${1}$VER\$2/g" "$G/README.md"
 # builds for the Release page
 mkdir -p "$G/releases"
-[ -f dist/d256Shell.zip ] && cp dist/d256Shell.zip "$G/releases/" && cp dist/SHA256SUMS.txt "$G/releases/SHA256SUMS-windows.txt"
-if [ -d dist/linux ]; then
+# (only local builds of this version: an older one left in dist/ must not look like it; the release itself is built by release.yml)
+if [ dist/d256Shell.zip -nt Cargo.toml ]; then
+  cp dist/d256Shell.zip "$G/releases/" && cp dist/SHA256SUMS.txt "$G/releases/SHA256SUMS-windows.txt"
+fi
+if [ -f "dist/linux/d256shell-$VER-linux-x86_64.tar.gz" ]; then
   cp dist/linux/d256shell-$VER-linux-x86_64.tar.gz dist/linux/d256shell_${VER}_amd64.deb dist/linux/PKGBUILD "$G/releases/"
   cp dist/linux/d256shell.desktop dist/linux/LICENSE "$G/releases/"   # the PKGBUILD builds from these files
   cp dist/linux/SHA256SUMS.txt "$G/releases/SHA256SUMS-linux.txt"
