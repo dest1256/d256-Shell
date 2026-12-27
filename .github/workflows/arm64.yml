@@ -1,5 +1,5 @@
 # ARM64 builds, made and tested on real ARM64 machines: Windows (d256Shell-arm64.zip) and Linux (.deb, .tar.gz,
-# PKGBUILD-aarch64). Runs on a push to the branch 1.10.4, by hand, and as a part of the release (release.yml).
+# PKGBUILD-aarch64), and the terminal checks of Windows on x64 beside them. Runs on a push to the branch 1.10.4, by hand, and as a part of the release (release.yml).
 # Actions are pinned by commit SHA, permissions are minimal. The x64 builds are made elsewhere and are not touched.
 name: arm64
 
@@ -101,6 +101,32 @@ jobs:
         shell: pwsh
         run: ./scripts/ci/smoke-window.ps1 -Exe dist/d256Shell/d256Shell.exe
 
+      # End to end: the built program with its window opens a terminal through ssh.exe and gets a prompt. xterm.js
+      # answers ConPTY, as for a user. The policy key is a second way to open the debugging port of WebView2.
+      - name: A terminal through ssh.exe in the window of the built program
+        if: ${{ !cancelled() && steps.package.outcome == 'success' && env.D256_WIN_SSH_USER != '' }}
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force -Path $key -Name 'd256Shell.exe' -Value '--remote-debugging-port=9223' | Out-Null
+          Push-Location e2e; npm ci --ignore-scripts --no-audit; Pop-Location
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          node e2e/window-terminal.mjs dist/d256Shell/d256Shell.exe 2>&1 | Tee-Object ci-logs/window-terminal.log
+          exit $LASTEXITCODE
+
+      - name: The password of the test user is in no log
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $pw = $env:D256_WIN_SSH_PASS
+          if ($pw -and (Test-Path ci-logs)) {
+            $hit = Get-ChildItem ci-logs -File -Recurse | Where-Object { $_.Extension -ne '.png' } | Select-String -SimpleMatch -Pattern $pw -List
+            if ($hit) { Remove-Item $hit.Path -Force; Write-Error "the test password was in: $($hit.Path -join ', ')"; exit 1 }
+          }
+          Write-Host 'no secret in the logs'
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
@@ -112,6 +138,84 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-windows-arm64
+          path: ci-logs/
+          if-no-files-found: ignore
+
+  # The same terminal checks on an x64 processor, next to the ARM64 ones: a failure of one job only is the processor's (or
+  # its Windows'), of both it is not. Nothing of this job goes into a release.
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+
+      - name: ConPTY asks for the cursor position
+        shell: bash
+        run: |
+          mkdir -p ci-logs
+          cargo test --locked --no-fail-fast -p d256shell-core --lib conpty -- --nocapture 2>&1 | tee ci-logs/conpty.log
+
+      - name: Test sshd (OpenSSH Server of the runner, throw-away user)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: ./scripts/ci/setup-win-sshd.ps1
+
+      - name: Terminal, files and monitor over SSH
+        if: ${{ !cancelled() && env.D256_WIN_SSH_USER != '' }}
+        shell: bash
+        run: cargo test --locked --no-fail-fast -p d256shell-devbridge --test windows_ssh -- --test-threads=1 --nocapture 2>&1 | tee ci-logs/windows-ssh.log
+
+      - name: Build exe
+        id: build
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cd ui
+          npm ci
+          # the lock file lists the Linux x64 native packages only: the same versions for Windows x64 (official packages)
+          npm install --no-save --ignore-scripts --no-audit @typescript/typescript-win32-x64@7.0.2 @rolldown/binding-win32-x64-msvc@1.2.15 lightningcss-win32-x64-msvc@1.33.0
+          npm run build
+          test -f dist/index.html
+          cd ..
+          cargo install --locked tauri-cli --version "^2"
+          cargo tauri build --no-bundle -- --locked
+
+      # End to end: the built program with its window opens a terminal through ssh.exe and gets a prompt. xterm.js
+      # answers ConPTY, as for a user. The policy key is a second way to open the debugging port of WebView2.
+      - name: A terminal through ssh.exe in the window of the built program
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.D256_WIN_SSH_USER != '' }}
+        shell: pwsh
+        run: |
+          $key = 'HKCU:\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $key | Out-Null
+          New-ItemProperty -Force -Path $key -Name 'd256Shell.exe' -Value '--remote-debugging-port=9223' | Out-Null
+          Push-Location e2e; npm ci --ignore-scripts --no-audit; Pop-Location
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ci-logs | Out-Null
+          node e2e/window-terminal.mjs target/release/d256shell.exe 2>&1 | Tee-Object ci-logs/window-terminal.log
+          exit $LASTEXITCODE
+
+      - name: The password of the test user is in no log
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $pw = $env:D256_WIN_SSH_PASS
+          if ($pw -and (Test-Path ci-logs)) {
+            $hit = Get-ChildItem ci-logs -File -Recurse | Where-Object { $_.Extension -ne '.png' } | Select-String -SimpleMatch -Pattern $pw -List
+            if ($hit) { Remove-Item $hit.Path -Force; Write-Error "the test password was in: $($hit.Path -join ', ')"; exit 1 }
+          }
+          Write-Host 'no secret in the logs'
+      - if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: logs-windows-x64
           path: ci-logs/
           if-no-files-found: ignore
 

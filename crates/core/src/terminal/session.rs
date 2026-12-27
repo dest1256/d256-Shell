@@ -141,6 +141,34 @@ impl Shared {
     }
 }
 
+/// Is this nothing but the terminal's own answers to questions of the program: the cursor position
+/// (`ESC [ row ; col R`), the device attributes (`ESC [ ? … c`) and the focus reports (`ESC [ I`, `ESC [ O`)?
+/// ConPTY asks for the cursor position as soon as a terminal starts, before ssh shows its password prompt.
+fn is_terminal_report(data: &[u8]) -> bool {
+    let mut rest = data;
+    while !rest.is_empty() {
+        let Some(body) = rest.strip_prefix(b"\x1b[") else {
+            return false;
+        };
+        let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else {
+            return false;
+        };
+        let (params, fin) = (&body[..end], body[end]);
+        let numbers = |p: &[u8]| p.iter().all(|b| b.is_ascii_digit() || *b == b';');
+        let report = match fin {
+            b'R' => params.contains(&b';') && numbers(params),
+            b'c' => matches!(params.first(), Some(b'?' | b'>')) && numbers(&params[1..]),
+            b'I' | b'O' => params.is_empty(),
+            _ => false,
+        };
+        if !report {
+            return false;
+        }
+        rest = &body[end + 1..];
+    }
+    !data.is_empty()
+}
+
 pub struct TermSession {
     shared: Arc<Shared>,
     writer: Mutex<Box<dyn Write + Send>>,
@@ -277,10 +305,13 @@ impl TermSession {
         w.flush()
     }
 
-    /// Input typed by the user, forwarded unchanged. Disables the expect fallback for good.
+    /// Input from the terminal window, forwarded unchanged. What the user types disables the expect fallback for
+    /// good; the answers the terminal gives by itself (see [`is_terminal_report`]) do not.
     pub fn write(&self, data: &[u8]) -> std::io::Result<()> {
-        if let Some(e) = self.expect.lock().expect("lock").as_mut() {
-            e.on_user_input();
+        if !is_terminal_report(data) {
+            if let Some(e) = self.expect.lock().expect("lock").as_mut() {
+                e.on_user_input();
+            }
         }
         self.write_raw(data)
     }
@@ -318,6 +349,102 @@ impl TermSession {
 impl Drop for TermSession {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::is_terminal_report;
+
+    #[test]
+    fn answers_of_the_terminal_are_not_typing() {
+        for a in [
+            &b"\x1b[1;1R"[..],
+            b"\x1b[24;80R",
+            b"\x1b[?1;2c",
+            b"\x1b[>0;276;0c",
+            b"\x1b[I",
+            b"\x1b[O",
+            b"\x1b[1;1R\x1b[?1;2c",
+        ] {
+            assert!(is_terminal_report(a), "{a:?}");
+        }
+        // keys, text, and an answer followed by typed text
+        for t in [
+            &b""[..],
+            b"a",
+            b"\r",
+            b"\x1b",
+            b"\x1b[A",
+            b"\x1b[R",
+            b"\x1bOR",
+            b"\x1b[3~",
+            b"\x1b[1;1Ra",
+            b"x\x1b[1;1R",
+        ] {
+            assert!(!is_terminal_report(t), "{t:?}");
+        }
+    }
+}
+
+/// ConPTY is created with `PSEUDOCONSOLE_INHERIT_CURSOR` (portable-pty): it asks the terminal where the cursor is and
+/// shows the output of the process only after the answer. Whoever reads a session has to answer, as xterm.js does.
+#[cfg(all(test, windows))]
+mod conpty_tests {
+    use super::*;
+
+    fn escaped(b: &[u8]) -> String {
+        b.escape_ascii().to_string()
+    }
+
+    fn run(program: &str, args: &[&str], needle: &str) {
+        let s = TermSession::spawn(TermOptions {
+            program: program.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            env: vec![],
+            cols: 100,
+            rows: 30,
+            expect_password: None,
+            expect_target: None,
+            cwd: None,
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        let gather = |out: &mut Vec<u8>, time: Duration, needle: &str| {
+            let t = Instant::now();
+            while t.elapsed() < time && !String::from_utf8_lossy(out).contains(needle) {
+                match s.read(Duration::from_millis(100)) {
+                    ReadResult::Data(d) => out.extend(d),
+                    ReadResult::Timeout => {}
+                    ReadResult::Exited(_) => break,
+                }
+            }
+        };
+        gather(&mut out, Duration::from_secs(2), needle);
+        eprintln!("{program}: without an answer: {}", escaped(&out));
+        assert!(
+            out.windows(4).any(|w| w == b"\x1b[6n"),
+            "{program}: no question about the cursor: {}",
+            escaped(&out)
+        );
+        s.write(b"\x1b[1;1R").unwrap();
+        gather(&mut out, Duration::from_secs(20), needle);
+        eprintln!("{program}: after the answer: {}", escaped(&out));
+        assert!(
+            String::from_utf8_lossy(&out).contains(needle),
+            "{program}: no output after the answer: {}",
+            escaped(&out)
+        );
+    }
+
+    #[test]
+    fn conpty_asks_for_the_cursor_and_shows_the_output_after_the_answer() {
+        run("cmd.exe", &["/c", "echo d256-conpty"], "d256-conpty");
+        let ssh = std::path::PathBuf::from(std::env::var("SystemRoot").unwrap())
+            .join("System32\\OpenSSH\\ssh.exe");
+        if ssh.exists() {
+            run(ssh.to_str().unwrap(), &["-V"], "OpenSSH_");
+        }
     }
 }
 
@@ -452,6 +579,30 @@ mod tests {
             1,
             "typed more than once: {text:?}"
         );
+    }
+
+    #[test]
+    fn the_answers_of_the_terminal_leave_the_expect_fallback_on() {
+        // ConPTY (and BusyBox) ask for the cursor before the password prompt; xterm.js answers by itself
+        let s = TermSession::spawn(TermOptions {
+            program: "/bin/sh".into(),
+            args: vec![
+                "-c".into(),
+                "stty raw -echo; dd bs=1 count=6 >/dev/null 2>&1; stty -raw -echo; printf \"user@h's password: \"; read -r a; echo \"got:$a\"".into(),
+            ],
+            env: vec![],
+            cols: 80,
+            rows: 24,
+            expect_password: Some("s3cret".into()),
+            expect_target: None,
+            cwd: None,
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        s.write(b"\x1b[1;1R").unwrap();
+        let (out, _) = collect(&s, Duration::from_secs(6));
+        let text = String::from_utf8_lossy(&out).to_string();
+        assert!(text.contains("got:s3cret"), "{text:?}");
     }
 
     #[test]

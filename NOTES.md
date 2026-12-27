@@ -293,3 +293,4 @@ Author: dest1256.
 - ARM processors: names from "CPU implementer"/"CPU part" (crates/core/src/cpuid.rs), frequency from cpufreq; the test cpuinfo texts are written after the format, not captured from devices.
 - CI (arm64.yml) goes on after a failed step and uploads the logs as `logs-*` artifacts.
 - Dev container: the service has `pull_policy: build`; the old ssh clients are on the volume d256tauri-oldssh.
+- ConPTY: portable-pty creates it with `PSEUDOCONSOLE_INHERIT_CURSOR`, so conhost sends `ESC[6n` first and shows nothing of the process until it is answered. xterm.js answers; every other reader of a `TermSession` has to (tests/harness does). These answers do not count as typing (`is_terminal_report`). `e2e/window-terminal.mjs` (CI) checks a terminal through ssh.exe in the window of the built program, on x64 and ARM64.

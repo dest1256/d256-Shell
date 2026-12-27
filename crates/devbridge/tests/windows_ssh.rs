@@ -113,10 +113,8 @@ fn key_text_server(svc: &Service, e: &Env) -> String {
         .to_string()
 }
 
-/// The shell of the Windows sshd is cmd.exe: the prompt ends with `>`; `%USERNAME%` is expanded by the shell, so the typed
-/// text (which contains the percent signs) and the output (which does not) are told apart.
-const PROMPT: &str = ">";
-
+/// The shell of the Windows sshd is cmd.exe; `%USERNAME%` is expanded by the shell, so the typed text (which contains the
+/// percent signs) and the output (which does not) are told apart.
 fn run_marker(t: &mut Term, mark: &str) {
     let at = t.out.len();
     t.send(&format!("echo {mark}-%USERNAME%\r"));
@@ -205,7 +203,7 @@ fn the_system_ssh_runs_on_conpty_with_the_askpass_helper_and_no_password_on_the_
     let (mut t, info) = Term::open(&svc, &session);
     assert_eq!(info["engine"], "openssh", "{info}");
     assert_eq!(info["mode"], "askpass", "{info}");
-    t.expect(PROMPT, 0, T);
+    t.expect_prompt(T);
     run_marker(&mut t, "w1");
     // the exit code of the remote shell is reported
     t.send("exit 7\r");
@@ -227,7 +225,7 @@ fn the_built_in_terminal_works_on_windows_too() {
     let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
     let (mut t, info) = Term::open(&svc, &session);
     assert_eq!(info["engine"], "builtin", "{info}");
-    t.expect(PROMPT, 0, T);
+    t.expect_prompt(T);
     run_marker(&mut t, "w2");
     // no local ssh process for this terminal
     assert_eq!(svc.term_pid(&t.id), None);
@@ -250,7 +248,7 @@ fn key_login_with_a_key_file_and_with_the_key_of_the_vault_on_both_engines() {
             });
             let (mut t, info) = Term::open(&svc, &session);
             assert_eq!(info["engine"], engine, "{info}");
-            t.expect(PROMPT, 0, T);
+            t.expect_prompt(T);
             run_marker(&mut t, &format!("k{engine}{label}"));
             svc.call("disconnect", json!({"session_id": session}))
                 .unwrap();
@@ -338,8 +336,8 @@ fn jump_server(svc: &Service, e: &Env, password: &str, key: &str) -> String {
 fn shell_behind_the_hop(svc: &Arc<Service>, t: &mut Term, e: &Env) {
     let start = std::time::Instant::now();
     let mut seen = std::collections::HashSet::new();
-    while !t.text().contains(PROMPT) || !t.text().contains(&e.user) {
-        assert!(start.elapsed() < T, "no shell. Output:\n{}", t.text());
+    while !has_windows_prompt(&t.out) || !t.text().contains(&e.user) {
+        assert!(start.elapsed() < T, "no shell. {}", t.report());
         for p in svc
             .call("poll_prompts", json!({"attempt": t.id}))
             .unwrap()
@@ -591,7 +589,7 @@ fn the_ssh_in_the_data_openssh_folder_is_found_first_and_works() {
     let sid = password_server(&svc, &e);
     let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
     let (mut t, _) = Term::open(&svc, &session);
-    t.expect(PROMPT, 0, T);
+    t.expect_prompt(T);
     run_marker(&mut t, "w9");
     // the process that carries the terminal runs this very file
     let paths = image_paths("ssh.exe");
@@ -613,7 +611,7 @@ fn no_console_window_of_our_own_appears_while_everything_runs_through_ssh_exe() 
     let sid = key_text_server(&svc, &e); // the key is staged through icacls: that spawn has no window either
     let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
     let (mut t, _) = Term::open(&svc, &session);
-    t.expect(PROMPT, 0, T);
+    t.expect_prompt(T);
     run_marker(&mut t, "w10");
     let _ = svc.call(
         "monitor_sample",

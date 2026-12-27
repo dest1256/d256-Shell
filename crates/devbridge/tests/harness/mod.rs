@@ -5,6 +5,7 @@ use super::common::*;
 use base64ct::{Base64, Encoding};
 use d256shell_core::paths;
 use d256shell_core::service::Service;
+use d256shell_core::terminal::expect::strip_ansi;
 use d256shell_core::terminal::session::ReadResult;
 use d256shell_core::vault::KdfParams;
 use serde_json::{json, Value};
@@ -111,6 +112,58 @@ pub struct Term {
     pub id: String,
     pub out: Vec<u8>,
     pub exit: Option<i32>,
+    /// Questions about the cursor position that have been answered.
+    answered: usize,
+}
+
+/// The question “where is the cursor?” (`ESC [ 6 n`).
+const CURSOR_QUESTION: &[u8] = b"\x1b[6n";
+
+/// The output as text with everything invisible written out (`\x1b`, `\r`), for the messages of failed tests.
+pub fn escaped(out: &[u8]) -> String {
+    let mut s = String::new();
+    for c in String::from_utf8_lossy(out).chars() {
+        match c {
+            '\n' => s.push_str("\\n\n"),
+            '\r' => s.push_str("\\r"),
+            '\x1b' => s.push_str("\\x1b"),
+            c if c.is_control() => s.push_str(&format!("\\x{:02x}", c as u32)),
+            c => s.push(c),
+        }
+    }
+    s
+}
+
+/// Is there a shell prompt in the output? Escape sequences are taken out first (`ESC [ > c` is no prompt). cmd.exe shows
+/// `user@HOST C:\Users\user>`, PowerShell `PS C:\…>`, a POSIX shell ends with `$` or `#`.
+pub fn has_windows_prompt(out: &[u8]) -> bool {
+    let text = strip_ansi(out);
+    let drive = text.find(":\\").is_some_and(|i| text[i..].contains('>'));
+    drive || text.trim_end().ends_with(['$', '#'])
+}
+
+/// The ssh, console host and askpass processes of this machine, to see where a silent terminal is stuck.
+pub fn process_tree() -> String {
+    if !cfg!(windows) {
+        return String::new();
+    }
+    let script = format!(
+        "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -eq {0} -or $_.ParentProcessId -eq {0} -or \
+         $_.Name -in 'ssh.exe','conhost.exe','OpenConsole.exe','d256Shell.exe' }} | \
+         ForEach-Object {{ '{{0}} <- {{1}}  {{2}}  {{3}}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CommandLine }}",
+        std::process::id()
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output();
+    match out {
+        Ok(o) => format!(
+            "\nProcesses (pid <- parent; this test is {}):\n{}",
+            std::process::id(),
+            String::from_utf8_lossy(&o.stdout)
+        ),
+        Err(e) => format!("\n(no process list: {e})"),
+    }
 }
 
 impl Term {
@@ -128,6 +181,7 @@ impl Term {
                 id,
                 out: Vec::new(),
                 exit: None,
+                answered: 0,
             },
             r,
         )
@@ -135,10 +189,56 @@ impl Term {
 
     pub fn pump(&mut self, wait: Duration) {
         match self.svc.term_read_raw(&self.id, wait) {
-            Ok(ReadResult::Data(d)) => self.out.extend(d),
+            Ok(ReadResult::Data(d)) => {
+                self.out.extend(d);
+                self.answer_questions();
+            }
             Ok(ReadResult::Exited(c)) => self.exit = Some(c),
             _ => {}
         }
+    }
+
+    /// Answer like a real terminal (xterm.js in the program): ConPTY asks for the cursor position at its start and shows
+    /// nothing of the process until it is told.
+    fn answer_questions(&mut self) {
+        let asked = self
+            .out
+            .windows(CURSOR_QUESTION.len())
+            .filter(|w| *w == CURSOR_QUESTION)
+            .count();
+        while self.answered < asked {
+            eprintln!(
+                "asked for the cursor position, answering; output so far: {}",
+                escaped(&self.out)
+            );
+            self.send("\x1b[1;1R");
+            self.answered += 1;
+        }
+    }
+
+    /// What a failed wait prints.
+    pub fn report(&self) -> String {
+        format!("Output:\n{}{}", escaped(&self.out), process_tree())
+    }
+
+    /// Wait for the first prompt of the shell of a Windows server.
+    pub fn expect_prompt(&mut self, timeout: Duration) {
+        let t = Instant::now();
+        while !has_windows_prompt(&self.out) {
+            assert!(
+                self.exit.is_none(),
+                "terminal exited ({:?}) before the prompt. {}",
+                self.exit,
+                self.report()
+            );
+            assert!(
+                t.elapsed() < timeout,
+                "timeout waiting for the prompt. {}",
+                self.report()
+            );
+            self.pump(Duration::from_millis(100));
+        }
+        eprintln!("prompt: {}", escaped(&self.out));
     }
 
     pub fn text(&self) -> String {
@@ -155,14 +255,14 @@ impl Term {
             }
             assert!(
                 self.exit.is_none(),
-                "terminal exited ({:?}) while waiting for {needle:?}. Output:\n{}",
+                "terminal exited ({:?}) while waiting for {needle:?}. {}",
                 self.exit,
-                self.text()
+                self.report()
             );
             assert!(
                 t.elapsed() < timeout,
-                "timeout waiting for {needle:?}. Output:\n{}",
-                self.text()
+                "timeout waiting for {needle:?}. {}",
+                self.report()
             );
             self.pump(Duration::from_millis(100));
         }
@@ -180,7 +280,7 @@ impl Term {
     pub fn wait_exit(&mut self, timeout: Duration) -> i32 {
         let t = Instant::now();
         while self.exit.is_none() {
-            assert!(t.elapsed() < timeout, "no exit. Output:\n{}", self.text());
+            assert!(t.elapsed() < timeout, "no exit. {}", self.report());
             self.pump(Duration::from_millis(100));
         }
         self.exit.unwrap()

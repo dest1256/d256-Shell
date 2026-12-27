@@ -12,6 +12,7 @@
 
 **Fixed**
 - **Dragging on Windows** in the settings of the bottom bar and between network groups did nothing: the window does not pass the browser’s own drag while files can be dropped into it.
+- **Windows with OpenSSH older than 8.4:** the saved password was not filled in: the terminal’s own answer about the cursor position, which Windows asks for at the start, was taken for typing by the user.
 - **ARM Linux** (Raspberry Pi, OpenWrt, Ampere and others): the frequency of the processor is read from `cpufreq`, its name is told from the codes of the cores (with every kind of core and the number of them) and the board from the device tree, for servers and for this computer.
 
 ## 1.10.3 — 2026-12-23
