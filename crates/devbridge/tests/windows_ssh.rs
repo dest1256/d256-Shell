@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use d256shell_core::service::Service;
+use d256shell_core::terminal::expect::strip_ansi;
 use d256shell_core::terminal::session::{ReadResult, TermOptions, TermSession};
 
 struct Env {
@@ -276,17 +277,25 @@ impl Plain {
         }
     }
 
-    fn wait(&mut self, what: &str, done: impl Fn(&Plain) -> bool) {
+    /// `false`: not within the time of a test.
+    fn try_wait(&mut self, done: impl Fn(&Plain) -> bool) -> bool {
         let t = std::time::Instant::now();
         while !done(self) {
-            assert!(
-                t.elapsed() < T,
-                "ssh.exe alone: timeout waiting for {what}. Output:\n{}{}",
-                escaped(&self.out),
-                process_tree()
-            );
+            if t.elapsed() >= T {
+                return false;
+            }
             self.pump();
         }
+        true
+    }
+
+    fn wait(&mut self, what: &str, done: impl Fn(&Plain) -> bool) {
+        assert!(
+            self.try_wait(done),
+            "ssh.exe alone: timeout waiting for {what}. Output:\n{}{}",
+            escaped(&self.out),
+            process_tree()
+        );
     }
 
     /// The prompt, then a command and its output.
@@ -318,6 +327,93 @@ impl Plain {
         self.wait("the end of ssh", |p| p.exit.is_some());
         self.exit.unwrap()
     }
+}
+
+// ------------------------------------------------------------------------------------------------ the known hang
+// Windows' OpenSSH sometimes stops through a jump host: the hop and the target accept their logins and then nothing
+// comes, with both `ssh.exe` alive. It happens to `ssh -J` alone as well (README, known limitations). The tests of the
+// system ssh through a hop report exactly that and pass; anything else they meet fails them. The built-in client, which
+// “Automatic” takes there, has no such rule.
+
+/// The file log of the test server (scripts/ci/setup-win-sshd.ps1). Unreadable: nothing is taken for the known hang.
+const SSHD_LOG: &str = r"C:\ProgramData\ssh\logs\sshd.log";
+
+fn accepted_logins(log: &str, user: &str) -> usize {
+    let from = format!(" for {user} from ");
+    log.lines()
+        .filter(|l| l.contains("Accepted ") && l.contains(&from))
+        .count()
+}
+
+fn sshd_logins(user: &str) -> usize {
+    std::fs::read(SSHD_LOG)
+        .map(|b| accepted_logins(&String::from_utf8_lossy(&b), user))
+        .unwrap_or(0)
+}
+
+/// Is there nothing on the terminal but what `ssh` itself says on the way in: the notes about new host keys and the
+/// password questions?
+fn nothing_shown(out: &[u8], user: &str) -> bool {
+    let mut text = strip_ansi(out);
+    while let Some(a) = text.find("Warning: Permanently added") {
+        let end = "known hosts.";
+        let Some(n) = text[a..].find(end) else { break };
+        text.replace_range(a..a + n + end.len(), "");
+    }
+    for host in ["127.0.0.1", "localhost"] {
+        text = text.replace(&format!("{user}@{host}'s password:"), "");
+    }
+    text.trim().is_empty()
+}
+
+/// `logins`: accepted by the test server since the terminal was started; `processes`: of `ssh.exe`, still running.
+fn is_known_hang(
+    exit: Option<i32>,
+    out: &[u8],
+    user: &str,
+    logins: usize,
+    processes: usize,
+) -> bool {
+    exit.is_none() && logins >= 2 && processes >= 2 && nothing_shown(out, user)
+}
+
+/// The line of the result (the summary of the CI run makes a warning of it) and where it stands.
+fn report_known_hang(what: &str) {
+    eprintln!(
+        "KNOWN-HANG {what}: Windows' ssh.exe through a jump host accepted both logins and showed nothing for {} s; not blocking",
+        T.as_secs()
+    );
+    eprintln!("{}", process_tree());
+}
+
+#[test]
+fn only_the_silent_hang_after_both_logins_is_the_known_one() {
+    let note =
+        "\x1b[2JWarning: Permanently added 'localhost' (ED25519) to the list of known hosts.\r\n";
+    let quiet = format!("\x1b]0;ssh.exe\x07{note}{note}u@127.0.0.1's password:\r\n");
+    let hang = |exit, out: &str, logins, processes| {
+        is_known_hang(exit, out.as_bytes(), "u", logins, processes)
+    };
+    assert!(hang(None, "", 2, 2));
+    assert!(hang(None, &quiet, 2, 2));
+    assert!(!hang(Some(255), &quiet, 2, 2), "ssh ended");
+    assert!(!hang(None, &quiet, 1, 2), "a login is missing");
+    assert!(!hang(None, &quiet, 2, 1), "a process is gone");
+    for said in [
+        "ssh: connect to host localhost port 22: Connection refused",
+        "Permission denied (publickey).",
+        "C:\\Users\\u>",
+        "Enter passphrase for key 'k':",
+    ] {
+        assert!(!hang(None, &format!("{quiet}{said}"), 2, 2), "{said}");
+    }
+    assert_eq!(
+        accepted_logins(
+            "1 Accepted publickey for u from 127.0.0.1 port 5 ssh2\n2 Failed password for u from ::1\n3 Accepted password for u from ::1 port 6\n4 Accepted password for other from ::1",
+            "u"
+        ),
+        2
+    );
 }
 
 // ------------------------------------------------------------------------------------------------ the terminal
@@ -540,9 +636,22 @@ fn jump_host(auth: &str) {
     };
     let sid = jump_server(&svc, &e, password, key);
     let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
+    let logins = sshd_logins(&e.user);
     let (mut t, info) = Term::open(&svc, &session);
     assert_eq!(info["engine"], "openssh", "{auth}: {info}");
     if let Err(stopped) = shell_behind_the_hop(&svc, &mut t, &e, T) {
+        let lines = command_lines("ssh.exe");
+        let new = sshd_logins(&e.user).saturating_sub(logins);
+        if is_known_hang(t.exit, &t.out, &e.user, new, lines.len()) {
+            assert!(
+                !lines.iter().any(|l| l.contains(&e.pass)),
+                "the password is on a command line"
+            );
+            report_known_hang(&format!("System OpenSSH of the program, {auth}"));
+            svc.call("disconnect", json!({"session_id": session}))
+                .unwrap();
+            return;
+        }
         let more = verbose_run(&svc, &e, password, key);
         panic!("{auth}: {stopped}\n\n{more}");
     }
@@ -613,7 +722,21 @@ fn plain_jump(login: PlainLogin) {
         PlainLogin::Key => "plain-jump-key",
         PlainLogin::Password => "plain-jump-password",
     };
+    let logins = sshd_logins(&e.user);
     let mut alone = plain_ssh(&e, label, login, &["-J", &jump]);
+    if !alone.try_wait(|p| p.exit.is_some() || has_windows_prompt(&p.out)) {
+        let new = sshd_logins(&e.user).saturating_sub(logins);
+        let processes = command_lines("ssh.exe").len();
+        if is_known_hang(alone.exit, &alone.out, &e.user, new, processes) {
+            report_known_hang(label);
+            return;
+        }
+        panic!(
+            "ssh.exe alone: no prompt (accepted logins: {new}, ssh.exe: {processes}). Output:\n{}{}",
+            escaped(&alone.out),
+            process_tree()
+        );
+    }
     alone.shell(&e, label);
 }
 

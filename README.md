@@ -177,6 +177,7 @@ Versions follow `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semver.org)):
 
 ## Known limitations
 
+- **Windows, jump hosts:** the OpenSSH of Windows (`ssh.exe`) sometimes hangs through a jump host: both logins are accepted and then nothing appears. It happens to `ssh.exe` run by itself too. “Automatic” does not use it there: with nothing but `-J` in the additional arguments of the server (and no global ones) the terminal is the built-in client. With “System OpenSSH”, or when other arguments keep it, close the tab and open it again.
 - PuTTY key files (`.ppk`) are not supported — export them to OpenSSH format.
 - The monitor and terminal duplication require a Linux server with SFTP; on OpenWrt the `openssh-sftp-server` package is needed.
 - Copying between different servers is not available yet; no SSH agent or hardware key support.
