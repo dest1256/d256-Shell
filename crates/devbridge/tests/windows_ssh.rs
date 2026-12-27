@@ -18,6 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use d256shell_core::service::Service;
+use d256shell_core::terminal::session::{ReadResult, TermOptions, TermSession};
 
 struct Env {
     user: String,
@@ -192,6 +193,133 @@ fn own_windows() -> Vec<String> {
         .collect()
 }
 
+// ------------------------------------------------------------------------------------------------ ssh.exe alone
+
+#[derive(Clone, Copy, PartialEq)]
+enum PlainLogin {
+    Key,
+    Password,
+}
+
+/// The system `ssh.exe` on ConPTY with nothing of the program around it, to compare with. Questions are answered by
+/// typing, as a user would.
+struct Plain {
+    s: Arc<TermSession>,
+    out: Vec<u8>,
+    exit: Option<i32>,
+    answered_cursor: usize,
+    answered_password: usize,
+    pass: String,
+}
+
+/// The options go into a file given with `-F`: the process of a jump host reads it too (options of the command line are
+/// not handed on to it).
+fn plain_ssh(e: &Env, label: &str, login: PlainLogin, more: &[&str]) -> Plain {
+    let dir = std::env::temp_dir().join(format!("d256-plain-{label}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut config = String::from("Host *\n  StrictHostKeyChecking no\n  UserKnownHostsFile NUL\n");
+    match login {
+        PlainLogin::Key => config.push_str(&format!(
+            "  IdentityFile \"{}\"\n  IdentitiesOnly yes\n  PreferredAuthentications publickey\n",
+            e.key.replace('\\', "/")
+        )),
+        PlainLogin::Password => {
+            config.push_str("  PubkeyAuthentication no\n  PreferredAuthentications password\n")
+        }
+    }
+    let file = dir.join("ssh_config");
+    std::fs::write(&file, config).unwrap();
+    let mut args = vec![
+        "-F".to_string(),
+        file.to_string_lossy().into_owned(),
+        "-tt".to_string(),
+    ];
+    args.extend(more.iter().map(|a| a.to_string()));
+    args.push(format!("{}@localhost", e.user));
+    let s = TermSession::spawn(TermOptions {
+        program: windows_ssh_exe(),
+        args,
+        env: vec![],
+        cols: 100,
+        rows: 30,
+        expect_password: None,
+        expect_target: None,
+        cwd: None,
+    })
+    .unwrap();
+    Plain {
+        s,
+        out: Vec::new(),
+        exit: None,
+        answered_cursor: 0,
+        answered_password: 0,
+        pass: e.pass.clone(),
+    }
+}
+
+impl Plain {
+    fn pump(&mut self) {
+        match self.s.read(Duration::from_millis(100)) {
+            ReadResult::Data(d) => self.out.extend(d),
+            ReadResult::Exited(c) => self.exit = Some(c),
+            ReadResult::Timeout => {}
+        }
+        let count =
+            |out: &[u8], what: &[u8]| out.windows(what.len()).filter(|w| *w == what).count();
+        while self.answered_cursor < count(&self.out, b"\x1b[6n") {
+            self.s.write(b"\x1b[1;1R").unwrap();
+            self.answered_cursor += 1;
+        }
+        while self.answered_password < count(&self.out, b"password:") {
+            self.s.write(format!("{}\r", self.pass).as_bytes()).unwrap();
+            self.answered_password += 1;
+        }
+    }
+
+    fn wait(&mut self, what: &str, done: impl Fn(&Plain) -> bool) {
+        let t = std::time::Instant::now();
+        while !done(self) {
+            assert!(
+                t.elapsed() < T,
+                "ssh.exe alone: timeout waiting for {what}. Output:\n{}{}",
+                escaped(&self.out),
+                process_tree()
+            );
+            self.pump();
+        }
+    }
+
+    /// The prompt, then a command and its output.
+    fn shell(&mut self, e: &Env, mark: &str) {
+        self.wait("the prompt", |p| {
+            p.exit.is_some() || has_windows_prompt(&p.out)
+        });
+        assert!(
+            self.exit.is_none(),
+            "ssh.exe alone ended ({:?}). Output:\n{}",
+            self.exit,
+            escaped(&self.out)
+        );
+        self.s
+            .write(format!("echo {mark}-%USERNAME%\r").as_bytes())
+            .unwrap();
+        let wanted = format!("{mark}-{}", e.user);
+        self.wait("the output of the command", |p| {
+            String::from_utf8_lossy(&p.out).contains(&wanted)
+        });
+        eprintln!(
+            "ssh.exe alone ({mark}): shell, output: {}",
+            escaped(&self.out)
+        );
+    }
+
+    fn exit_with(&mut self, command: &str) -> i32 {
+        self.s.write(format!("{command}\r").as_bytes()).unwrap();
+        self.wait("the end of ssh", |p| p.exit.is_some());
+        self.exit.unwrap()
+    }
+}
+
 // ------------------------------------------------------------------------------------------------ the terminal
 
 #[test]
@@ -205,9 +333,15 @@ fn the_system_ssh_runs_on_conpty_with_the_askpass_helper_and_no_password_on_the_
     assert_eq!(info["mode"], "askpass", "{info}");
     t.expect_prompt(T);
     run_marker(&mut t, "w1");
-    // the exit code of the remote shell is reported
+    // The exit code is the one the system ssh alone gets from this server: the sshd of Windows does not pass on the code of
+    // the shell (it answers with that of its console host). That a Linux server's code 7 arrives is checked by the
+    // terminal tests (terminal.rs).
+    let mut alone = plain_ssh(&e, "plain-exit", PlainLogin::Key, &[]);
+    alone.shell(&e, "p0");
+    let expected = alone.exit_with("exit 7");
+    eprintln!("ssh.exe alone: exit 7 -> code {expected}");
     t.send("exit 7\r");
-    assert_eq!(t.wait_exit(T), 7);
+    assert_eq!(t.wait_exit(T), expected, "not the code of ssh.exe itself");
     // no password in any ssh command line of this machine
     for l in command_lines("ssh.exe") {
         assert!(
@@ -333,11 +467,24 @@ fn jump_server(svc: &Service, e: &Env, password: &str, key: &str) -> String {
 }
 
 /// Drive the terminal to the shell prompt like a user: host keys are accepted, asked passwords are typed into the dialog.
-fn shell_behind_the_hop(svc: &Arc<Service>, t: &mut Term, e: &Env) {
+/// `Err` says where it stopped.
+fn shell_behind_the_hop(
+    svc: &Arc<Service>,
+    t: &mut Term,
+    e: &Env,
+    wait: Duration,
+) -> Result<(), String> {
     let start = std::time::Instant::now();
     let mut seen = std::collections::HashSet::new();
+    let mut asked = Vec::new();
     while !has_windows_prompt(&t.out) || !t.text().contains(&e.user) {
-        assert!(start.elapsed() < T, "no shell. {}", t.report());
+        if t.exit.is_some() || start.elapsed() >= wait {
+            return Err(format!(
+                "no shell (ssh ended: {:?}). Questions answered: {asked:?}. {}",
+                t.exit,
+                t.report()
+            ));
+        }
         for p in svc
             .call("poll_prompts", json!({"attempt": t.id}))
             .unwrap()
@@ -347,6 +494,7 @@ fn shell_behind_the_hop(svc: &Arc<Service>, t: &mut Term, e: &Env) {
             if !seen.insert(p["id"].to_string()) {
                 continue;
             }
+            asked.push(format!("{} {}", p["kind"], p["text"]));
             if p["kind"] == "host_key" {
                 svc.call("answer_prompt", json!({"id": p["id"], "accept": true}))
                     .unwrap();
@@ -357,41 +505,100 @@ fn shell_behind_the_hop(svc: &Arc<Service>, t: &mut Term, e: &Env) {
         }
         t.pump(Duration::from_millis(100));
     }
+    Ok(())
+}
+
+/// The same way once more with `-vvv`, which the process of the jump host is given too: what both `ssh` say up to the
+/// place where they stop.
+fn verbose_run(svc: &Arc<Service>, e: &Env, password: &str, key: &str) -> String {
+    let server = svc
+        .call(
+            "save_server",
+            json!({"name": "verbose", "host": "localhost", "port": 22, "username": e.user, "password": password,
+                   "key_path": key, "ssh_extra_args": format!("-vvv -J {}@127.0.0.1", e.user)}),
+        )
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let session = connect(svc, &server, |_| Some(e.pass.clone()));
+    let (mut t, _) = Term::open(svc, &session);
+    let r = shell_behind_the_hop(svc, &mut t, e, Duration::from_secs(20));
+    format!(
+        "with -vvv (shell reached: {}): {}",
+        r.is_ok(),
+        r.err().unwrap_or_else(|| t.report())
+    )
+}
+
+fn jump_host(auth: &str) {
+    let e = need_env!();
+    let svc = svc_in(&format!("w-jump-{auth}"), json!({}));
+    let (password, key) = match auth {
+        "password" => (e.pass.as_str(), ""),
+        _ => ("", e.key.as_str()),
+    };
+    let sid = jump_server(&svc, &e, password, key);
+    let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
+    let (mut t, info) = Term::open(&svc, &session);
+    assert_eq!(info["engine"], "openssh", "{auth}: {info}");
+    if let Err(stopped) = shell_behind_the_hop(&svc, &mut t, &e, T) {
+        let more = verbose_run(&svc, &e, password, key);
+        panic!("{auth}: {stopped}\n\n{more}");
+    }
+    run_marker(&mut t, &format!("j{auth}"));
+    let lines = command_lines("ssh.exe");
+    assert!(
+        lines.iter().any(|l| l.contains("ProxyJump=d256-hop-1")),
+        "{auth}: {lines:?}"
+    );
+    for l in &lines {
+        assert!(
+            !l.contains(&e.pass),
+            "the password is on a command line: {l}"
+        );
+    }
+    let kh = std::fs::read_to_string(svc.dirs().known_hosts()).unwrap();
+    assert!(
+        kh.contains("127.0.0.1") && kh.contains("localhost"),
+        "{auth}: {kh}"
+    );
+    svc.call("disconnect", json!({"session_id": session}))
+        .unwrap();
 }
 
 #[test]
-fn a_jump_host_127_0_0_1_to_localhost_with_a_password_and_with_a_key() {
+fn a_jump_host_127_0_0_1_to_localhost_with_a_password() {
+    jump_host("password");
+}
+
+#[test]
+fn a_jump_host_127_0_0_1_to_localhost_with_a_key() {
+    jump_host("key");
+}
+
+// The same way with the system ssh alone (`ssh -J`, no program, no askpass): when these pass and the two above fail, the
+// fault is ours; when these fail too, it is that of Windows' OpenSSH.
+
+fn plain_jump(login: PlainLogin) {
     let e = need_env!();
-    for auth in ["password", "key"] {
-        let svc = svc_in(&format!("w-jump-{auth}"), json!({}));
-        let sid = match auth {
-            "password" => jump_server(&svc, &e, &e.pass, ""),
-            _ => jump_server(&svc, &e, "", &e.key),
-        };
-        let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
-        let (mut t, info) = Term::open(&svc, &session);
-        assert_eq!(info["engine"], "openssh", "{auth}: {info}");
-        shell_behind_the_hop(&svc, &mut t, &e);
-        run_marker(&mut t, &format!("j{auth}"));
-        let lines = command_lines("ssh.exe");
-        assert!(
-            lines.iter().any(|l| l.contains("ProxyJump=d256-hop-1")),
-            "{auth}: {lines:?}"
-        );
-        for l in &lines {
-            assert!(
-                !l.contains(&e.pass),
-                "the password is on a command line: {l}"
-            );
-        }
-        let kh = std::fs::read_to_string(svc.dirs().known_hosts()).unwrap();
-        assert!(
-            kh.contains("127.0.0.1") && kh.contains("localhost"),
-            "{auth}: {kh}"
-        );
-        svc.call("disconnect", json!({"session_id": session}))
-            .unwrap();
-    }
+    let jump = format!("{}@127.0.0.1", e.user);
+    let label = match login {
+        PlainLogin::Key => "plain-jump-key",
+        PlainLogin::Password => "plain-jump-password",
+    };
+    let mut alone = plain_ssh(&e, label, login, &["-J", &jump]);
+    alone.shell(&e, label);
+}
+
+#[test]
+fn ssh_exe_alone_goes_through_a_jump_host_with_a_password() {
+    plain_jump(PlainLogin::Password);
+}
+
+#[test]
+fn ssh_exe_alone_goes_through_a_jump_host_with_a_key() {
+    plain_jump(PlainLogin::Key);
 }
 
 /// Files and monitor through the system ssh behind a hop, with a key (nothing is asked by the process of the monitor).

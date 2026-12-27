@@ -358,6 +358,39 @@ mod parent {
     }
 }
 
+/// The environment that names the askpass program to `ssh`.
+///
+/// Windows: `ssh.exe` cannot start a program whose path has letters outside ASCII (Cyrillic and others, “CreateProcessW
+/// failed error:2”). The 8.3 short path has none; where the drive keeps no short names, the program is named by its file
+/// name alone and its folder is put first in `PATH` of that process (which `ssh.exe` searches, and reads correctly).
+pub fn askpass_env(exe: &std::path::Path) -> Vec<(String, String)> {
+    let program = askpass_program_path(exe);
+    #[cfg(windows)]
+    if let Some(env) = by_search_path(&program, exe, &std::env::var("PATH").unwrap_or_default()) {
+        return env;
+    }
+    vec![("SSH_ASKPASS".into(), program)]
+}
+
+/// The second way of [`askpass_env`]; `None` when the path is fine as it is, or cannot be told this way either (the
+/// file name itself has such letters, or the folder has the separator of `PATH`).
+#[cfg(windows)]
+fn by_search_path(
+    program: &str,
+    exe: &std::path::Path,
+    path: &str,
+) -> Option<Vec<(String, String)>> {
+    if program.is_ascii() {
+        return None;
+    }
+    let name = exe.file_name()?.to_str().filter(|n| n.is_ascii())?;
+    let dir = exe.parent()?.to_str().filter(|d| !d.contains(';'))?;
+    Some(vec![
+        ("SSH_ASKPASS".into(), name.to_owned()),
+        ("PATH".into(), format!("{dir};{path}")),
+    ])
+}
+
 /// Windows: OpenSSH starts the askpass program through a command line that may not survive spaces in
 /// the path, so use the 8.3 short path there. Elsewhere (and on failure) the path is returned unchanged.
 pub fn askpass_program_path(exe: &std::path::Path) -> String {
@@ -399,6 +432,30 @@ mod tests {
 
     fn server(f: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> AskpassServer {
         AskpassServer::start(Arc::new(f), None).unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_program_folder_with_cyrillic_and_no_short_name_is_searched_for_in_path() {
+        use std::path::Path;
+        let exe = Path::new("E:\\Мои программы\\d256 Shell\\d256Shell.exe");
+        let env = by_search_path(&exe.to_string_lossy(), exe, "C:\\Windows").unwrap();
+        assert_eq!(
+            env,
+            [
+                ("SSH_ASKPASS".to_string(), "d256Shell.exe".to_string()),
+                (
+                    "PATH".to_string(),
+                    "E:\\Мои программы\\d256 Shell;C:\\Windows".to_string()
+                )
+            ]
+        );
+        // a short path, a plain path with spaces: given as they are
+        assert!(by_search_path("E:\\MOI~1\\D256SH~1.EXE", exe, "").is_none());
+        assert!(by_search_path("E:\\My programs\\d256Shell.exe", exe, "").is_none());
+        // nothing to search for
+        let renamed = Path::new("E:\\d\\оболочка.exe");
+        assert!(by_search_path(&renamed.to_string_lossy(), renamed, "").is_none());
     }
 
     #[test]

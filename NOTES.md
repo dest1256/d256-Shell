@@ -294,3 +294,5 @@ Author: dest1256.
 - CI (arm64.yml) goes on after a failed step and uploads the logs as `logs-*` artifacts.
 - Dev container: the service has `pull_policy: build`; the old ssh clients are on the volume d256tauri-oldssh.
 - ConPTY: portable-pty creates it with `PSEUDOCONSOLE_INHERIT_CURSOR`, so conhost sends `ESC[6n` first and shows nothing of the process until it is answered. xterm.js answers; every other reader of a `TermSession` has to (tests/harness does). These answers do not count as typing (`is_terminal_report`). `e2e/window-terminal.mjs` (CI) checks a terminal through ssh.exe in the window of the built program, on x64 and ARM64.
+- Win32-OpenSSH 9.5 cannot start an `SSH_ASKPASS` program whose path has non-ASCII letters; it can find it by name in `PATH` (`askpass::askpass_env`). The working directory of the process is not searched.
+- windows_ssh: what the sshd of Windows does differently from a Linux one is compared with `ssh.exe` alone (`plain_ssh`): the exit code of `exit 7`, and `ssh -J` beside the two jump tests.

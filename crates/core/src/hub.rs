@@ -872,16 +872,13 @@ impl Hub {
         }
         let server = AskpassServer::start(handler, Some(on_refuse))
             .map_err(|e| un(format!("Could not start askpass: {e}")))?;
-        let mut env = vec![
-            (
-                "SSH_ASKPASS".to_string(),
-                askpass::askpass_program_path(&ctx.askpass_exe),
-            ),
-            ("SSH_ASKPASS_REQUIRE".into(), "force".into()),
+        let mut env = askpass::askpass_env(&ctx.askpass_exe);
+        env.extend([
+            ("SSH_ASKPASS_REQUIRE".to_string(), "force".to_string()),
             (askpass::ENV_FLAG.into(), "1".into()),
             (askpass::ENV_ADDR.into(), server.addr.to_string()),
             (askpass::ENV_TOKEN.into(), server.token.clone()),
-        ];
+        ]);
         if !hop_list.is_empty() {
             env.push((askpass::ENV_END_PARENT.into(), "1".into()));
         }
@@ -1573,10 +1570,7 @@ impl Hub {
                     Some(on_refuse),
                 )
                 .map_err(|e| api_err("io", format!("Could not start askpass: {e}")))?;
-                env.push((
-                    "SSH_ASKPASS".into(),
-                    askpass::askpass_program_path(&ctx.askpass_exe),
-                ));
+                env.extend(askpass::askpass_env(&ctx.askpass_exe));
                 env.push(("SSH_ASKPASS_REQUIRE".into(), "force".into()));
                 env.push((askpass::ENV_FLAG.into(), "1".into()));
                 env.push((askpass::ENV_ADDR.into(), s.addr.to_string()));

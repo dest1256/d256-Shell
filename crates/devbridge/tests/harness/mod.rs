@@ -142,14 +142,17 @@ pub fn has_windows_prompt(out: &[u8]) -> bool {
     drive || text.trim_end().ends_with(['$', '#'])
 }
 
-/// The ssh, console host and askpass processes of this machine, to see where a silent terminal is stuck.
+/// Every process started by this test (ssh, the console hosts, the askpass helper under whatever name it runs: its short
+/// name is like `D256SH~1.EXE`) and every other ssh and console host of the machine, to see where a silent terminal is.
 pub fn process_tree() -> String {
     if !cfg!(windows) {
         return String::new();
     }
     let script = format!(
-        "Get-CimInstance Win32_Process | Where-Object {{ $_.ProcessId -eq {0} -or $_.ParentProcessId -eq {0} -or \
-         $_.Name -in 'ssh.exe','conhost.exe','OpenConsole.exe','d256Shell.exe' }} | \
+        "$all = @(Get-CimInstance Win32_Process); $ids = @({0}); \
+         do {{ $new = @($all | Where-Object {{ $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }}); \
+         $ids += @($new | ForEach-Object {{ $_.ProcessId }}) }} while ($new.Count); \
+         $all | Where-Object {{ $ids -contains $_.ProcessId -or $_.Name -in 'ssh.exe','conhost.exe','OpenConsole.exe' }} | \
          ForEach-Object {{ '{{0}} <- {{1}}  {{2}}  {{3}}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CommandLine }}",
         std::process::id()
     );
