@@ -145,6 +145,11 @@ jobs:
           }
           Write-Host 'no secret in the logs'
 
+      - name: What failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/ci/test-summary.sh ci-logs/unit.log ci-logs/local.log ci-logs/windows-ssh.log ci-logs/jump-[1-5].log ci-logs/lint.log
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
@@ -253,6 +258,11 @@ jobs:
             if ($hit) { Remove-Item $hit.Path -Force; Write-Error "the test password was in: $($hit.Path -join ', ')"; exit 1 }
           }
           Write-Host 'no secret in the logs'
+      - name: What failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/ci/test-summary.sh ci-logs/conpty.log ci-logs/windows-ssh.log ci-logs/jump-[1-5].log
+
       - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -289,6 +299,11 @@ jobs:
           docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2204 || rc=1
           docker compose -f .devcontainer/docker-compose.yml --profile linux-test run --rm test-ubuntu2404 || rc=1
           exit $rc
+
+      - name: What failed
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: bash scripts/ci/test-summary.sh ci-logs/unit.log ci-logs/integration.log ci-logs/terminal.log
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}

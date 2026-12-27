@@ -26,4 +26,5 @@ run unit cargo test --locked --no-fail-fast -p d256shell-core --lib
 # local shells and the monitor of this computer are in local_features
 run integration cargo test --locked --no-fail-fast -p d256shell-core --test '*' -- --test-threads=1
 run terminal cargo test --locked --no-fail-fast -p d256shell-devbridge --test terminal -- --test-threads=1
+bash /workspaces/shellport/scripts/ci/test-summary.sh "$logs/unit.log" "$logs/integration.log" "$logs/terminal.log"
 exit $rc
