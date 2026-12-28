@@ -403,6 +403,9 @@ test('the browser menu and the reload keys of the web view do not reload the win
     return { tab: fire('[data-testid="tab-local1"]'), bar: fire('[data-testid="titlebar"], .titlebar'), f5: key('F5'), ctrlR: key('r', true) };
   });
   expect(r).toEqual({ tab: true, bar: true, f5: true, ctrlR: true }); // true = the default (the reload menu) was cancelled
+  // the right click on the tab opened its menu in the corner: closed, it would cover the buttons below
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('ctx-menu')).toHaveCount(0);
   // text fields keep the native menu (copy / paste)
   await page.getByTestId('rail-notes').click();
   const input = await page.evaluate(() => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.10.5 — 2026-12-28
+**Added**
+- **Tabs can be moved.** Drag a tab along the strip, or up and down in the list on the left: it follows the pointer and the others make room. A tab that is not in front stays so. Home is always first. At the edge of a full strip it scrolls by itself (faster nearer the edge), and the wheel works. Esc or leaving the window puts the tab back.
+- **Ctrl+Shift+PageUp / PageDown** move the active tab; the menu of a tab has “Move left” and “Move right” (in the list on the left “Move up” and “Move down”). Shift+PageUp / PageDown scroll the terminal as before.
+- Ctrl+Tab and “Close tabs to the right” follow the new order, and it is remembered with the tabs (when Settings restore the tabs at start).
+
 ## 1.10.4 — 2026-12-27
 **Added**
 - **The order of the indicators is yours.** Drag the cards of the monitor column by their titles and the rows of the “Indicators on the monitor” window, or use Alt+↑ / Alt+↓. With Shift a whole video card or all disks move; the headers in the window move all video cards or all disks. The list on the left of the “Monitor” tab is arranged the same way (Shift moves all disks, networks or video cards; “Default order” brings its order back). The order is kept after a restart, separately for this computer and for every server; a new device goes to the end of its group, an unplugged one keeps its place. “Default set” resets both the choice and the order.

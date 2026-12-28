@@ -70,6 +70,10 @@ input.invalid { border-color: var(--danger) !important; }
 .tab.active::before { left: -8px; --cx: 0; } .tab.active::after { right: -8px; --cx: 100%; }
 .tab-add { flex: none; height: 30px; width: 34px; padding: 0; margin: 0 0 3px 4px; border: 0; background: transparent; color: var(--fg); border-radius: var(--r-s); }
 .tab-add:hover { background: var(--hover); }
+/* a tab being moved (tabdrag.ts): it follows the pointer, the others make room */
+.tabs.sorting [data-tab]:not(.dragging), .open-tabs.sorting [data-tab]:not(.dragging) { transition: transform .12s; }
+.tab.dragging, .vtab.dragging { position: relative; z-index: 3; }
+.tab.dragging:not(.active) { background: var(--chrome-2); color: var(--fg); }
 .drag { flex: 1 0 48px; height: 100%; } /* always some room to drag the window by */
 .caption { display: flex; flex: none; height: 32px; align-self: flex-start; } /* the room for these is always kept */
 .cap { width: 46px; height: 32px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--fg); }
@@ -389,6 +393,7 @@ h4 { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: u
 .vtab:hover { background: var(--hover); } .vtab.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
 .vtab-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vtab .dot { flex: none; }
+.vtab.dragging:not(.active) { background: var(--chrome-2); }
 .titlebar.tabs-left .tabs-wrap, .titlebar.tabs-left .tabs, .titlebar.tabs-left .tab-add { display: none; }
 
 /* ---------- monitor of this computer: processes, video card, the column next to the terminal ---------- */

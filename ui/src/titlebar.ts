@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { inTauri } from './api';
 import { clear, h } from './dom';
 import { icon } from './icons';
+import { attachTabDrag } from './tabdrag';
 import { iconFor } from './iconkit';
 import { t as tr } from './i18n';
 
@@ -34,6 +35,8 @@ export interface TabHandlers {
   onRename?: (id: string) => void;
   /** Right click on a tab (the menu of the tab). */
   onContext?: (id: string, x: number, y: number) => void;
+  /** A tab was dragged to the place `to` among the tabs that can be moved (the closable ones). */
+  onMove?: (id: string, to: number) => void;
 }
 
 export class Titlebar {
@@ -44,6 +47,8 @@ export class Titlebar {
   private wrapEl = h('div', { class: 'tabs-wrap' });
   private addEl = h('button', { class: 'tab-add', title: tr('New session (Ctrl+T)'), 'data-testid': 'tab-add' }, icon('plus'));
   private onAdd: (() => void) | null = null;
+  private onMove: ((id: string, to: number) => void) | undefined;
+  private drag = attachTabDrag({ root: this.tabsEl, axis: 'x', move: (id, to) => this.onMove?.(id, to) });
 
   constructor() {
     this.addEl.addEventListener('click', () => this.onAdd?.());
@@ -95,7 +100,9 @@ export class Titlebar {
   }
 
   /** Replace the tab strip. Without `onAdd` the "+" button is hidden (e.g. on the unlock screen). */
-  setTabs(tabs: Tab[], activeId: string, hd: TabHandlers): void {
+  setTabs(tabs: Tab[], activeId: string, hd: TabHandlers, reveal = true): void {
+    const scrolled = this.tabsEl.scrollLeft;
+    this.onMove = hd.onMove;
     clear(this.tabsEl);
     for (const t of tabs) {
       const active = t.id === activeId;
@@ -108,6 +115,7 @@ export class Titlebar {
           title: t.badge ? `${t.title} · ${t.badge}` : t.title,
           'aria-selected': String(active),
           'data-testid': `tab-${t.id}`,
+          'data-tab': t.closable ? t.id : undefined,
           onclick: () => hd.onSelect(t.id),
           ondblclick: () => t.closable && hd.onRename?.(t.id),
           oncontextmenu: (e) => {
@@ -147,7 +155,9 @@ export class Titlebar {
     }
     this.onAdd = hd.onAdd ?? null;
     this.addEl.style.display = this.onAdd ? '' : 'none';
-    this.afterLayout(true);
+    this.tabsEl.scrollLeft = scrolled;
+    this.afterLayout(reveal && !this.tabsEl.classList.contains('sorting'));
+    this.drag.refresh();
   }
 
   private captionButtons(): HTMLElement {

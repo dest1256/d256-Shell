@@ -1104,5 +1104,9 @@ const catalog: Record<string, string> = {
   "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two.": "自动：在 Windows 上，经跳板机的终端使用内置客户端：只需登录一次，而不是两次。",
   "No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.": "ssh 已 20 秒没有任何响应：既无输出也无提问。“内置”终端引擎可通过服务器参数中指定的跳板机 (-J) 工作；它不应用全局参数及其他附加参数（包括端口转发）。",
   "Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.": "附加 OpenSSH 参数中的端口转发在“内置”终端引擎下不起作用。要使用它，请选择“系统 OpenSSH”。",
+  "Move left": "向左移动",
+  "Move right": "向右移动",
+  "Move up": "上移",
+  "Move down": "下移",
 };
 export default catalog;

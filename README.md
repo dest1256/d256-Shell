@@ -16,6 +16,7 @@ d256 Shell puts everything you need to work with servers into a single window st
 
 ### Terminal
 
+- **Tabs:** drag them to reorder, in the strip or in the list on the left, or use Ctrl+Shift+PageUp / PageDown.
 - The real system `ssh` running in a pseudo-console (ConPTY / PTY), rendered with xterm.js and WebGL; a **built-in client** can be used instead (when there is no system `ssh`, or by choice for a folder or a server). Files and the monitor have the same choice.
 - **Jump hosts** (`-J a,b` / `ProxyJump`) for the terminal, the files and the monitor; the saved password of a server is never given to a jump host.
 - The password is supplied automatically via `SSH_ASKPASS` — no typing, and it never appears on the command line. A wrong password is tried exactly once.
@@ -117,9 +118,9 @@ Take the processor of your computer first: **x64** (Intel and AMD, almost every 
 | System | x64 | ARM64 |
 |---|---|---|
 | Windows 10 / 11 | `d256Shell.zip` | `d256Shell-arm64.zip` (Windows 11) |
-| Ubuntu / Debian | `d256shell_1.10.4_amd64.deb` | `d256shell_1.10.4_arm64.deb` |
+| Ubuntu / Debian | `d256shell_1.10.5_amd64.deb` | `d256shell_1.10.4_arm64.deb` |
 | Arch | `PKGBUILD` | `PKGBUILD-aarch64` |
-| Any Linux, portable | `d256shell-1.10.4-linux-x86_64.tar.gz` | `d256shell-1.10.4-linux-aarch64.tar.gz` |
+| Any Linux, portable | `d256shell-1.10.5-linux-x86_64.tar.gz` | `d256shell-1.10.5-linux-aarch64.tar.gz` |
 
 The update check offers the file that matches the copy you run.
 
@@ -132,12 +133,12 @@ The update check offers the file that matches the copy you run.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.10.4_amd64.deb   # ARM64: _arm64.deb
+sudo apt install ./d256shell_1.10.5_amd64.deb   # ARM64: _arm64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.10.4-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
+Put `PKGBUILD`, `d256shell-1.10.5-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
 
 ```bash
 makepkg -si
@@ -146,7 +147,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.10.4-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
+tar xzf d256shell-1.10.5-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.

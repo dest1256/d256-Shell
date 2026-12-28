@@ -1104,5 +1104,9 @@ const catalog: Record<string, string> = {
   "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two.": "自動：Windows では踏み台ホスト経由のターミナルは内蔵クライアントを使います。ログインは 2 回ではなく 1 回です。",
   "No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.": "ssh から 20 秒間応答がありません。出力も確認もありません。「内蔵」ターミナルエンジンはサーバーの引数で指定した踏み台ホスト (-J) を経由して動作します。グローバル引数やその他の追加引数（ポート転送を含む）は適用しません。",
   "Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.": "追加の OpenSSH 引数のポート転送は、「内蔵」ターミナルエンジンでは機能しません。使うには「システムの OpenSSH」を選んでください。",
+  "Move left": "左へ移動",
+  "Move right": "右へ移動",
+  "Move up": "上へ移動",
+  "Move down": "下へ移動",
 };
 export default catalog;

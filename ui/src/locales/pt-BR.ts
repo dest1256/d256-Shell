@@ -1104,5 +1104,9 @@ const catalog: Record<string, string> = {
   "Automatic: on Windows the terminal through a jump host uses the built-in client: one login instead of two.": "Automático: no Windows, o terminal através de um host de salto usa o cliente integrado: um login em vez de dois.",
   "No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.": "Sem resposta do ssh há 20 segundos: nem saída nem pergunta. O mecanismo de terminal “Integrado” funciona através de um host de salto indicado nos argumentos do servidor (-J); não aplica argumentos globais nem outros argumentos adicionais, incluindo o encaminhamento de portas.",
   "Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.": "O encaminhamento de portas dos argumentos adicionais do OpenSSH não funciona com o mecanismo de terminal “Integrado”. Para usá-lo, escolha “OpenSSH do sistema”.",
+  "Move left": "Mover para a esquerda",
+  "Move right": "Mover para a direita",
+  "Move up": "Mover para cima",
+  "Move down": "Mover para baixo",
 };
 export default catalog;

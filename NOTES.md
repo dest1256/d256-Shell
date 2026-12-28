@@ -300,3 +300,8 @@ Author: dest1256.
 - CI ends with `scripts/ci/test-summary.sh`: what failed, from the logs; in GitHub Actions also as annotations (readable without signing in, so passwords and paths are taken out).
 - `e2e/window-terminal.mjs` does not get a page yet: with WebView2 159 the port given by `--remote-debugging-port` is not listening, although the argument reaches `msedgewebview2` (seen on Windows 10, not elevated). An elevated program (the CI runners) reads such overrides from HKLM only, not from the environment or HKCU. Its CI step is `continue-on-error`.
 - One-off failure of the Linux ARM64 CI job, cause not found (CI on 8965c3e, run 52119948653, job `linux`, step 4 “Tests of the core, terminal, monitor of this computer”, exit code 1; the end of the log was green: `sftp_ops`, `sftp_xfer`, terminal 61 of 61, so a suite before them failed; its name is not known, the log was not saved here). It passed on 8e726e4 and on a2d85b9; the same job passed locally on x64 and the unit tests 20 times. If it comes again, the annotations of the run name the test (`scripts/ci/test-summary.sh`).
+
+## 1.10.5: moving tabs
+
+- `ui/src/tabdrag.ts`: pointer events (not HTML5 drag, see 1.10.4), `transform` while dragging, the array `tabs` of `shell.ts` changes on release only. Tab contents are never re-created or moved in the DOM; only the headers are drawn again. The order is the order of `saved_tabs`, so it is kept only with “restore tabs”, and 1.10.4 reads it as it is.
+- Ctrl+Shift+PageUp / PageDown are caught in the capture phase: xterm would scroll a page with them (as with Shift+PageUp, which stays).

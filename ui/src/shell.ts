@@ -20,6 +20,7 @@ import { autoCheck, dismissUpdate, openRelease } from './updates';
 import { icon } from './icons';
 import { TerminalView } from './terminal';
 import { Titlebar } from './titlebar';
+import { attachTabDrag } from './tabdrag';
 import { pref } from './util';
 import { t, locale } from './i18n';
 
@@ -124,18 +125,27 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     }
     return out;
   }
+  let saving: Promise<unknown> = Promise.resolve();
+  function writeTabs(): Promise<unknown> {
+    const st = getSettings();
+    if (!st.restore_tabs && !st.saved_tabs.length) return saving;
+    const list = st.restore_tabs ? snapshotTabs() : [];
+    const text = JSON.stringify(list);
+    if (text === lastSaved) return saving;
+    lastSaved = text;
+    saving = saving.then(() => updateSettings({ saved_tabs: list as unknown as Record<string, unknown>[] })).catch(() => undefined);
+    return saving;
+  }
+  /** Written down at once (a tab was moved, the vault is about to be locked), else a moment later. */
+  function saveNow(): Promise<unknown> {
+    if (locking || !shellReady) return saving;
+    window.clearTimeout(saveTimer);
+    return writeTabs();
+  }
   function scheduleSave(): void {
     if (locking || !shellReady) return;
     window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(() => {
-      const st = getSettings();
-      if (!st.restore_tabs && !st.saved_tabs.length) return;
-      const list = st.restore_tabs ? snapshotTabs() : [];
-      const text = JSON.stringify(list);
-      if (text === lastSaved) return;
-      lastSaved = text;
-      void updateSettings({ saved_tabs: list as unknown as Record<string, unknown>[] }).catch(() => undefined);
-    }, 400);
+    saveTimer = window.setTimeout(() => void writeTabs(), 400);
   }
   let shellReady = false;
 
@@ -143,12 +153,13 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   const homeTab: Tab = { id: 'home', title: t('Home'), icon: 'home', view: home, closable: false };
   tabs.push(homeTab);
 
-  function renderTabs(): void {
+  function renderTabs(reveal = true): void {
     for (const t of tabs) t.view.style.display = t.id === activeId ? '' : 'none';
     titlebar.setTabs(
       tabs.map((t) => ({ id: t.id, title: t.title, icon: t.icon, iconKey: t.iconKey, closable: t.closable, state: t.state, badge: t.engine ? engineName(t.engine) : undefined, badgeTitle: t.engineTitle })),
       activeId,
-      { onSelect: activate, onAdd: () => void add(), onClose: (id) => void closeTab(id), onRename: (id) => void renameTab(id), onContext: (id, x, y) => tabMenu(id, x, y) },
+      { onSelect: activate, onAdd: () => void add(), onClose: (id) => void closeTab(id), onRename: (id) => void renameTab(id), onContext: (id, x, y) => tabMenu(id, x, y), onMove: (id, to) => moveTab(id, to) },
+      reveal,
     );
     renderOpenTabs();
     scheduleSave();
@@ -165,6 +176,24 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   function switchTab(delta: number): void {
     const i = tabs.findIndex((t) => t.id === activeId);
     activate(tabs[(i + delta + tabs.length) % tabs.length].id);
+  }
+  /** Put a tab at the place `to` among those that can be moved (Home stays first). Only the order of the headers
+   * changes: what the tab shows is not touched, and the active tab stays the active one. */
+  function moveTab(id: string, to: number, reveal = false): void {
+    const from = tabs.findIndex((x) => x.id === id);
+    const at = Math.max(1, Math.min(tabs.length - 1, to + 1));
+    if (from < 1 || from === at) return;
+    const focused = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-tab]')?.dataset.testid;
+    tabs.splice(at, 0, ...tabs.splice(from, 1));
+    renderTabs(reveal);
+    if (focused) document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(focused)}"]`)?.focus();
+    if (reveal) openTabsEl.querySelector('.vtab.active')?.scrollIntoView({ block: 'nearest' });
+    void saveNow();
+  }
+  /** The active tab one place towards the start (-1) or the end (+1). */
+  function shiftTab(id: string, delta: number, reveal = false): void {
+    const i = tabs.findIndex((x) => x.id === id);
+    if (i > 0) moveTab(id, i - 1 + delta, reveal);
   }
   async function renameTab(id: string): Promise<void> {
     const tab = tabs.find((x) => x.id === id);
@@ -210,11 +239,15 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         if (tabs.includes(t)) await closeTab(t.id);
       }
     };
+    const left = getSettings().tabs_position === 'left';
     popupMenu(x, y, [
       { label: t('Restart'), hint: 'Ctrl+Shift+R', disabled: !tab.restart, testid: 'tabmenu-restart', run: () => void restartTab(id) },
       { label: t('Duplicate'), hint: tab.duplicate ? 'Ctrl+Shift+D' : '', disabled: !tab.duplicate, testid: 'tabmenu-duplicate', run: () => void tab.duplicate?.() },
       { label: t('Rename'), testid: 'tabmenu-rename', run: () => void renameTab(id) },
       { label: t('SFTP manager'), disabled: !tab.connect, testid: 'tabmenu-sftp', run: () => void openSftpManager(tab.connect!.opts, tab.connect!.initialDir, tab) },
+      null,
+      { label: left ? t('Move up') : t('Move left'), hint: id === activeId ? 'Ctrl+Shift+PageUp' : '', disabled: i <= 1, testid: 'tabmenu-move-back', run: () => shiftTab(id, -1) },
+      { label: left ? t('Move down') : t('Move right'), hint: id === activeId ? 'Ctrl+Shift+PageDown' : '', disabled: i >= tabs.length - 1, testid: 'tabmenu-move-forward', run: () => shiftTab(id, 1) },
       null,
       { label: t('Close tab'), hint: 'Ctrl+Shift+W', testid: 'tabmenu-close', run: () => void closeTab(id) },
       { label: t('Close other tabs'), disabled: !others.length, testid: 'tabmenu-close-others', run: () => void closeMany(others) },
@@ -520,14 +553,15 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     if (left && sidebar.classList.contains('hidden')) toggleSidebar();
   }
   function renderOpenTabs(): void {
+    const scrolled = openTabsEl.scrollTop;
     clear(openTabsEl);
-    if (getSettings().tabs_position !== 'left') return;
+    if (getSettings().tabs_position !== 'left') return openDrag.refresh();
     openTabsEl.append(h('div', { class: 'side-head' }, h('span', {}, t('Open tabs'))));
     for (const tb of tabs) {
       openTabsEl.append(
         h(
           'div',
-          { class: 'vtab' + (tb.id === activeId ? ' active' : ''), role: 'tab', tabindex: '0', title: tb.title, 'data-testid': `vtab-${tb.id}`, onclick: () => activate(tb.id), oncontextmenu: (e) => (e.preventDefault(), tabMenu(tb.id, (e as MouseEvent).clientX, (e as MouseEvent).clientY)), onkeydown: (e) => (e as KeyboardEvent).key === 'Enter' && activate(tb.id) },
+          { class: 'vtab' + (tb.id === activeId ? ' active' : ''), role: 'tab', tabindex: '0', title: tb.title, 'data-testid': `vtab-${tb.id}`, 'data-tab': tb.closable ? tb.id : undefined, onclick: () => activate(tb.id), oncontextmenu: (e) => (e.preventDefault(), tabMenu(tb.id, (e as MouseEvent).clientX, (e as MouseEvent).clientY)), onkeydown: (e) => (e as KeyboardEvent).key === 'Enter' && activate(tb.id) },
           tb.state ? h('span', { class: `dot ${tb.state}` }) : null,
           tb.iconKey ? iconFor(tb.iconKey, tb.icon, 14) : icon(tb.icon, 14),
           h('span', { class: 'grow vtab-title' }, tb.title),
@@ -536,6 +570,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         ),
       );
     }
+    openTabsEl.scrollTop = scrolled;
+    openDrag.refresh();
   }
 
   // ---------- connecting ----------
@@ -884,6 +920,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   let locking = false;
   const lock = async (silent = false) => {
     if (!silent && tabs.some((t) => t.sessions?.length) && !(await confirmDialog(t('Lock the vault?'), t('The open sessions will be closed and the programs running in them will be interrupted.'), t('Lock'), true))) return;
+    await saveNow(); // what was changed a moment ago is written down too
     locking = true; // the tabs written down stay: they come back after the unlock
     for (const t of tabs) {
       t.dispose?.();
@@ -1073,6 +1110,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   const sideBody = h('div', { class: 'side-body' });
   const openTabsEl = h('div', { class: 'open-tabs', 'data-testid': 'open-tabs' });
   sidebar.append(sideBody, openTabsEl);
+  const openDrag = attachTabDrag({ root: openTabsEl, axis: 'y', move: (id, to) => moveTab(id, to) });
   function showSection(name: SectionName): void {
     section = name;
     for (const [n, b] of railBtns) b.classList.toggle('active', n === name);
@@ -1164,9 +1202,8 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       const made = tabs.find((x) => !before.has(x));
       if (!made) return void (msg.textContent = t('The connection was not made.')); // the placeholder stays, the button tries again
       // the real tab takes the place of the placeholder
-      const at = tabs.indexOf(tab);
       tabs.splice(tabs.indexOf(made), 1);
-      tabs.splice(at, 1, made);
+      tabs.splice(tabs.indexOf(tab), 1, made);
       tab.view.remove();
       activate(made.id);
     };
@@ -1237,9 +1274,19 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     if (k === 'r' && e.shiftKey) (e.preventDefault(), void restartTab(activeId));
   };
   document.addEventListener('keydown', onKey);
+  // Ctrl+Shift+PageUp / PageDown move the active tab. Caught before the terminal (which would scroll a page, as it does
+  // with Shift+PageUp) and before the lists that take PageUp themselves.
+  const onMoveKey = (e: KeyboardEvent) => {
+    if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey || (e.key !== 'PageUp' && e.key !== 'PageDown') || activeId === 'home') return;
+    e.preventDefault();
+    e.stopPropagation();
+    shiftTab(activeId, e.key === 'PageUp' ? -1 : 1, true);
+  };
+  document.addEventListener('keydown', onMoveKey, true);
   new MutationObserver((_, obs) => {
     if (!document.body.contains(toolbar)) {
       document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onMoveKey, true);
       obs.disconnect();
     }
   }).observe(screen, { childList: true });
