@@ -226,9 +226,9 @@ test('the order of the networks: dragged and by keys, one for the page and the l
   await page.keyboard.press('Alt+ArrowDown');
   await expect.poll(physical).toEqual(['enp2s0', 'enp4s0', 'enp3s0']);
   await expect(row('enp4s0')).toBeFocused();
-  // a network does not leave its type
+  // a network does not leave its type: dragged onto another one, it stops at the end of its own
   await dragTo(page, row('enp4s0'), row('docker0'), true);
-  await expect.poll(async () => (await names()).slice(0, 3)).toEqual(['enp2s0', 'enp4s0', 'enp3s0']);
+  await expect.poll(async () => (await names()).slice(0, 4)).toEqual(['enp2s0', 'enp3s0', 'enp4s0', 'docker0']);
 
   // the groups among themselves, the standard ones too
   expect(await groups()).toEqual(['g:type:physical', 'g:type:docker']);

@@ -146,6 +146,43 @@ fn command_lines(image: &str) -> Vec<String> {
         .collect()
 }
 
+/// `ssh.exe -W` (the process of a jump host) whose parent is gone: left behind by a connection that was closed. Those of
+/// the tests that run at the same time have their parents, so they are not counted.
+fn orphaned_hops() -> Vec<String> {
+    let out = Command::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$all = Get-CimInstance Win32_Process; $ids = @{}; foreach ($p in $all) { $ids[[int]$p.ProcessId] = 1 }; \
+             $all | Where-Object { $_.Name -eq 'ssh.exe' -and $_.CommandLine -match ' -W ' \
+             -and -not $ids.ContainsKey([int]$_.ParentProcessId) } | ForEach-Object { $_.CommandLine }",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
+fn assert_no_orphaned_hops(what: &str) {
+    let t = std::time::Instant::now();
+    loop {
+        let left = orphaned_hops();
+        if left.is_empty() {
+            return;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "{what}: ssh.exe of the jump host was left running: {left:?}"
+        );
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Full paths of the running processes with this image name.
 fn image_paths(image: &str) -> Vec<String> {
     let out = Command::new("powershell")
@@ -248,6 +285,7 @@ fn plain_ssh(e: &Env, label: &str, login: PlainLogin, more: &[&str]) -> Plain {
         cwd: None,
     })
     .unwrap();
+    s.own_tree(); // like the program: the process of the jump host ends with this one
     Plain {
         s,
         out: Vec::new(),
@@ -650,6 +688,7 @@ fn jump_host(auth: &str) {
             report_known_hang(&format!("System OpenSSH of the program, {auth}"));
             svc.call("disconnect", json!({"session_id": session}))
                 .unwrap();
+            assert_no_orphaned_hops(auth);
             return;
         }
         let more = verbose_run(&svc, &e, password, key);
@@ -672,8 +711,13 @@ fn jump_host(auth: &str) {
         kh.contains("127.0.0.1") && kh.contains("localhost"),
         "{auth}: {kh}"
     );
+    assert!(
+        lines.iter().any(|l| l.contains(" -W ")),
+        "{auth}: no process of the jump host to end: {lines:?}"
+    );
     svc.call("disconnect", json!({"session_id": session}))
         .unwrap();
+    assert_no_orphaned_hops(auth);
 }
 
 #[test]
@@ -776,6 +820,7 @@ fn files_and_monitor_of_the_system_ssh_go_through_a_jump_host() {
     assert!(m.get("mem").is_some() || m.get("load").is_some(), "{m}");
     svc.call("disconnect", json!({"session_id": session}))
         .unwrap();
+    assert_no_orphaned_hops("files and monitor");
 }
 
 // ------------------------------------------------------------------------------------------------ files and monitor

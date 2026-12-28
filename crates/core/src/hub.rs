@@ -1598,6 +1598,7 @@ impl Hub {
             cwd: None,
         })
         .map_err(|m| api_err("spawn", m))?;
+        session.own_tree();
         *victim.lock().expect("lock") = Some(Arc::downgrade(&session));
         self.terms.lock().expect("lock").insert(
             term_id.clone(),

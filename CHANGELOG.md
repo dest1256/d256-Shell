@@ -6,6 +6,15 @@
 - **Ctrl+Shift+PageUp / PageDown** move the active tab; the menu of a tab has “Move left” and “Move right” (in the list on the left “Move up” and “Move down”). Shift+PageUp / PageDown scroll the terminal as before.
 - Ctrl+Tab and “Close tabs to the right” follow the new order, and it is remembered with the tabs (when Settings restore the tabs at start).
 
+**Changed**
+- **Ctrl+Shift+PageUp / PageDown no longer scroll the terminal:** they move the active tab. Scroll the terminal by a page with **Shift+PageUp / PageDown**.
+
+**Fixed**
+- **Windows, jump hosts:** `ssh.exe -W` (the process OpenSSH starts for the jump host) could be left running after the connection was closed, for example when the host behind the jump host stopped answering. Every `ssh` of the program now ends together with everything it started, also when the program itself crashes or is ended from the Task Manager.
+
+**Known issues**
+- **Windows:** a terminal through the system OpenSSH (`ssh.exe`) occasionally hangs, mostly through a jump host, rarely without one. The cause is not found. Close the tab and open it again, or use the built-in client.
+
 ## 1.10.4 — 2026-12-27
 **Added**
 - **The order of the indicators is yours.** Drag the cards of the monitor column by their titles and the rows of the “Indicators on the monitor” window, or use Alt+↑ / Alt+↓. With Shift a whole video card or all disks move; the headers in the window move all video cards or all disks. The list on the left of the “Monitor” tab is arranged the same way (Shift moves all disks, networks or video cards; “Default order” brings its order back). The order is kept after a restart, separately for this computer and for every server; a new device goes to the end of its group, an unplugged one keeps its place. “Default set” resets both the choice and the order.

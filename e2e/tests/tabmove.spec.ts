@@ -1,4 +1,9 @@
 import { test, expect, Page, Locator } from '@playwright/test';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { AddressInfo, connect, createServer, Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
 import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc, row } from '../helpers';
 
@@ -355,5 +360,114 @@ test('pictures: every language, a dark and a light theme', async ({ page }) => {
     await page.screenshot({ path: `screenshots/152-tab-drag-${position}-${theme}.png` });
     await page.keyboard.press('Escape');
     await page.mouse.up();
+  }
+});
+
+/** A way to the test server that can be stopped in the middle of a transfer: armed, it lets `limit` bytes through (both
+ * directions together) and then holds everything until `resume`. */
+async function stoppingProxy() {
+  const sockets: Socket[] = [];
+  let left = Infinity;
+  let held = false;
+  const server = createServer((from) => {
+    const to = connect(22, 'sshd-password');
+    for (const [a, b] of [[from, to], [to, from]]) {
+      sockets.push(a);
+      a.on('data', (d) => {
+        b.write(d);
+        left -= d.length;
+        if (left <= 0 && !held) {
+          held = true;
+          sockets.forEach((x) => x.pause());
+        }
+      });
+      a.on('error', () => b.destroy());
+      a.on('close', () => b.destroy());
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: (server.address() as AddressInfo).port,
+    arm: (limit: number) => ((left = limit), (held = false)),
+    held: () => held,
+    resume: () => ((left = Infinity), (held = false), sockets.forEach((x) => x.resume())),
+    close: () => (sockets.forEach((x) => x.destroy()), server.close()),
+  };
+}
+
+test('a tab moved while a file is being transferred: the transfer goes on, the bytes are the same', async ({ page }) => {
+  test.setTimeout(120_000);
+  const proxy = await stoppingProxy();
+  const name = `moving-${Date.now()}.bin`;
+  try {
+    await start(page);
+    await rpc(bridge.url, 'save_server', { name: 'Slow', host: '127.0.0.1', port: proxy.port, username: 'tester', password: PASS });
+    await page.reload();
+    await connectFirst(page);
+    await acceptHostKey(page);
+    await expect(page.getByTestId('tab-s1')).toBeVisible();
+    await page.getByTestId('sftp-open').click();
+    await expect(page.getByTestId('sftp-manager')).toBeVisible({ timeout: 20_000 });
+
+    await page.getByTestId('sm-filter').click(); // the server's home folder is long, and the list draws only what is in view
+    await page.getByTestId('pane-remote').getByTestId('filter-remote').fill(name);
+    const up = join(tmpdir(), `d256shell-move-up-${Date.now()}`);
+    const down = join(tmpdir(), `d256shell-move-down-${Date.now()}`);
+    mkdirSync(up);
+    mkdirSync(down);
+    const bytes = randomBytes(8 * 1024 * 1024);
+    writeFileSync(join(up, name), bytes);
+    const local = async (dir: string) => {
+      const input = page.getByTestId('pane-local').getByTestId('path-input');
+      await input.fill(dir);
+      await input.press('Enter');
+      await expect(input).toHaveValue(dir);
+    };
+    const file = (side: string) => page.getByTestId(`pane-${side}`).locator(`[data-testid="explorer-row"][data-name="${name}"]`);
+    const running = page.locator('[data-testid="sm-job"][data-state="running"]');
+    const ids = () => page.locator('.titlebar .tab').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.testid));
+
+    /** F5 on the file of `side`, stop half way, move the tab of the manager both ways, let the transfer finish. */
+    const copyAndMove = async (side: 'local' | 'remote', arrived: () => Promise<void>) => {
+      await file(side).click();
+      proxy.arm(2 * 1024 * 1024);
+      await page.keyboard.press('F5');
+      await expect.poll(() => proxy.held(), { timeout: 20_000 }).toBe(true);
+      await expect(running).toHaveCount(1);
+      await page.keyboard.press('Control+Shift+PageUp'); // by the keys…
+      await expect.poll(ids).toEqual(['tab-home', 'tab-sftp1', 'tab-s1']);
+      const a = await centre(page.getByTestId('tab-sftp1'));
+      const b = await centre(page.getByTestId('tab-s1'));
+      await page.mouse.move(a.x - 20, a.y); // …and back with the mouse
+      await page.mouse.down();
+      await page.mouse.move(b.x - 20, b.y, { steps: 8 });
+      await page.mouse.up();
+      await expect.poll(ids).toEqual(['tab-home', 'tab-s1', 'tab-sftp1']);
+      await expect(running).toHaveCount(1); // still the same job, not finished and not broken
+      proxy.resume();
+      await arrived();
+    };
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+
+    await local(up);
+    await copyAndMove('local', async () => {
+      await page.getByTestId('sm-qtab-done').click();
+      await expect(page.locator('[data-testid="sm-job"][data-state="done"]')).toHaveCount(1, { timeout: 60_000 });
+      await page.getByTestId('sm-qtab-queue').click();
+      await expect(file('remote')).toBeVisible({ timeout: 20_000 });
+    });
+    await local(down);
+    await copyAndMove('remote', async () => {
+      await expect.poll(() => existsSync(join(down, name)) && readFileSync(join(down, name)).length, { timeout: 60_000 }).toBe(bytes.length);
+    });
+    // there and back again: equal to the original only if both directions are
+    expect(sha(readFileSync(join(down, name)))).toBe(sha(bytes));
+    // the shared home of the test server does not keep the file (through the proxy: its host key is the one accepted)
+    await file('remote').click();
+    await page.keyboard.press('F8');
+    await page.getByTestId('confirm-ok').click();
+    await expect(file('remote')).toHaveCount(0);
+  } finally {
+    proxy.close();
   }
 });

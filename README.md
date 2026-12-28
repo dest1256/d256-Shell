@@ -118,7 +118,7 @@ Take the processor of your computer first: **x64** (Intel and AMD, almost every 
 | System | x64 | ARM64 |
 |---|---|---|
 | Windows 10 / 11 | `d256Shell.zip` | `d256Shell-arm64.zip` (Windows 11) |
-| Ubuntu / Debian | `d256shell_1.10.5_amd64.deb` | `d256shell_1.10.4_arm64.deb` |
+| Ubuntu / Debian | `d256shell_1.10.5_amd64.deb` | `d256shell_1.10.5_arm64.deb` |
 | Arch | `PKGBUILD` | `PKGBUILD-aarch64` |
 | Any Linux, portable | `d256shell-1.10.5-linux-x86_64.tar.gz` | `d256shell-1.10.5-linux-aarch64.tar.gz` |
 
@@ -178,7 +178,7 @@ Versions follow `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semver.org)):
 
 ## Known limitations
 
-- **Windows, jump hosts:** the OpenSSH of Windows (`ssh.exe`) sometimes hangs through a jump host: both logins are accepted and then nothing appears. It happens to `ssh.exe` run by itself too. “Automatic” does not use it there: with nothing but `-J` in the additional arguments of the server (and no global ones) the terminal is the built-in client. With “System OpenSSH”, or when other arguments keep it, close the tab and open it again.
+- **Windows, a terminal through the system OpenSSH:** `ssh.exe` occasionally hangs: nothing appears. It is seen mostly through a jump host, where both logins are accepted first and where it happens without the program’s password helper too; it has been seen, rarely, without a jump host as well. The cause is not found. Close the tab and open it again, or choose the built-in client for the folder or the server. Through a jump host “Automatic” already does: with nothing but `-J` in the additional arguments of the server (and no global ones) the terminal is the built-in client.
 - PuTTY key files (`.ppk`) are not supported — export them to OpenSSH format.
 - The monitor and terminal duplication require a Linux server with SFTP; on OpenWrt the `openssh-sftp-server` package is needed.
 - Copying between different servers is not available yet; no SSH agent or hardware key support.

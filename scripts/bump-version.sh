@@ -26,7 +26,7 @@ done
 perl -pi -e "s/\Q$cur\E\.0/$new.0/" src-tauri/d256shell.manifest
 perl -0pi -e "s/(name = \"d256shell(?:-core|-devbridge)?\"\nversion = )\"\Q$cur\E\"/\$1\"$new\"/g" Cargo.lock
 perl -0pi -e "s/(\"name\": \"d256shell-(?:ui|e2e)\",\n\s*\"version\": )\"\Q$cur\E\"/\$1\"$new\"/g" ui/package-lock.json e2e/package-lock.json
-perl -pi -e "s/(d256shell[_-])\d+\.\d+\.\d+([_-](?:amd64|linux))/\${1}$new\$2/g" README.md
+perl -pi -e "s/(d256shell[_-])\d+\.\d+\.\d+([_-](?:amd64|arm64|linux))/\${1}$new\$2/g" README.md
 # CHANGELOG: new heading on top (newest first)
 if ! grep -q "^## $new " CHANGELOG.md 2>/dev/null; then
   d=$(date +%F)

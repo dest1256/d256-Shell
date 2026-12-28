@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 
+use crate::proctree::ProcessTree;
 use crate::terminal::askpass::AskpassServer;
 
 pub struct ProcSpec {
@@ -24,6 +25,8 @@ pub struct ProcGuard {
     stderr: Arc<Mutex<String>>,
     _askpass: Option<AskpassServer>,
     cleanup: Option<PathBuf>,
+    /// The `ssh` and what it starts (the `ssh -W` of a jump host).
+    tree: Mutex<Option<ProcessTree>>,
 }
 
 /// Lets the askpass server end the process when the user refuses to answer.
@@ -92,6 +95,7 @@ impl ProcGuard {
         let mut c = self.child.lock().expect("lock");
         let _ = c.kill();
         let _ = c.wait();
+        self.tree.lock().expect("lock").take();
         self.dead.store(true, Ordering::SeqCst);
     }
 }
@@ -124,6 +128,7 @@ pub fn spawn(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not start {}: {e}", spec.program.display()))?;
+    let tree = ProcessTree::of(child.id()); // at once: before it can start a child of its own
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     let mut stdout = child.stdout.take().ok_or("no stdout")?;
     let mut stderr = child.stderr.take().ok_or("no stderr")?;
@@ -203,6 +208,7 @@ pub fn spawn(
             stderr: err_text,
             _askpass: None,
             cleanup: None,
+            tree: Mutex::new(tree),
         },
     ))
 }

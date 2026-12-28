@@ -1,6 +1,7 @@
 //! A PTY session running one process (system `ssh`). Output is queued with a byte limit so a runaway
 //! `cat` back-pressures the PTY instead of exhausting memory; the UI drains it with [`TermSession::read`].
 use super::expect::Expect;
+use crate::proctree::ProcessTree;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -176,6 +177,8 @@ pub struct TermSession {
     killer: Mutex<Box<dyn portable_pty::ChildKiller + Send + Sync>>,
     expect: Arc<Mutex<Option<Expect>>>,
     pid: Option<u32>,
+    /// See [`TermSession::own_tree`].
+    tree: Mutex<Option<ProcessTree>>,
 }
 
 impl TermSession {
@@ -228,6 +231,7 @@ impl TermSession {
             killer: Mutex::new(killer),
             expect: expect.clone(),
             pid,
+            tree: Mutex::new(None),
         });
 
         // Reader: PTY -> queue (blocks while the queue is full: back-pressure).
@@ -295,6 +299,12 @@ impl TermSession {
         Ok(sess)
     }
 
+    /// End with the session whatever its process starts too (the `ssh -W` of a jump host). For `ssh` only, and to be
+    /// called right after the start; a local shell is left alone, what the user starts from it outlives the tab.
+    pub fn own_tree(&self) {
+        *self.tree.lock().expect("lock") = self.pid.and_then(ProcessTree::of);
+    }
+
     pub fn pid(&self) -> Option<u32> {
         self.pid
     }
@@ -338,6 +348,7 @@ impl TermSession {
     /// Kill the process and close the PTY (ConPTY closing also ends the console process tree).
     pub fn close(&self) {
         let _ = self.killer.lock().expect("lock").kill();
+        self.tree.lock().expect("lock").take(); // what it started goes with it
         self.master.lock().expect("lock").take();
         let mut q = self.shared.q.lock().expect("lock");
         q.closed = true;
