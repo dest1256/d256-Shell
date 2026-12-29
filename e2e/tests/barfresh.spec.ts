@@ -9,13 +9,15 @@ test.afterEach(async () => bridge?.stop());
 
 /** A server monitor answered by the test: figures that differ from sample to sample. */
 async function mockedSamples(page: Page) {
-  const state = { n: 0, load: null as number | null, fail: 0, busy: 0, total: 0, rx: 0 };
+  const state = { n: 0, load: null as number | null, fail: 0, code: 'monitor_no_answer', hang: false, onFail: null as null | (() => Promise<void>), busy: 0, total: 0, rx: 0 };
   await page.route('**/rpc', async (route) => {
     const body = route.request().postData() ?? '';
     if (!body.includes('"method":"monitor_sample"')) return route.continue();
+    if (state.hang) return; // never answered
     if (state.fail > 0) {
       state.fail--;
-      return route.fulfill({ json: { ok: false, error: { code: 'monitor_no_answer', message: 'Monitoring is unavailable: the server does not provide /proc (Linux is required).' } } });
+      await state.onFail?.();
+      return route.fulfill({ json: { ok: false, error: { code: state.code, message: 'Monitoring is unavailable: the server does not provide /proc (Linux is required).' } } });
     }
     const load = state.load ?? [0.1, 0.7, 0.3, 0.9, 0.2][state.n % 5];
     state.n++;
@@ -92,6 +94,65 @@ test('one sample that fails does not stop the monitor', async ({ page }) => {
   const n = state.n;
   await expect.poll(() => state.n, { timeout: 10_000, message: 'no more samples are taken' }).toBeGreaterThan(n + 2);
   await expectMoving(spark(page, 'cpu'));
+});
+
+const nums = (page: Page) => page.getByTestId('mon-nums');
+const DIMMED = /(^|\s)mon-stale(\s|$)/;
+
+for (const missed of [1, 2]) {
+  test(`${missed} missed sample(s): the text of the bar stays, dimmed, until the next answer`, async ({ page }) => {
+    const state = await mockedSamples(page);
+    await open(page);
+    await expectMoving(spark(page, 'cpu'));
+    let before = '';
+    state.onFail = async () => void (before ||= (await nums(page).textContent())!);
+    state.fail = missed;
+    await expect(nums(page)).toHaveClass(DIMMED, { timeout: 10_000 });
+    expect(await nums(page).textContent()).toBe(before);
+    await expect.poll(() => state.fail, { timeout: 10_000 }).toBe(0);
+    expect(await nums(page).textContent()).toBe(before);
+    await expect(page.getByTestId('mon-off')).toHaveCount(0);
+    await expect(nums(page)).not.toHaveClass(DIMMED, { timeout: 10_000 });
+    await expectMoving(spark(page, 'cpu'));
+  });
+}
+
+for (const [how, interval, least] of [['fails', 2000, 10], ['is not answered', 2000, 10], ['fails', 5000, 15]] as const) {
+  test(`a sample that ${how}, again and again, every ${interval} ms: the reason after ${least} s, in the column and on the page too`, async ({ page }) => {
+    test.setTimeout(90_000);
+    const state = await mockedSamples(page);
+    await open(page);
+    await rpc(bridge.url, 'set_settings', { monitor_interval_ms: interval });
+    await page.reload();
+    await connectFirst(page);
+    await expect.poll(() => state.n, { timeout: 30_000 }).toBeGreaterThan(2);
+    await page.getByTestId('mon-col-toggle').click();
+    await page.getByTestId('monitor-bar').click(); // the Monitor page; the bar is behind it
+    await expect(page.getByTestId('md-chart-cpu')).toBeVisible();
+    const warnings = [page.getByTestId('mon-col-counters-down'), page.locator('.tm-main > .error')];
+    const dimmed = [page.getByTestId('mon-col-body'), page.locator('.tm-main')];
+    const start = Date.now();
+    if (how === 'fails') state.fail = 1000;
+    else state.hang = true;
+    for (const d of dimmed) await expect(d).toHaveClass(DIMMED, { timeout: 15_000 });
+    for (const w of warnings) await expect(w).toBeHidden();
+    await expect(warnings[0]).toBeVisible({ timeout: 30_000 });
+    // counted from the first request that got no answer, one interval at most after `start`
+    expect((Date.now() - start) / 1000).toBeGreaterThan(least - 1);
+    expect((Date.now() - start) / 1000).toBeLessThan(least + interval / 1000 + 4);
+    await expect(warnings[1]).toBeVisible();
+    await page.getByTestId('pane-term').click();
+    await expect(page.getByTestId('mon-off')).toBeVisible();
+  });
+}
+
+test('a clear break is told at once', async ({ page }) => {
+  const state = await mockedSamples(page);
+  await open(page);
+  await expectMoving(spark(page, 'cpu'));
+  state.code = 'connection_lost';
+  state.fail = 1000;
+  await expect(page.getByTestId('mon-off')).toBeVisible({ timeout: 4000 }); // one interval and a little
 });
 
 for (const engine of ['openssh', 'builtin']) {

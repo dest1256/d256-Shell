@@ -90,7 +90,7 @@ English, Русский, Español, Deutsch, Français, Português (Brasil), 简�
 
 ### Server monitor
 
-A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus a detailed tab with charts, per-core and per-disk load. Data is read from `/proc` and `/sys` over SFTP, without commands on the server, with one exception: the figures of an **NVIDIA video card** come from one `nvidia-smi` per connection, which runs only while they are on screen (the monitor tab, or a column or bar you added the card to; in the bar it is off by default). AMD and Intel cards are read from `/sys`.
+A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus a detailed tab with charts, per-core and per-disk load. Data is read from `/proc` and `/sys` over SFTP, without commands on the server, with one exception: the figures of an **NVIDIA video card** come from one `nvidia-smi` per connection, which runs only while they are on screen (the monitor tab, or a column or bar you added the card to; in the bar it is off by default). AMD and Intel cards are read from `/sys`. The graphs show the last minute. A missed reading leaves the last figures on screen, dimmed; when the server stays silent or the connection breaks, the program says so instead of showing old figures.
 
 A **Networks** page lists every network of the machine with its state, addresses and speed; virtual and Docker networks are kept off the side list by default, and you can group, hide and rename them. The total speed counts each byte once. The same page works for this computer.
 

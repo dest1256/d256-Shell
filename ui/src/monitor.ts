@@ -204,6 +204,12 @@ export class MonitorSource {
   error: string | null = null;
   /** The code of `error`. */
   errorCode: string | null = null;
+  /** A sample was missed: the last figures are no longer current (`error` comes only when it lasts). */
+  stale = false;
+  /** Runs while a request is unanswered or failed; when it fires the reason is told instead of the figures. */
+  private giveUp = 0;
+  private late = 0;
+  private reason = '';
   /** Total interval covered by the history, seconds. */
   private listeners = new Set<() => void>();
   private timer = 0;
@@ -274,6 +280,7 @@ export class MonitorSource {
   stop(): void {
     this.stopped = true;
     window.clearTimeout(this.timer);
+    this.answered();
     this.stopGpu();
   }
 
@@ -296,6 +303,29 @@ export class MonitorSource {
     this.timer = window.setTimeout(() => void this.tick(), Math.max(100, this.intervalMs()));
   }
 
+  /** A request goes out: the server has `patience` to answer it (or one of those that follow). */
+  private expect(): void {
+    this.late = window.setTimeout(() => this.missed(), Math.max(2000, this.intervalMs()));
+    this.giveUp ||= window.setTimeout(() => {
+      this.error = this.reason || t('The server does not answer the monitor.');
+      this.emit();
+    }, Math.max(10_000, 3 * this.intervalMs()));
+  }
+
+  private missed(): void {
+    if (this.stale || !this.last) return;
+    this.stale = true;
+    this.emit();
+  }
+
+  /** Nothing is awaited any more: an answer came, or nobody asks. */
+  private answered(): void {
+    window.clearTimeout(this.late);
+    window.clearTimeout(this.giveUp);
+    this.giveUp = 0;
+    this.reason = '';
+  }
+
   private missingDevices(): boolean {
     const dev = this.info?.devices;
     const l = this.last;
@@ -305,8 +335,11 @@ export class MonitorSource {
 
   private async tick(): Promise<void> {
     if (this.stopped || this.running) return;
-    if (this.paused || !getSettings().monitor_enabled || !this.active() || document.hidden) return this.schedule();
-    if (!this.local && !this.session()) return this.schedule(); // no connection to ask through (yet)
+    const idle = this.paused || !getSettings().monitor_enabled || !this.active() || document.hidden || (!this.local && !this.session()); // nobody looks, or no connection to ask through (yet)
+    if (idle) {
+      this.answered(); // a silence is counted only while something is asked
+      return this.schedule();
+    }
     this.running = true;
     try {
       // device facts (disk size / model, link speed) are read with the first sample and again when a disk or an
@@ -314,6 +347,7 @@ export class MonitorSource {
       const wantInfo = !this.info || this.missingDevices();
       const want = this.wants()?.filter((p) => p !== 'space') ?? null;
       const session = this.local ? '' : this.session();
+      this.expect();
       if (!this.local && this.gpuSeen()) {
         this.gpuSession = session;
         this.gpuCheck ||= window.setInterval(() => !this.gpuSeen() && this.stopGpu(), 500);
@@ -329,6 +363,8 @@ export class MonitorSource {
         this.info = undefined;
       }
       if (s.info) this.info = s.info;
+      this.answered();
+      this.stale = false;
       this.last = s;
       this.error = null;
       this.errorCode = null;
@@ -338,14 +374,24 @@ export class MonitorSource {
       this.prev = { s, at };
       this.emit();
     } catch (e) {
-      this.error = e instanceof ApiError ? e.message : String(e);
-      this.errorCode = e instanceof ApiError ? e.code : null;
+      window.clearTimeout(this.late);
+      const code = e instanceof ApiError ? e.code : null;
+      const message = e instanceof ApiError ? e.message : String(e);
       // nothing could be read of a server that has answered before: it is silent for now (sleep, a bad network)
-      const silent = this.errorCode === 'monitor_no_answer' && this.last !== null;
-      if (silent) this.error = t('The server does not answer the monitor.');
-      this.prev = null; // counters are only comparable within one connection
+      const silent = code === 'monitor_no_answer' && this.last !== null;
+      const final = code === 'monitor_unavailable' || (code === 'monitor_no_answer' && !silent);
+      // a clear break is told at once; a missed sample only when nothing comes for a while (`expect`)
+      const broken = final || code === 'connection_lost' || code === 'no_session' || !this.last;
+      this.errorCode = code;
+      this.reason = silent ? t('The server does not answer the monitor.') : message;
+      if (broken) {
+        this.answered();
+        this.error = message;
+        this.prev = null; // counters are only comparable within one connection
+      }
+      this.stale = this.last !== null;
       this.emit();
-      if (this.errorCode === 'monitor_unavailable' || (this.errorCode === 'monitor_no_answer' && !silent)) {
+      if (final) {
         this.stopped = true; // not a Linux server: asking again is pointless
         return;
       }

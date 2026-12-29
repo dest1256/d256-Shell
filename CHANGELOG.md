@@ -4,7 +4,7 @@
 **Fixed**
 - **The graphs of the bar under the terminal stopped moving** after the tab had been open for a while: they held the whole history (up to 23 minutes at 2 seconds) in a few dozen pixels, and drew it as a dense, regular pattern. They show the last minute now, like the monitor column and the “Monitor” tab.
 - **The monitor stopped for good after one reading that the server did not answer** (sleep of the computer, a bad network), and the last figures stayed on screen as if they were current. It keeps asking now.
-- **Figures that are not current are not shown as current:** while the monitor gets no answer the bar says why, and the column and the “Monitor” tab say it above their graphs.
+- **Figures that are not current are not shown as current:** after a missed reading the last figures and graphs wait, dimmed. When nothing comes for 10 seconds (or three intervals, whichever is longer) the bar says why instead of the figures, and the column and the “Monitor” tab say it above their graphs; a broken connection is told at once.
 - **After a lost connection**, pressing Enter in the terminal brings the monitor back together with the terminal.
 - **A server with one processor:** the CPU graph of the “Monitor” tab was empty.
 

@@ -281,6 +281,8 @@ h4 { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: u
 .mon-v { font-variant-numeric: tabular-nums; }
 .mon-item.warn .mon-v { color: var(--warn); } .mon-item.crit .mon-v { color: var(--danger); }
 .mon-off { color: var(--muted); }
+/* a sample was missed: the last figures and graphs wait, dimmed (the warning itself is not) */
+.mon-stale > :not(.error) { opacity: .45; }
 .mon-spark { width: 56px; height: 18px; background: var(--press); border-radius: 3px; }
 .mon-mini { width: 40px; height: 6px; background: var(--chart-bg); border: 1px solid var(--line); display: inline-block; }
 .mon-mini i { display: block; height: 100%; background: var(--space); }

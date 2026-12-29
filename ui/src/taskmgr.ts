@@ -776,5 +776,6 @@ export class MonitorDetail {
       this.main.append(this.down, this.view.v.el);
     }
     this.view.v.update(s, this.src.history, iv, this.src.info);
+    for (const part of [this.side, this.main]) part.classList.toggle('mon-stale', this.src.stale);
   }
 }

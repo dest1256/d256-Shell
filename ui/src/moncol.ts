@@ -376,6 +376,7 @@ export class MonitorColumn {
       return;
     }
     this.body.querySelector('.mt-wait')?.remove();
+    this.body.classList.toggle('mon-stale', src.stale);
     const { pts, n } = windowOf(src.history, src.intervalSec);
     const order = this.order();
     const place = (x: Spec) => order.indexOf(x.order ?? x.id);

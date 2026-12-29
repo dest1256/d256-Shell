@@ -191,6 +191,7 @@ export class MonitorBar {
     const s = this.src.last;
     // figures that are not current are not shown as if they were
     const off = this.unavailable || this.src.error;
+    this.nums.classList.toggle('mon-stale', !off && this.src.stale);
     this.gear.hidden = !!off || !s;
     if (off) {
       patch(this.nums, [h('span', { class: 'mon-off', 'data-testid': 'mon-off' }, this.unavailable ?? this.src.error ?? '')]);
