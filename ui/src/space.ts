@@ -2,6 +2,7 @@
 // total, free, percent, a bar and how fast it fills up over the time it has been watched. The same figures are the
 // "Space" block of the page of one disk, the rows of the monitor column and the disk items of the bottom bar.
 import type { Card, Part } from './api';
+import { cardIoText, DiskSession } from './diskio';
 import { h, patch } from './dom';
 import { t } from './i18n';
 import { fmtBytes } from './monitor';
@@ -105,7 +106,7 @@ function whereText(c: Card): string {
   return mountsOf(c);
 }
 
-function card(c: Card, history: SpaceHistory, open: ((id: string) => void) | null): HTMLElement {
+function card(c: Card, history: SpaceHistory, open: ((id: string) => void) | null, io: DiskSession): HTMLElement {
   const pct = percentFull(c);
   const off = stateText(c);
   const size = c.total ?? c.capacity ?? null;
@@ -123,13 +124,14 @@ function card(c: Card, history: SpaceHistory, open: ((id: string) => void) | nul
       : c.total === undefined
         ? null
         : h('div', { class: 'sp-sub' }, h('span', {}, `${ofText(c)} · ${freeText(c)}`), h('span', { 'data-testid': 'space-rate' }, rateText(history.cardRate(c)))),
+    h('div', { class: 'sp-sub' }, h('span', { 'data-testid': 'space-io' }, cardIoText(io, c.devices))),
   );
   if (open && off === null) el.addEventListener('click', () => open(c.id));
   return el;
 }
 
 /** The page: the totals and the cards. */
-export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (id: string) => void): void {
+export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (id: string) => void, io: DiskSession): void {
   const cards = history.cards ?? [];
   // shares are not disks of this computer; the total of a ZFS pool cannot be known. The overlay root of a container
   // lies on one of the disks: it counts only when no disk is there to count
@@ -146,7 +148,7 @@ export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (
       stat(t('Free'), fmtBytes(sum((c) => c.free!))),
       stat(t('Disks'), String(cards.length)),
     ),
-    h('div', { class: 'sp-cards' }, ...cards.map((c) => card(c, history, open))),
+    h('div', { class: 'sp-cards' }, ...cards.map((c) => card(c, history, open, io))),
   ]);
 }
 
@@ -168,7 +170,7 @@ export function renderSpaceBlock(box: HTMLElement, cards: Card[], history: Space
         h(
           'div',
           { class: 'tm-stats' },
-          h('div', { class: 'tm-sgrid' }, stat(t('Used'), `${fmtBytes(c.used!)} (${pctText(pct)})`, SPACE_COLOR), stat(t('Free'), fmtBytes(c.free!)), stat(t('Total'), fmtBytes(c.total)), r === undefined ? null : stat(t('Growth'), rateText(r))),
+          h('div', { class: 'tm-sgrid' }, stat(t('Used'), `${fmtBytes(c.used!)} (${pctText(pct)})`, SPACE_COLOR), stat(t('Free'), fmtBytes(c.free!)), stat(t('Total'), fmtBytes(c.total)), r === undefined ? null : stat(t('Fill rate'), rateText(r))),
         ),
       );
     }

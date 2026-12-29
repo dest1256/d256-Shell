@@ -1376,6 +1376,23 @@ impl Hub {
         Ok(json!({ "disks": self.rt.block_on(conn.disk_space()) }))
     }
 
+    /// The disk counters of the server, over the connection the monitor already has: nothing is opened or started for
+    /// them (with the engine OpenSSH: only once its monitor process runs).
+    pub fn disk_io(&self, session_id: &str) -> Result<Value, ApiError> {
+        let found = {
+            let g = self.sessions.lock().expect("lock");
+            g.get(session_id)
+                .map(|s| (s.monitor_via.is_some(), s.mon_slot.clone()))
+        };
+        let conn = match found {
+            None => return Err(api_err("no_session", "The session is closed.")),
+            Some((false, _)) => Some(self.sftp(session_id)?),
+            Some((true, slot)) => slot.lock().expect("lock").clone(),
+        };
+        conn.and_then(|c| self.rt.block_on(c.disk_io()))
+            .ok_or_else(|| api_err("monitor_no_answer", "No disk counters."))
+    }
+
     /// The video cards of the server are on no screen any more: its `nvidia-smi` ends. Opens nothing.
     pub fn monitor_gpu_stop(&self, session_id: &str) {
         let found = {

@@ -561,6 +561,9 @@ code.block { display: block; margin: 8px 0; padding: 9px 11px; white-space: pre-
 .sp-row.crit .sp-fill { background: var(--danger); } .sp-row.crit .sp-pct { color: var(--danger); }
 /* "Disk space": the cards, and the "Space" block of the page of a disk */
 .sp-sum { display: flex; gap: 40px; flex-wrap: wrap; margin-bottom: 6px; }
+.sp-session-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.sp-session-head .sp-sec { border-top: 0; margin-top: 4px; padding-top: 0; }
+.sp-boot { font-size: 12px; white-space: pre-line; font-variant-numeric: tabular-nums; }
 .sp-bar { height: 8px; background: var(--chart-bg); border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
 .sp-fill { height: 100%; background: var(--space); }
 .warn-l .sp-fill { background: var(--warn); } .crit-l .sp-fill { background: var(--danger); }

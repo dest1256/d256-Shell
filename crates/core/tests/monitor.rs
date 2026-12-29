@@ -335,3 +335,70 @@ async fn an_nvidia_smi_that_hangs_or_is_missing_holds_nothing_up() {
     assert!(gone(&other, &started[0]).await);
     c.close().await;
 }
+
+// ------------------------------------------------------------------ disk counters
+
+/// Bytes written by the physical disks since the server started, as the monitor counts them.
+fn written(io: &serde_json::Value) -> u64 {
+    io["disks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["p"].as_bool().unwrap())
+        .map(|d| d["w"].as_u64().unwrap() * io["unit"].as_u64().unwrap())
+        .sum()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn disk_counters_follow_a_known_write_and_go_on_after_a_reconnect() {
+    use tokio::io::AsyncWriteExt;
+    if !enabled() {
+        return;
+    }
+    const MIB: u64 = 1024 * 1024;
+    const SIZE: u64 = 256 * MIB;
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot_id");
+    let c = connect("mon-io").await;
+    let path = "/home/tester/d256-io-test.bin";
+    let chunk = vec![0x5au8; MIB as usize];
+    // the disks of the test machine also write what others left behind: a try disturbed by that is repeated
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        // what is still waiting to be written goes out first
+        let _ = std::process::Command::new("sync").status();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let before = c.disk_io().await.expect("counters");
+        assert_eq!(before["boot"].as_str(), Some(boot.trim()), "{before}");
+        assert_eq!(before["unit"], 512);
+        let mut f = c.sftp.create(path.to_string()).await.expect("create");
+        for _ in 0..SIZE / MIB {
+            f.write_all(&chunk).await.expect("write");
+        }
+        f.sync_all().await.expect("fsync");
+        f.shutdown().await.expect("close");
+        let after = c.disk_io().await.expect("counters");
+        let delta = written(&after) - written(&before);
+        c.sftp.remove_file(path.to_string()).await.expect("remove");
+        seen.push(delta / MIB);
+        // all of it, and not much more (the journal of the file system)
+        if (SIZE..=SIZE * 3 / 2).contains(&delta) {
+            break;
+        }
+    }
+    let last = *seen.last().unwrap();
+    assert!(
+        (SIZE / MIB..=SIZE * 3 / 2 / MIB).contains(&last),
+        "written by the disks, MiB, try by try: {seen:?} (asked: {})",
+        SIZE / MIB
+    );
+    eprintln!(
+        "written by the disks, MiB, try by try: {seen:?} (asked: {})",
+        SIZE / MIB
+    );
+    // a new connection reads the same counters of the same start of the server
+    let a = c.disk_io().await.expect("counters");
+    c.close().await;
+    let b = connect("mon-io2").await.disk_io().await.expect("counters");
+    assert_eq!(a["boot"], b["boot"]);
+    assert!(written(&b) >= written(&a), "{a} {b}");
+}

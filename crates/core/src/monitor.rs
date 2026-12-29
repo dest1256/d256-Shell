@@ -315,6 +315,8 @@ pub struct MonState {
     gpu: GpuState,
     /// How many times a file had to be opened (tests: must not grow with every sample).
     pub opens: u64,
+    /// The kernel's name of this start of the server: read once per connection (a restart ends the connection).
+    boot: Option<String>,
 }
 
 /// How old the facts about the adapters may get while the set of adapters stays the same.
@@ -457,6 +459,16 @@ impl SftpConnection {
         let text = read_all(&mut f, max).await;
         let _ = f.close().await; // closes the handle and waits for the answer
         text
+    }
+
+    /// The raw disk counters (see `diskio`): one read of `/proc/diskstats`. `None` when there is no answer.
+    pub async fn disk_io(&self) -> Option<Value> {
+        let text = self.read_small("/proc/diskstats", 256 * 1024).await?;
+        let mut st = self.mon.lock().await;
+        if st.boot.is_none() {
+            st.boot = self.read_small("/proc/sys/kernel/random/boot_id", 64).await;
+        }
+        Some(crate::diskio::parse(&text, st.boot.as_deref()))
     }
 
     /// One sample of the whole server load (`with_info`: also the machine description, read once by the UI).

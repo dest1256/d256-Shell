@@ -1,11 +1,11 @@
 # ARM64 builds, made and tested on real ARM64 machines: Windows (d256Shell-arm64.zip) and Linux (.deb, .tar.gz,
-# PKGBUILD-aarch64), and the terminal checks of Windows on x64 beside them. Runs on a push to the branch 1.10.5, by hand, and as a part of the release (release.yml).
+# PKGBUILD-aarch64), and the terminal checks of Windows on x64 beside them. Runs on a push to the branch 1.10.7, by hand, and as a part of the release (release.yml).
 # Actions are pinned by commit SHA, permissions are minimal. The x64 builds are made elsewhere and are not touched.
 name: arm64
 
 on:
   push:
-    branches: ['1.10.6']
+    branches: ['1.10.7']
   workflow_dispatch:
   workflow_call:
 

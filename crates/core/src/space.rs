@@ -34,6 +34,8 @@ pub struct Card {
     pub capacity: Option<u64>,
     /// The disks a volume lies on.
     pub members: Vec<String>,
+    /// The devices whose counters are what this card read and wrote, named as `diskio` names them; empty: unknown.
+    pub devices: Vec<String>,
     /// A disk that only holds a piece of a volume: the name of that volume.
     pub part_of: String,
     /// A disk with nothing mounted that may belong to a ZFS pool: without udev nothing tells.
@@ -473,6 +475,13 @@ pub fn cards(mounts: &[(Mount, Option<Size>)], d: &Devices) -> Vec<Card> {
                 id,
                 ty: "btrfs",
                 kind: "btrfs".into(),
+                // the partitions (or disks) of this file system, not everything else on the same disks
+                devices: d
+                    .btrfs
+                    .iter()
+                    .find(|devs| devs.iter().any(|x| x == b))
+                    .cloned()
+                    .unwrap_or_default(),
                 members: disks,
                 ..Card::default()
             }
@@ -496,6 +505,7 @@ pub fn cards(mounts: &[(Mount, Option<Size>)], d: &Devices) -> Vec<Card> {
                         ty: "volume",
                         kind,
                         capacity: d.blocks.get(b).map(|x| x.1),
+                        devices: vec![b.to_owned()],
                         members: under,
                         ..Card::default()
                     }
@@ -530,6 +540,7 @@ pub fn cards(mounts: &[(Mount, Option<Size>)], d: &Devices) -> Vec<Card> {
             ty: "volume",
             kind,
             capacity: d.blocks.get(name).map(|x| x.1),
+            devices: vec![name.clone()],
             members: under,
             ..Card::default()
         });
@@ -572,6 +583,7 @@ fn disk_card(name: &str, d: &Devices) -> Card {
         model,
         temp,
         capacity: d.blocks.get(name).map(|x| x.1),
+        devices: vec![name.to_owned()],
         ..Card::default()
     }
 }
@@ -628,6 +640,7 @@ impl LocalSpace {
                 } else {
                     crate::windisk::volume_disks(&id)
                 };
+                let devices: Vec<String> = numbers.iter().map(u32::to_string).collect();
                 let disks: Vec<crate::windisk::Props> = numbers
                     .into_iter()
                     .filter_map(|n| {
@@ -651,6 +664,7 @@ impl LocalSpace {
                     kind: kinds.join(", "),
                     model: models.join(" + "),
                     temp: disks.iter().filter_map(|d| d.temp).max(),
+                    devices,
                     size,
                     parts: vec![Part {
                         mount: root,
@@ -956,6 +970,10 @@ mod tests {
         let v = by(&c, "vg-data");
         assert_eq!((v.ty, v.kind.as_str()), ("volume", "LVM"));
         assert_eq!(v.members, ["sdb", "sdc"]);
+        // whose counters a card is about: a volume has its own, a disk those of the whole disk
+        assert_eq!(v.devices, ["dm-1"]);
+        assert_eq!(by(&c, "sda").devices, ["sda"]);
+        assert_eq!(by(&c, "sdb").devices, ["sdb"]);
         for n in ["sdb", "sdc"] {
             let m = by(&c, n);
             assert!(m.size.is_none() && m.parts.is_empty(), "no figures: {m:?}");
@@ -973,6 +991,7 @@ mod tests {
             ("RAID1", None, Some(3000 * 1024))
         );
         assert_eq!(by(&c, "sdc").part_of, "md0");
+        assert_eq!(md.devices, ["md0"]);
     }
 
     #[test]
@@ -998,9 +1017,12 @@ mod tests {
         let b = by(&c, "store");
         assert_eq!((b.ty, b.size), ("btrfs", sz(800, 100)));
         assert_eq!(b.members, ["sdb", "sdc"]);
+        assert_eq!(b.devices, ["sdb", "sdc"]);
         assert_eq!(by(&c, "sdc").part_of, "store");
         let z = by(&c, "tank");
         assert_eq!((z.ty, z.size, z.parts.len()), ("zfs", None, 2));
+        // which devices a pool reads and writes is not known
+        assert!(z.devices.is_empty());
         assert_eq!(by(&c, "sda").part_of, "tank");
     }
 

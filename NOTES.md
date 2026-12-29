@@ -318,6 +318,12 @@ Author: dest1256.
 - A test of a graph: `expectMoving` fails when the picture is the same for 10 s while samples come.
 - Server video cards are read by `nvidia-smi -l 2`: with a monitor interval under 2 s a figure is written several times over. Left as it is.
 
+## 1.10.7: read and written since the connection
+
+- The core gives raw counters only (`core/src/diskio.rs`, calls `disk_io` / `local_disk_io`): `/proc/diskstats` in sectors of 512 bytes with `boot_id`, or `IOCTL_DISK_PERFORMANCE` in bytes. `disk_io` uses the connection the monitor already has and never starts one (engine OpenSSH: nothing until the monitor's `ssh` runs). The window subtracts (`ui/src/diskio.ts`, one `DiskSession` per target): every 3 s while a monitor of the target is on screen, every 30 s otherwise, only while the monitor is switched on in Settings.
+- A counter that went back adds nothing, except a 32-bit sector counter that can only have run over (less than 1 TB between two readings). “Since the server started” is the raw counter: on such a router it is what is left after the overflows.
+- Counted into the totals: whole disks but `dm-`, `md`, `zd`, `bcache`, `drbd`. A card counts the devices in `Card::devices` (a volume: its own device; btrfs: its partitions; ZFS and network shares: unknown). On Windows a drive letter shows the whole disk under it, so two letters of one disk show the same figures.
+
 ## The known hang in the Windows tests (after 1.10.6)
 
 - `windows_ssh.rs` only: every terminal on `ssh.exe` to the sshd of Windows. The hang is told by all of: the server logged the accepted login (two through a hop), `ssh.exe` alive, nothing on the terminal. The test is then run again, at most twice; three in a row or anything else is red. Each one is a `KNOWN-HANG` warning with the run's count and three answers from the server: PTY asked, shell asked, session started, plus the shells under `sshd`; the log of the step has the lines `sshd.log` got since the start of that `ssh` and the processes with their console hosts. The tests against Linux servers (`terminal.rs`) have no such rule.

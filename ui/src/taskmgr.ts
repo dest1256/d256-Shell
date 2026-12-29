@@ -2,6 +2,7 @@
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h, patch, setText } from './dom';
+import { cardIoText, sessionBlock } from './diskio';
 import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample, windowOf } from './monitor';
 import { countersDown, whyText } from './winsource';
@@ -175,16 +176,19 @@ function memView(): View {
 
 // ------------------------------------------------------------------ disk space
 
-function spaceView(history: SpaceHistory, open: (id: string) => void): View {
+function spaceView(history: SpaceHistory, open: (id: string) => void, src: MonitorSource): View {
   const hd = head(t('Disk space'), '');
   const box = h('div', { class: 'tm-pane', 'data-testid': 'md-space' });
+  const session = sessionBlock('md-session', src.local);
   let drawn = '';
   return {
-    el: h('div', { class: 'tm-pane' }, hd.el, box),
+    el: h('div', { class: 'tm-pane' }, hd.el, session.el, box),
     update: () => {
+      const io = src.io;
+      session.update(io, io.total(), io.pulled());
       // drawn again only when a figure changed, so a click is not lost under the pointer
-      const now = JSON.stringify([history.cards, (history.cards ?? []).map((c) => history.cardRate(c))]);
-      if (now !== drawn) renderSpacePage(box, history, open);
+      const now = JSON.stringify([history.cards, (history.cards ?? []).map((c) => [history.cardRate(c), cardIoText(io, c.devices)])]);
+      if (now !== drawn) renderSpacePage(box, history, open, io);
       drawn = now;
     },
   };
@@ -198,7 +202,7 @@ const cardsOf = (history: SpaceHistory, name: string) => {
 
 // ------------------------------------------------------------------ disk
 
-function diskView(name: string, history: SpaceHistory): View {
+function diskView(name: string, history: SpaceHistory, src: MonitorSource): View {
   const windows = /^\d/.test(name);
   const hd = head(windows ? diskTitle(name, 0) : t('Disk {0}', name), '');
   const act = chartBox(`disk-${name}-active`, t('Active time'), C.disk, 200);
@@ -225,7 +229,10 @@ function diskView(name: string, history: SpaceHistory): View {
   optional(6, false);
   const space = h('div', { class: 'tm-pane', 'data-testid': 'md-disk-space' });
   let drawn = '';
-  const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el), space);
+  const session = sessionBlock('md-disk-session', src.local);
+  // the counters name a disk of Windows by its number alone
+  const device = windows ? name.split(' ')[0] : name;
+  const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el), session.el, space);
   return {
     el,
     update(s, hist, iv, info) {
@@ -251,6 +258,7 @@ function diskView(name: string, history: SpaceHistory): View {
       tb.set(2, dev?.model || '—');
       tb.set(3, shown((x) => `${Math.round(x.ri)} / ${Math.round(x.wi)}`));
       tb.set(4, shown((x) => String(x.queue)));
+      session.update(src.io, src.io.devices([device]));
       const cards = cardsOf(history, name);
       const temp = cards.find((c) => c.temp !== null)?.temp ?? null;
       optional(6, temp !== null);
@@ -708,10 +716,10 @@ export class MonitorDetail {
         if (!disk) return;
         this.selected = `disk:${disk.name}`;
         this.schedule();
-      });
+      }, this.src);
     if (key.startsWith('none:')) return noneView(key === 'none:net' ? t('Network') : t('Disks'), key.slice(5) as 'disks' | 'net');
     if (key.startsWith('gpu:')) return this.src.local ? gpuView(key.slice(4)) : serverGpuView(key.slice(4));
-    if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space);
+    if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space, this.src);
     return netView(key.slice(4), this.nets);
   }
 

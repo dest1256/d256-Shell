@@ -91,6 +91,7 @@ export function parseQuick(s: string): { username: string; host: string; port: n
 }
 
 export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promise<void> {
+  monitors.countLocal();
   clear(screen);
   let servers: ServerView[] = [];
   let selected: string | null = null;

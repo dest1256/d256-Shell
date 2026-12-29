@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.10.7 — 2026-12-29
+**Added**
+- **Read from and written to the disks since the connection** (servers and this computer). A block “This session” on the “Disk space” page and on the page of a disk: data read and written, over what time, the average speed, and below it the totals since the computer started. Every disk card has a line “↓ … ↑ … this session”. The bar under the terminal has a new item, off by default.
+- Counting starts with the connection, not with opening the monitor; for this computer with the start of the program. A broken connection and reconnecting do not reset it, a restart of the server does; “Reset to zero” starts anew; nothing is kept after the tab is closed.
+- The totals are those of the physical disks: partitions, LVM, RAID, dm-crypt and ZFS volumes on them are not counted a second time. A disk plugged in during the session counts from then on; a pulled one keeps its last value and is marked. Without counters the program says “No data”, not 0.
+
+**Changed**
+- On the page of a disk, the figure of the “Space” block that says how fast the disk fills up is called “Fill rate” in all languages (in Russian it read as a consumption “this session”).
+
 ## 1.10.6 — 2026-12-29
 **Fixed**
 - **The graphs of the bar under the terminal stopped moving** after the tab had been open for a while: they held the whole history (up to 23 minutes at 2 seconds) in a few dozen pixels, and drew it as a dense, regular pattern. They show the last minute now, like the monitor column and the “Monitor” tab.

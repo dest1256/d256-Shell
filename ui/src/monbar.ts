@@ -75,6 +75,8 @@ function available(s: Sample, cards: Card[], server: boolean): Item[] {
     ...(g && !server && (g.temp !== null || g.power !== null) ? [item('gputemp', t('GPU'), true, 'num')] : []),
     ...(theirs ? [item('server.gpu3d', 'GPU', false, 'graph'), item('server.vram', t('VRAM'), false, 'graph'), item('server.gputemp', t('Temperature'), false, 'num')] : []),
     item('uptime', t('Uptime'), true, 'num', ['num']),
+    // off until ticked
+    item('diskio', t('Disks: read and written this session'), false, 'num', ['num']),
   ];
 }
 
@@ -263,7 +265,9 @@ export class MonitorBar {
     const gp = p?.gpus[0];
     // the items of a server's video card are shown like those of this computer
     const kind = it.id.replace('server.', '');
-    const make = (value: string, extra: HTMLElement | null, cls = '', tip = '') => this.span(it.name, value, extra, cls, `mon-${kind}`, tip);
+    // its name in the list of choices is too long for the bar
+    const label = kind === 'diskio' ? t('Disks') : it.name;
+    const make = (value: string, extra: HTMLElement | null, cls = '', tip = '') => this.span(label, value, extra, cls, `mon-${kind}`, tip);
     switch (kind) {
       case 'cpu':
         return make(pct(p?.cpu), spark(line(COLORS.cpu, (x) => x.cpu), { max: 100 }), level(p?.cpu ?? null), whyText(s.why?.cpu));
@@ -275,6 +279,10 @@ export class MonitorBar {
       }
       case 'swap':
         return s.mem?.swap_total ? make(pct(p?.swap ?? ((s.mem.swap_total - s.mem.swap_free) / s.mem.swap_total) * 100), spark(line(COLORS.swap, (x) => x.swap), { max: 100 }), level(p?.swap ?? null)) : null;
+      case 'diskio': {
+        const f = this.src.io.total();
+        return make(f ? `↓ ${fmtBytes(f.read)}  ↑ ${fmtBytes(f.written)}` : t('No data'), null, '', it.name);
+      }
       case 'load':
         return s.load ? make(s.load.l1.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }), spark(line(COLORS.cpu, (x) => x.load), { min: 1 })) : null;
       case 'cputemp':

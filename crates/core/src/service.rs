@@ -652,6 +652,8 @@ impl Service {
                 Ok(json!({ "disks": v }))
             }
             "disk_space" => self.hub.disk_space(&need("session_id")?),
+            "disk_io" => self.hub.disk_io(&need("session_id")?),
+            "local_disk_io" => Ok(crate::diskio::local().unwrap_or(Value::Null)),
             "dirsize_start" => self.dirsize_start(&params),
             "dirsize_poll" => {
                 let id = params.get("id").and_then(Value::as_u64).unwrap_or(0);

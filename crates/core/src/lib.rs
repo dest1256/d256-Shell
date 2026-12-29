@@ -2,6 +2,7 @@
 pub mod archive;
 pub mod cpuid;
 pub mod dirsize;
+pub mod diskio;
 pub mod filelock;
 pub mod hub;
 pub mod keyfile;

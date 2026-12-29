@@ -201,6 +201,16 @@ export interface DirSize {
 }
 
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */
+/** What the disks have read and written since their computer started. */
+export interface DiskIo {
+  /** The start of the computer; `null`: it does not say. */
+  boot: string | null;
+  /** Bytes in one unit of `r` and `w` (512: sectors of /proc/diskstats). */
+  unit: number;
+  /** `p`: a physical disk, counted into the total. */
+  disks: { n: string; r: number; w: number; p: boolean }[];
+}
+
 export interface Card {
   id: string;
   type: 'disk' | 'volume' | 'btrfs' | 'zfs' | 'network' | 'other';
@@ -208,6 +218,8 @@ export interface Card {
   model: string;
   capacity: number | null;
   members: string[];
+  /** The devices whose counters are what this card read and wrote (empty: unknown). */
+  devices?: string[];
   part_of: string;
   /** May belong to a ZFS pool: without udev nothing tells. */
   unknown?: boolean;
@@ -347,6 +359,9 @@ export const api = {
   dirsizeStart: (session_id: string | null, paths: string[]) => call<{ id: number }>('dirsize_start', { session_id, paths }),
   dirsizePoll: (id: number) => call<{ folders: DirSize[]; finished: boolean }>('dirsize_poll', { id }),
   dirsizeCancel: (id: number) => call<unknown>('dirsize_cancel', { id }),
+  /** Raw disk counters; `null`: this computer does not give them. */
+  diskIo: (session_id: string) => call<DiskIo>('disk_io', { session_id }),
+  localDiskIo: () => call<DiskIo | null>('local_disk_io'),
   localDiskSpace: () => call<{ disks: Card[] | null }>('local_disk_space'),
   buildTarget: () => call<BuildTarget>('build_target'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),

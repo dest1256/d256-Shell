@@ -1,6 +1,7 @@
 // Mini task manager under the terminal: numbers first, then (after a gap) small graphs; a click opens a
 // detailed pane with big graphs and the same numbers. The data is read from /proc over SFTP (nothing is
 // executed on the server), so it needs SFTP and a Linux server.
+import { DiskSession, readServerIo } from './diskio';
 import { SPACE_EVERY, SpaceHistory } from './space';
 import { api, ApiError } from './api';
 import { clear, h } from './dom';
@@ -244,7 +245,10 @@ export class MonitorSource {
     return () => this.listeners.delete(fn);
   }
 
-  private emit(): void {
+  /** What the disks read and wrote since the connection (shared by the tabs of the target). */
+  io = new DiskSession();
+
+  emit(): void {
     for (const l of this.listeners) l();
   }
 
@@ -485,6 +489,7 @@ interface Entry {
    * parts the visible ones show are read on the server. */
   watchers: Map<() => boolean, () => Part[] | null>;
   src: MonitorSource | null;
+  io: DiskSession;
 }
 
 const entries = new Map<string, Entry>();
@@ -492,9 +497,23 @@ const targetSubs = new Set<() => void>();
 const emitTargets = () => targetSubs.forEach((f) => f());
 const entryOf = (key: string): Entry => {
   let e = entries.get(key);
-  if (!e) entries.set(key, (e = { name: '', sessions: new Set(), watchers: new Map(), src: null }));
+  if (!e) {
+    entries.set(key, (e = { name: '', sessions: new Set(), watchers: new Map(), src: null, io: new DiskSession() }));
+    listen(e);
+  }
   return e;
 };
+const listen = (e: Entry): void => {
+  e.io.onChange = () => e.src?.emit();
+  if (e.src) e.src.io = e.io;
+};
+/** Count the disks from now on (a server: from the connection on), whether a monitor is on screen or not. */
+const count = (e: Entry, read: () => ReturnType<typeof readServerIo>): void =>
+  e.io.start(
+    read,
+    () => getSettings().monitor_enabled,
+    () => !document.hidden && [...e.watchers.keys()].some((w) => w()),
+  );
 const drop = (key: string, e: Entry): void => {
   if (key === LOCAL_TARGET || e.sessions.size || e.watchers.size) return;
   e.src?.stop();
@@ -513,16 +532,25 @@ export const monitors = {
     const first = e.sessions.size === 0;
     e.name = name;
     e.sessions.add(session);
+    count(e, () => readServerIo([...e.sessions].map((f) => f())));
     if (first && e.watchers.size) e.src?.start();
     emitTargets();
     return () => {
       e.sessions.delete(session);
       if (!e.sessions.size) {
         e.src?.stop();
+        // the tab is closed: its count is not kept
+        e.io.stop();
+        e.io = new DiskSession();
+        listen(e);
         drop(key, e);
       }
       emitTargets();
     };
+  },
+  /** This computer is counted from the start of the program. */
+  countLocal(): void {
+    count(entryOf(LOCAL_TARGET), () => api.localDiskIo());
   },
   /** Follow a target; `active` tells whether the viewer is on screen (nobody on screen: no polling). */
   watch(key: string, active: () => boolean, parts: () => Part[] | null = () => null): { src: MonitorSource; release: () => void } {
@@ -540,6 +568,7 @@ export const monitors = {
       },
     );
     e.src.target = key;
+    listen(e);
     if (key === LOCAL_TARGET || e.sessions.size) e.src.start();
     const src = e.src;
     return {
