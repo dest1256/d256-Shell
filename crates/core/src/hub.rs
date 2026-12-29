@@ -1410,8 +1410,9 @@ impl Hub {
             None if conn.is_closed() => {
                 Err(api_err("connection_lost", "Connection to the server lost."))
             }
+            // not a Linux server, or one that has stopped answering: the window knows whether it answered before
             None => Err(api_err(
-                "monitor_unavailable",
+                "monitor_no_answer",
                 "Monitoring is unavailable: the server does not provide /proc (Linux is required).",
             )),
         }

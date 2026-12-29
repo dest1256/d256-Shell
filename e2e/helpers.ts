@@ -1,3 +1,4 @@
+import { AddressInfo, connect, createServer, Socket } from 'node:net';
 import { expect, Page } from '@playwright/test';
 import { createHmac } from 'node:crypto';
 
@@ -109,4 +110,38 @@ export async function serverReadEnc(bridgeUrl: string, path: string, encoding: s
   } finally {
     await rpc(bridgeUrl, 'disconnect', { session_id: c.session_id });
   }
+}
+
+/** A way to the test server that can be stopped in the middle of a transfer: armed, it lets `limit` bytes through (both
+ * directions together) and then holds everything until `resume`. */
+export async function stoppingProxy() {
+  const sockets: Socket[] = [];
+  let left = Infinity;
+  let held = false;
+  const server = createServer((from) => {
+    const to = connect(22, 'sshd-password');
+    for (const [a, b] of [[from, to], [to, from]]) {
+      sockets.push(a);
+      a.on('data', (d) => {
+        b.write(d);
+        left -= d.length;
+        if (left <= 0 && !held) {
+          held = true;
+          sockets.forEach((x) => x.pause());
+        }
+      });
+      a.on('error', () => b.destroy());
+      a.on('close', () => b.destroy());
+    }
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    port: (server.address() as AddressInfo).port,
+    arm: (limit: number) => ((left = limit), (held = false)),
+    held: () => held,
+    resume: () => ((left = Infinity), (held = false), sockets.forEach((x) => x.resume())),
+    /** The connections that exist now break; new ones work. */
+    cut: () => sockets.splice(0).forEach((x) => x.destroy()),
+    close: () => (sockets.forEach((x) => x.destroy()), server.close()),
+  };
 }

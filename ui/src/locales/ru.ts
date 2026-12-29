@@ -1108,5 +1108,6 @@ const catalog: Record<string, string> = {
   "Move right": "Переместить вправо",
   "Move up": "Переместить вверх",
   "Move down": "Переместить вниз",
+  "The server does not answer the monitor.": "Сервер не отвечает монитору.",
 };
 export default catalog;

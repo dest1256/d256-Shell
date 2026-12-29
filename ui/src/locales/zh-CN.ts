@@ -1108,5 +1108,6 @@ const catalog: Record<string, string> = {
   "Move right": "向右移动",
   "Move up": "上移",
   "Move down": "下移",
+  "The server does not answer the monitor.": "服务器没有响应监视器。",
 };
 export default catalog;

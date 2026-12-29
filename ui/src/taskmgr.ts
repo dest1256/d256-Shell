@@ -3,7 +3,7 @@
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h, patch, setText } from './dom';
 import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
-import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample } from './monitor';
+import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample, windowOf } from './monitor';
 import { countersDown, whyText } from './winsource';
 import { attachReorder, Grouping, keepFocus, mergeOrder, moveKeys } from './reorder';
 import { t, locale } from './i18n';
@@ -25,12 +25,6 @@ export const diskTitle = (name: string, idx: number) => {
 };
 /** Empty where the computer does not tell its frequency: nothing is shown then, no dash. */
 export const fmtGhz = (mhz: number | null | undefined) => (mhz ? `${(mhz / 1000).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })} GHz` : '');
-
-/** The part of the history shown on the graphs (about a minute, like the task manager). */
-export function windowOf(hist: Point[], intervalSec: number): { pts: Point[]; n: number } {
-  const n = Math.max(20, Math.round(60 / Math.max(0.1, intervalSec)) + 1);
-  return { pts: hist.slice(-n), n };
-}
 
 interface View {
   el: HTMLElement;
@@ -111,6 +105,7 @@ function cpuView(onToggle: () => void, total: boolean): View {
       tb.set(1, s.load ? [s.load.l1, s.load.l5, s.load.l15].map((x) => x.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })).join(' / ') : '—');
       tb.set(2, s.load ? String(s.load.running) : '—');
       if (total || s.cores.length <= 1) {
+        if (grid.parentNode) grid.replaceWith(one.el); // one processor: the grid of cores was put there before it was known
         drawChart(one.canvas, [{ data: pts.map((p) => p.cpu), color: C.cpu, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.cpu, points: n });
         return;
       }
@@ -771,7 +766,7 @@ export class MonitorDetail {
     });
 
     // right: details of the selected resource (built once per selection, then only updated)
-    const down = countersDown(s);
+    const down = this.src.error ?? countersDown(s); // with an error the figures below are old
     setText(this.down, down);
     this.down.hidden = !down;
     if (this.down.parentElement !== this.main) this.view = null;

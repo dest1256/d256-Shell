@@ -144,6 +144,13 @@ export interface Point {
 /** History cap: a minute of graph at the fastest rate (100 ms) is 600 points. */
 const MAX_POINTS = 700;
 
+/** The part of the history shown on the graphs (about a minute, like the task manager), in the bar, the column and the
+ * pane alike: a whole long history squeezed into a graph stops moving to the eye. */
+export function windowOf(hist: Point[], intervalSec: number): { pts: Point[]; n: number } {
+  const n = Math.max(20, Math.round(60 / Math.max(0.1, intervalSec)) + 1);
+  return { pts: hist.slice(-n), n };
+}
+
 const pct = (busy: number, total: number): number | null => (total > 0 ? Math.max(0, Math.min(100, (busy / total) * 100)) : null);
 
 export function fmtBytes(n: number): string {
@@ -195,6 +202,8 @@ export class MonitorSource {
   last: Sample | null = null;
   info: Sample['info'] = undefined;
   error: string | null = null;
+  /** The code of `error`. */
+  errorCode: string | null = null;
   /** Total interval covered by the history, seconds. */
   private listeners = new Set<() => void>();
   private timer = 0;
@@ -322,6 +331,7 @@ export class MonitorSource {
       if (s.info) this.info = s.info;
       this.last = s;
       this.error = null;
+      this.errorCode = null;
       void this.pollSpace();
       if (this.prev) this.history.push(this.toPoint(this.prev, { s, at }));
       if (this.history.length > MAX_POINTS) this.history.shift();
@@ -329,9 +339,13 @@ export class MonitorSource {
       this.emit();
     } catch (e) {
       this.error = e instanceof ApiError ? e.message : String(e);
+      this.errorCode = e instanceof ApiError ? e.code : null;
+      // nothing could be read of a server that has answered before: it is silent for now (sleep, a bad network)
+      const silent = this.errorCode === 'monitor_no_answer' && this.last !== null;
+      if (silent) this.error = t('The server does not answer the monitor.');
       this.prev = null; // counters are only comparable within one connection
       this.emit();
-      if (e instanceof ApiError && e.code === 'monitor_unavailable') {
+      if (this.errorCode === 'monitor_unavailable' || (this.errorCode === 'monitor_no_answer' && !silent)) {
         this.stopped = true; // not a Linux server: asking again is pointless
         return;
       }

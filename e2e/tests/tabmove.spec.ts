@@ -1,11 +1,10 @@
 import { test, expect, Page, Locator } from '@playwright/test';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { AddressInfo, connect, createServer, Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
-import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc, row } from '../helpers';
+import { acceptHostKey, addServer, connectFirst, createVault, PASS, rpc, row, stoppingProxy } from '../helpers';
 
 type XTerm = import('@xterm/xterm').Terminal;
 
@@ -362,38 +361,6 @@ test('pictures: every language, a dark and a light theme', async ({ page }) => {
     await page.mouse.up();
   }
 });
-
-/** A way to the test server that can be stopped in the middle of a transfer: armed, it lets `limit` bytes through (both
- * directions together) and then holds everything until `resume`. */
-async function stoppingProxy() {
-  const sockets: Socket[] = [];
-  let left = Infinity;
-  let held = false;
-  const server = createServer((from) => {
-    const to = connect(22, 'sshd-password');
-    for (const [a, b] of [[from, to], [to, from]]) {
-      sockets.push(a);
-      a.on('data', (d) => {
-        b.write(d);
-        left -= d.length;
-        if (left <= 0 && !held) {
-          held = true;
-          sockets.forEach((x) => x.pause());
-        }
-      });
-      a.on('error', () => b.destroy());
-      a.on('close', () => b.destroy());
-    }
-  });
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return {
-    port: (server.address() as AddressInfo).port,
-    arm: (limit: number) => ((left = limit), (held = false)),
-    held: () => held,
-    resume: () => ((left = Infinity), (held = false), sockets.forEach((x) => x.resume())),
-    close: () => (sockets.forEach((x) => x.destroy()), server.close()),
-  };
-}
 
 test('a tab moved while a file is being transferred: the transfer goes on, the bytes are the same', async ({ page }) => {
   test.setTimeout(120_000);

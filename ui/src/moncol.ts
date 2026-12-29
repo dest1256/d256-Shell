@@ -3,13 +3,13 @@
 import { clear, h, patch, setText } from './dom';
 import { t } from './i18n';
 import { icon } from './icons';
-import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series } from './monitor';
+import { COLORS, drawChart, fmtBytes, fmtRate, GpuSample, LOCAL_TARGET, monitors, MonitorSource, Part, Point, Sample, Series, windowOf } from './monitor';
 import { countersDown, whyText } from './winsource';
 import { countedText, NetStore } from './nets';
 import { attachReorder, Grouping, keepFocus, mergeOrder, moveKeys } from './reorder';
 import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
 import { renderSpace, SpaceHistory } from './space';
-import { diskTitle, fmt1, fmtGhz, fmtPct, windowOf } from './taskmgr';
+import { diskTitle, fmt1, fmtGhz, fmtPct } from './taskmgr';
 
 /** Every indicator, in the default order (that of 1.10.0, the disk space before the disks): processor, memory, video
  * cards, disks, network, the rest. The user can drag them into another one. */
@@ -365,7 +365,7 @@ export class MonitorColumn {
     if (!src) return;
     this.fillPop();
     const s = src.last;
-    setText(this.down, countersDown(s));
+    setText(this.down, src.error && s ? src.error : countersDown(s)); // the graphs below are old then
     this.down.hidden = !this.down.textContent;
     if (!s) {
       if (this.tiles.size && !src.error) return; // the graphs start again: the tiles stay until the next figures

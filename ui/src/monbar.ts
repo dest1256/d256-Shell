@@ -4,7 +4,7 @@ import type { Card } from './api';
 import { clear, h, modal, patch, type Painted } from './dom';
 import { icon } from './icons';
 import { locale, t } from './i18n';
-import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
+import { COLORS, drawChart, fmtBytes, fmtRate, fmtUptime, level, windowOf, type MonitorSource, type Part, type Point, type Sample, type Series } from './monitor';
 import { whyText } from './winsource';
 import { countedText } from './nets';
 import { attachReorder } from './reorder';
@@ -189,7 +189,8 @@ export class MonitorBar {
   private render(): void {
     this.more.hidden = true;
     const s = this.src.last;
-    const off = this.unavailable || (!s && this.src.error);
+    // figures that are not current are not shown as if they were
+    const off = this.unavailable || this.src.error;
     this.gear.hidden = !!off || !s;
     if (off) {
       patch(this.nums, [h('span', { class: 'mon-off', 'data-testid': 'mon-off' }, this.unavailable ?? this.src.error ?? '')]);
@@ -246,12 +247,12 @@ export class MonitorBar {
   }
 
   private item(it: Item, s: Sample, p: Point | undefined): HTMLElement | null {
-    const hist = this.src.history;
+    const { pts: hist, n: points } = windowOf(this.src.history, this.src.intervalSec);
     const spark = (series: Series[], opts: { max?: number; min?: number }) => {
       if (it.view !== 'graph') return null;
       const canvas = h('canvas', { class: 'mon-spark' }) as Painted;
       canvas.paint = function (this: Painted) {
-        drawChart(this, series, opts);
+        drawChart(this, series, { ...opts, points });
       };
       return canvas;
     };

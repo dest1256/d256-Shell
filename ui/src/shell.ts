@@ -585,7 +585,9 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
     if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Monitor')}: ${engineName(info.monitor_engine ?? 'builtin')}` + (info.engine_notes?.length ? ' — ' + info.engine_notes.map((n) => t(n)).join(' ') : '');
     const over = await overridesFor(s.serverId);
+    let restarted = (): void => undefined; // set below, with the monitor it concerns
     const terminal = new TerminalView(info.session_id, s.serverId, {
+      onRestart: () => restarted(),
       onEngine: (e) => {
         if (tab.engine === e) return;
         tab.engine = e;
@@ -603,6 +605,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     // one monitor per server, shared by all its tabs; a quick connection has none to share
     const target = s.serverId ? `server:${s.serverId}` : `adhoc:${id}`;
     const sessionNow = () => tab.sessions![tab.sessions!.length - 1];
+    // the terminal is started again by the user: a monitor whose connection broke gets a new one with it
+    restarted = () => {
+      if (mon.errorCode === 'connection_lost' || mon.errorCode === 'no_session' || mon.errorCode === 'monitor_unavailable') void reconnect();
+    };
     let unregister: (() => void) | null = info.sftp_error ? null : monitors.register(target, info.name, sessionNow);
     const watch = monitors.watch(target, () => activeId === id, () => (panes.active === 'monitor' ? null : barParts()));
     const mon = watch.src;

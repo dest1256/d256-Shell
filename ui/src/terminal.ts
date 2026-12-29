@@ -33,6 +33,8 @@ export interface TerminalHooks {
   onState: (s: TermState) => void;
   /** Which client runs this SSH terminal (for the badge of the tab). */
   onEngine?: (engine: 'openssh' | 'builtin') => void;
+  /** The user started the terminal again (Enter after it ended, or from the menu). */
+  onRestart?: () => void;
 }
 
 const enc = new TextEncoder();
@@ -347,6 +349,7 @@ export class TerminalView {
     this.term.reset();
     await this.start();
     this.term.focus();
+    if (!this.exited) this.hooks.onRestart?.();
   }
 
   /** Something came from this terminal, or it is over: no message about silence. */
@@ -523,7 +526,7 @@ export class TerminalView {
   private onInput(d: string): void {
     if (this.exited) {
       if (this.starting) return;
-      if (d === '\r') void this.start();
+      if (d === '\r') void this.start().then(() => void (this.exited || this.hooks.onRestart?.()));
       else if (d === '\x1b') this.hooks.onClose();
       return;
     }
