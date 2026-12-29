@@ -12,8 +12,10 @@ mod harness;
 
 use harness::*;
 use serde_json::{json, Value};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -54,7 +56,9 @@ macro_rules! need_env {
 /// A service whose data folder has a space and Cyrillic letters in its name, and whose askpass helper is a copy of the
 /// test binary in such a folder too (what a user who keeps the program in `D:\Мои программы\d256 Shell` gets).
 fn svc_in(name: &str, patch: Value) -> Arc<Service> {
-    let base = std::env::temp_dir().join(format!("d256 Проекты {name} {}", std::process::id()));
+    static MADE: AtomicUsize = AtomicUsize::new(0); // a test that is run again gets a new folder
+    let n = MADE.fetch_add(1, Ordering::Relaxed);
+    let base = std::env::temp_dir().join(format!("d256 Проекты {name} {} {n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let helper_dir = base.join("программа d256");
     std::fs::create_dir_all(&helper_dir).unwrap();
@@ -248,6 +252,10 @@ struct Plain {
     answered_cursor: usize,
     answered_password: usize,
     pass: String,
+    /// Where the server stood before this `ssh` was started.
+    watch: Watch,
+    /// 1, or 2 through a jump host: the logins and the processes of `ssh.exe` there are then.
+    needed: usize,
 }
 
 /// The options go into a file given with `-F`: the process of a jump host reads it too (options of the command line are
@@ -274,6 +282,7 @@ fn plain_ssh(e: &Env, label: &str, login: PlainLogin, more: &[&str]) -> Plain {
     ];
     args.extend(more.iter().map(|a| a.to_string()));
     args.push(format!("{}@localhost", e.user));
+    let watch = Watch::now(&e.user);
     let s = TermSession::spawn(TermOptions {
         program: windows_ssh_exe(),
         args,
@@ -293,6 +302,8 @@ fn plain_ssh(e: &Env, label: &str, login: PlainLogin, more: &[&str]) -> Plain {
         answered_cursor: 0,
         answered_password: 0,
         pass: e.pass.clone(),
+        watch,
+        needed: if more.contains(&"-J") { 2 } else { 1 },
     }
 }
 
@@ -338,9 +349,23 @@ impl Plain {
 
     /// The prompt, then a command and its output.
     fn shell(&mut self, e: &Env, mark: &str) {
-        self.wait("the prompt", |p| {
-            p.exit.is_some() || has_windows_prompt(&p.out)
-        });
+        if !self.try_wait(|p| p.exit.is_some() || has_windows_prompt(&p.out)) {
+            let processes = command_lines("ssh.exe").len();
+            self.watch.if_known_hang(
+                &format!("ssh.exe alone ({mark})"),
+                self.exit,
+                &self.out,
+                &e.user,
+                self.needed,
+                processes,
+                || (),
+            );
+            panic!(
+                "ssh.exe alone: no prompt (ssh.exe: {processes}). Output:\n{}{}",
+                escaped(&self.out),
+                process_tree()
+            );
+        }
         assert!(
             self.exit.is_none(),
             "ssh.exe alone ended ({:?}). Output:\n{}",
@@ -368,13 +393,38 @@ impl Plain {
 }
 
 // ------------------------------------------------------------------------------------------------ the known hang
-// Windows' OpenSSH sometimes stops through a jump host: the hop and the target accept their logins and then nothing
-// comes, with both `ssh.exe` alive. It happens to `ssh -J` alone as well (README, known limitations). The tests of the
-// system ssh through a hop report exactly that and pass; anything else they meet fails them. The built-in client, which
-// “Automatic” takes there, has no such rule.
+// A terminal through Windows' `ssh.exe` to the sshd of Windows sometimes stops: the server accepts the login and then
+// nothing comes, with `ssh.exe` alive. Seen with and without a jump host, in another test every time, with `ssh.exe` run
+// by itself too (README, known limitations). A test that meets exactly that is run again, at most twice, and says so
+// with a warning; three times in a row, or anything else, fails it. The built-in client has no such rule, and neither has
+// `ssh.exe` against a Linux server (terminal.rs).
 
 /// The file log of the test server (scripts/ci/setup-win-sshd.ps1). Unreadable: nothing is taken for the known hang.
 const SSHD_LOG: &str = r"C:\ProgramData\ssh\logs\sshd.log";
+
+/// Thrown (not as a panic: nothing is printed) by the wait that met the known hang.
+struct KnownHang;
+
+/// Run `test`; again when it met the known hang, at most twice.
+fn again_after_a_known_hang(test: impl Fn()) {
+    for attempt in 1..=3 {
+        match std::panic::catch_unwind(AssertUnwindSafe(&test)) {
+            Ok(()) => return,
+            Err(e) if e.is::<KnownHang>() => {
+                assert!(
+                    attempt < 3,
+                    "the known hang of ssh.exe three times in a row in this test"
+                );
+                eprintln!("running the test again (attempt {} of 3)", attempt + 1);
+            }
+            Err(e) => std::panic::resume_unwind(e),
+        }
+    }
+}
+
+fn sshd_log() -> Vec<u8> {
+    std::fs::read(SSHD_LOG).unwrap_or_default()
+}
 
 fn accepted_logins(log: &str, user: &str) -> usize {
     let from = format!(" for {user} from ");
@@ -383,10 +433,119 @@ fn accepted_logins(log: &str, user: &str) -> usize {
         .count()
 }
 
-fn sshd_logins(user: &str) -> usize {
-    std::fs::read(SSHD_LOG)
-        .map(|b| accepted_logins(&String::from_utf8_lossy(&b), user))
-        .unwrap_or(0)
+/// What the log of the server says the client asked for and got: a PTY, a shell, the start of the session.
+fn session_facts(log: &str) -> (bool, bool, bool) {
+    let any = |what: &str| log.lines().any(|l| l.contains(what));
+    (
+        any("request pty-req"),
+        any("request shell"),
+        any("Starting session: "),
+    )
+}
+
+/// The processes of the server, for the hang: everything under an `sshd`, every console host and every shell. The first
+/// line counts the shells under an `sshd`.
+fn server_processes() -> String {
+    let script = "$all = @(Get-CimInstance Win32_Process); \
+        $ids = @($all | Where-Object { $_.Name -like 'sshd*' } | ForEach-Object { $_.ProcessId }); \
+        do { $new = @($all | Where-Object { $ids -contains $_.ParentProcessId -and $ids -notcontains $_.ProcessId }); \
+        $ids += @($new | ForEach-Object { $_.ProcessId }) } while ($new.Count); \
+        'shells under sshd: ' + @($all | Where-Object { $ids -contains $_.ProcessId -and $_.Name -in 'cmd.exe','powershell.exe' }).Count; \
+        $all | Where-Object { $ids -contains $_.ProcessId -or $_.Name -in 'conhost.exe','OpenConsole.exe','ssh-shellhost.exe','cmd.exe' } | \
+        ForEach-Object { '{0} <- {1}  {2}  started {3:HH:mm:ss}  {4}' -f $_.ProcessId,$_.ParentProcessId,$_.Name,$_.CreationDate,$_.CommandLine }";
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout).into_owned(),
+        Err(e) => format!("(no process list: {e})"),
+    }
+}
+
+/// Where the server stood before an `ssh.exe` was started.
+#[derive(Clone, Copy)]
+struct Watch {
+    log_at: usize,
+    logins: usize,
+}
+
+impl Watch {
+    fn now(user: &str) -> Watch {
+        let log = sshd_log();
+        Watch {
+            log_at: log.len(),
+            logins: accepted_logins(&String::from_utf8_lossy(&log), user),
+        }
+    }
+
+    /// The known hang: what both sides say is printed, `close` ends what was started and the test is left to be run
+    /// again. Anything else: returns. `needed`: logins and processes of `ssh.exe` (2 through a jump host).
+    #[allow(clippy::too_many_arguments)]
+    fn if_known_hang(
+        &self,
+        what: &str,
+        exit: Option<i32>,
+        out: &[u8],
+        user: &str,
+        needed: usize,
+        processes: usize,
+        close: impl FnOnce(),
+    ) {
+        static HANGS: AtomicUsize = AtomicUsize::new(0);
+        let log = sshd_log();
+        let logins =
+            accepted_logins(&String::from_utf8_lossy(&log), user).saturating_sub(self.logins);
+        if !is_known_hang(exit, out, user, logins, processes, needed) {
+            return;
+        }
+        // the lines written since the start of this `ssh`: the tests run one after another
+        let new = String::from_utf8_lossy(log.get(self.log_at..).unwrap_or_default()).into_owned();
+        let lines: Vec<&str> = new.lines().collect();
+        let (pty, shell, started) = session_facts(&new);
+        let server = server_processes();
+        let yes = |v: bool| if v { "yes" } else { "no" };
+        // one line with the answers: the summary of the CI run makes a warning of it
+        eprintln!(
+            "KNOWN-HANG {what}: ssh.exe accepted by the server showed nothing for {} s (hang {} of this run). PTY asked: {}, shell asked: {}, session started: {}, {}",
+            T.as_secs(),
+            HANGS.fetch_add(1, Ordering::Relaxed) + 1,
+            yes(pty),
+            yes(shell),
+            yes(started),
+            server.lines().next().unwrap_or("no process list"),
+        );
+        eprintln!(
+            "--- sshd.log of this session, the last {} of {} lines:\n{}\n--- processes of the server:\n{server}--- the client:{}",
+            lines.len().min(400),
+            lines.len(),
+            lines[lines.len().saturating_sub(400)..].join("\n"),
+            process_tree()
+        );
+        close();
+        std::panic::resume_unwind(Box::new(KnownHang));
+    }
+}
+
+/// The terminal of the program on `ssh.exe`, without a jump host: opened and at the prompt.
+fn open_at_the_prompt(svc: &Arc<Service>, e: &Env, session: &str, what: &str) -> (Term, Value) {
+    let watch = Watch::now(&e.user);
+    let (mut t, info) = Term::open(svc, session);
+    let start = std::time::Instant::now();
+    while info["engine"] == "openssh"
+        && !has_windows_prompt(&t.out)
+        && t.exit.is_none()
+        && start.elapsed() < T
+    {
+        t.pump(Duration::from_millis(100));
+    }
+    if info["engine"] == "openssh" && !has_windows_prompt(&t.out) {
+        let processes = command_lines("ssh.exe").len();
+        watch.if_known_hang(what, t.exit, &t.out, &e.user, 1, processes, || {
+            let _ = t.svc.call("disconnect", json!({"session_id": session}));
+        });
+    }
+    t.expect_prompt(T); // fails as ever on anything else
+    (t, info)
 }
 
 /// Is there nothing on the terminal but what `ssh` itself says on the way in: the notes about new host keys and the
@@ -404,34 +563,35 @@ fn nothing_shown(out: &[u8], user: &str) -> bool {
     text.trim().is_empty()
 }
 
-/// `logins`: accepted by the test server since the terminal was started; `processes`: of `ssh.exe`, still running.
+/// `logins`: accepted by the test server since the terminal was started; `processes`: of `ssh.exe`, still running;
+/// `needed`: of each, 1 without a jump host and 2 through one.
 fn is_known_hang(
     exit: Option<i32>,
     out: &[u8],
     user: &str,
     logins: usize,
     processes: usize,
+    needed: usize,
 ) -> bool {
-    exit.is_none() && logins >= 2 && processes >= 2 && nothing_shown(out, user)
-}
-
-/// The line of the result (the summary of the CI run makes a warning of it) and where it stands.
-fn report_known_hang(what: &str) {
-    eprintln!(
-        "KNOWN-HANG {what}: Windows' ssh.exe through a jump host accepted both logins and showed nothing for {} s; not blocking",
-        T.as_secs()
-    );
-    eprintln!("{}", process_tree());
+    exit.is_none() && logins >= needed && processes >= needed && nothing_shown(out, user)
 }
 
 #[test]
-fn only_the_silent_hang_after_both_logins_is_the_known_one() {
+fn only_the_silent_hang_after_the_logins_is_the_known_one() {
     let note =
         "\x1b[2JWarning: Permanently added 'localhost' (ED25519) to the list of known hosts.\r\n";
     let quiet = format!("\x1b]0;ssh.exe\x07{note}{note}u@127.0.0.1's password:\r\n");
     let hang = |exit, out: &str, logins, processes| {
-        is_known_hang(exit, out.as_bytes(), "u", logins, processes)
+        is_known_hang(exit, out.as_bytes(), "u", logins, processes, 2)
     };
+    // without a jump host one login and one process are enough, the silence is asked all the same
+    assert!(is_known_hang(None, quiet.as_bytes(), "u", 1, 1, 1));
+    assert!(
+        !is_known_hang(None, b"C:\\Users\\u>", "u", 1, 1, 1),
+        "a prompt"
+    );
+    assert!(!is_known_hang(None, b"", "u", 0, 1, 1), "no login");
+    assert!(!is_known_hang(Some(0), b"", "u", 1, 1, 1), "ssh ended");
     assert!(hang(None, "", 2, 2));
     assert!(hang(None, &quiet, 2, 2));
     assert!(!hang(Some(255), &quiet, 2, 2), "ssh ended");
@@ -452,6 +612,46 @@ fn only_the_silent_hang_after_both_logins_is_the_known_one() {
         ),
         2
     );
+    let log = "7 debug1: server_input_channel_req: channel 0 request pty-req reply 1\n\
+               7 debug1: server_input_channel_req: channel 0 request shell reply 1\n";
+    assert_eq!(session_facts(log), (true, true, false));
+    assert_eq!(
+        session_facts("7 Starting session: shell on windows-pty for u"),
+        (false, false, true)
+    );
+}
+
+#[test]
+fn a_test_that_meets_the_known_hang_is_run_again_twice_at_most() {
+    let runs = AtomicUsize::new(0);
+    let hang_for = |n: usize| {
+        runs.store(0, Ordering::Relaxed);
+        std::panic::catch_unwind(AssertUnwindSafe(|| {
+            again_after_a_known_hang(|| {
+                if runs.fetch_add(1, Ordering::Relaxed) < n {
+                    std::panic::resume_unwind(Box::new(KnownHang));
+                }
+            })
+        }))
+        .is_ok()
+    };
+    assert!(hang_for(0) && runs.load(Ordering::Relaxed) == 1);
+    assert!(hang_for(2) && runs.load(Ordering::Relaxed) == 3);
+    assert!(!hang_for(3) && runs.load(Ordering::Relaxed) == 3);
+    runs.store(0, Ordering::Relaxed);
+    let other = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        again_after_a_known_hang(|| {
+            runs.fetch_add(1, Ordering::Relaxed);
+            panic!("another failure");
+        })
+    }));
+    assert!(other.is_err() && runs.load(Ordering::Relaxed) == 1);
+}
+
+#[test]
+fn the_processes_of_the_server_can_be_listed() {
+    let list = server_processes();
+    assert!(list.starts_with("shells under sshd: "), "{list}");
 }
 
 // ------------------------------------------------------------------------------------------------ the terminal
@@ -459,30 +659,31 @@ fn only_the_silent_hang_after_both_logins_is_the_known_one() {
 #[test]
 fn the_system_ssh_runs_on_conpty_with_the_askpass_helper_and_no_password_on_the_command_line() {
     let e = need_env!();
-    let svc = svc_in("w-openssh", json!({}));
-    let sid = password_server(&svc, &e);
-    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
-    let (mut t, info) = Term::open(&svc, &session);
-    assert_eq!(info["engine"], "openssh", "{info}");
-    assert_eq!(info["mode"], "askpass", "{info}");
-    t.expect_prompt(T);
-    run_marker(&mut t, "w1");
-    // The exit code is the one the system ssh alone gets from this server: the sshd of Windows does not pass on the code of
-    // the shell (it answers with that of its console host). That a Linux server's code 7 arrives is checked by the
-    // terminal tests (terminal.rs).
-    let mut alone = plain_ssh(&e, "plain-exit", PlainLogin::Key, &[]);
-    alone.shell(&e, "p0");
-    let expected = alone.exit_with("exit 7");
-    eprintln!("ssh.exe alone: exit 7 -> code {expected}");
-    t.send("exit 7\r");
-    assert_eq!(t.wait_exit(T), expected, "not the code of ssh.exe itself");
-    // no password in any ssh command line of this machine
-    for l in command_lines("ssh.exe") {
-        assert!(
-            !l.contains(&e.pass),
-            "the password is on a command line: {l}"
-        );
-    }
+    again_after_a_known_hang(|| {
+        let svc = svc_in("w-openssh", json!({}));
+        let sid = password_server(&svc, &e);
+        let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+        let (mut t, info) = open_at_the_prompt(&svc, &e, &session, "the terminal of the program");
+        assert_eq!(info["engine"], "openssh", "{info}");
+        assert_eq!(info["mode"], "askpass", "{info}");
+        run_marker(&mut t, "w1");
+        // The exit code is the one the system ssh alone gets from this server: the sshd of Windows does not pass on the code of
+        // the shell (it answers with that of its console host). That a Linux server's code 7 arrives is checked by the
+        // terminal tests (terminal.rs).
+        let mut alone = plain_ssh(&e, "plain-exit", PlainLogin::Key, &[]);
+        alone.shell(&e, "p0");
+        let expected = alone.exit_with("exit 7");
+        eprintln!("ssh.exe alone: exit 7 -> code {expected}");
+        t.send("exit 7\r");
+        assert_eq!(t.wait_exit(T), expected, "not the code of ssh.exe itself");
+        // no password in any ssh command line of this machine
+        for l in command_lines("ssh.exe") {
+            assert!(
+                !l.contains(&e.pass),
+                "the password is on a command line: {l}"
+            );
+        }
+    });
 }
 
 #[test]
@@ -502,26 +703,28 @@ fn the_built_in_terminal_works_on_windows_too() {
 #[test]
 fn key_login_with_a_key_file_and_with_the_key_of_the_vault_on_both_engines() {
     let e = need_env!();
-    for engine in ["openssh", "builtin"] {
-        let svc = svc_in(
-            &format!("w-key-{engine}"),
-            json!({"terminal_engine": engine}),
-        );
-        for (label, sid) in [
-            ("path", key_server(&svc, &e)),
-            ("vault", key_text_server(&svc, &e)),
-        ] {
-            let session = connect(&svc, &sid, |p| {
-                panic!("{engine}/{label}: unexpected question: {p}")
-            });
-            let (mut t, info) = Term::open(&svc, &session);
-            assert_eq!(info["engine"], engine, "{info}");
-            t.expect_prompt(T);
-            run_marker(&mut t, &format!("k{engine}{label}"));
-            svc.call("disconnect", json!({"session_id": session}))
-                .unwrap();
+    again_after_a_known_hang(|| {
+        for engine in ["openssh", "builtin"] {
+            let svc = svc_in(
+                &format!("w-key-{engine}"),
+                json!({"terminal_engine": engine}),
+            );
+            for (label, sid) in [
+                ("path", key_server(&svc, &e)),
+                ("vault", key_text_server(&svc, &e)),
+            ] {
+                let session = connect(&svc, &sid, |p| {
+                    panic!("{engine}/{label}: unexpected question: {p}")
+                });
+                let what = format!("the terminal of the program, key {label}");
+                let (mut t, info) = open_at_the_prompt(&svc, &e, &session, &what);
+                assert_eq!(info["engine"], engine, "{info}");
+                run_marker(&mut t, &format!("k{engine}{label}"));
+                svc.call("disconnect", json!({"session_id": session}))
+                    .unwrap();
+            }
         }
-    }
+    });
 }
 
 #[test]
@@ -667,57 +870,57 @@ fn verbose_run(svc: &Arc<Service>, e: &Env, password: &str, key: &str) -> String
 
 fn jump_host(auth: &str) {
     let e = need_env!();
-    let svc = svc_in(&format!("w-jump-{auth}"), json!({}));
-    let (password, key) = match auth {
-        "password" => (e.pass.as_str(), ""),
-        _ => ("", e.key.as_str()),
-    };
-    let sid = jump_server(&svc, &e, password, key);
-    let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
-    let logins = sshd_logins(&e.user);
-    let (mut t, info) = Term::open(&svc, &session);
-    assert_eq!(info["engine"], "openssh", "{auth}: {info}");
-    if let Err(stopped) = shell_behind_the_hop(&svc, &mut t, &e, T) {
-        let lines = command_lines("ssh.exe");
-        let new = sshd_logins(&e.user).saturating_sub(logins);
-        if is_known_hang(t.exit, &t.out, &e.user, new, lines.len()) {
+    again_after_a_known_hang(|| {
+        let svc = svc_in(&format!("w-jump-{auth}"), json!({}));
+        let (password, key) = match auth {
+            "password" => (e.pass.as_str(), ""),
+            _ => ("", e.key.as_str()),
+        };
+        let sid = jump_server(&svc, &e, password, key);
+        let session = connect(&svc, &sid, |_| Some(e.pass.clone()));
+        let watch = Watch::now(&e.user);
+        let (mut t, info) = Term::open(&svc, &session);
+        assert_eq!(info["engine"], "openssh", "{auth}: {info}");
+        if let Err(stopped) = shell_behind_the_hop(&svc, &mut t, &e, T) {
+            let lines = command_lines("ssh.exe");
             assert!(
                 !lines.iter().any(|l| l.contains(&e.pass)),
                 "the password is on a command line"
             );
-            report_known_hang(&format!("System OpenSSH of the program, {auth}"));
-            svc.call("disconnect", json!({"session_id": session}))
-                .unwrap();
-            assert_no_orphaned_hops(auth);
-            return;
+            let what = format!("System OpenSSH of the program through a hop, {auth}");
+            watch.if_known_hang(&what, t.exit, &t.out, &e.user, 2, lines.len(), || {
+                svc.call("disconnect", json!({"session_id": session}))
+                    .unwrap();
+                assert_no_orphaned_hops(auth);
+            });
+            let more = verbose_run(&svc, &e, password, key);
+            panic!("{auth}: {stopped}\n\n{more}");
         }
-        let more = verbose_run(&svc, &e, password, key);
-        panic!("{auth}: {stopped}\n\n{more}");
-    }
-    run_marker(&mut t, &format!("j{auth}"));
-    let lines = command_lines("ssh.exe");
-    assert!(
-        lines.iter().any(|l| l.contains("ProxyJump=d256-hop-1")),
-        "{auth}: {lines:?}"
-    );
-    for l in &lines {
+        run_marker(&mut t, &format!("j{auth}"));
+        let lines = command_lines("ssh.exe");
         assert!(
-            !l.contains(&e.pass),
-            "the password is on a command line: {l}"
+            lines.iter().any(|l| l.contains("ProxyJump=d256-hop-1")),
+            "{auth}: {lines:?}"
         );
-    }
-    let kh = std::fs::read_to_string(svc.dirs().known_hosts()).unwrap();
-    assert!(
-        kh.contains("127.0.0.1") && kh.contains("localhost"),
-        "{auth}: {kh}"
-    );
-    assert!(
-        lines.iter().any(|l| l.contains(" -W ")),
-        "{auth}: no process of the jump host to end: {lines:?}"
-    );
-    svc.call("disconnect", json!({"session_id": session}))
-        .unwrap();
-    assert_no_orphaned_hops(auth);
+        for l in &lines {
+            assert!(
+                !l.contains(&e.pass),
+                "the password is on a command line: {l}"
+            );
+        }
+        let kh = std::fs::read_to_string(svc.dirs().known_hosts()).unwrap();
+        assert!(
+            kh.contains("127.0.0.1") && kh.contains("localhost"),
+            "{auth}: {kh}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains(" -W ")),
+            "{auth}: no process of the jump host to end: {lines:?}"
+        );
+        svc.call("disconnect", json!({"session_id": session}))
+            .unwrap();
+        assert_no_orphaned_hops(auth);
+    });
 }
 
 #[test]
@@ -761,27 +964,15 @@ fn automatic_opens_the_terminal_through_a_jump_host_with_the_built_in_client() {
 
 fn plain_jump(login: PlainLogin) {
     let e = need_env!();
-    let jump = format!("{}@127.0.0.1", e.user);
-    let label = match login {
-        PlainLogin::Key => "plain-jump-key",
-        PlainLogin::Password => "plain-jump-password",
-    };
-    let logins = sshd_logins(&e.user);
-    let mut alone = plain_ssh(&e, label, login, &["-J", &jump]);
-    if !alone.try_wait(|p| p.exit.is_some() || has_windows_prompt(&p.out)) {
-        let new = sshd_logins(&e.user).saturating_sub(logins);
-        let processes = command_lines("ssh.exe").len();
-        if is_known_hang(alone.exit, &alone.out, &e.user, new, processes) {
-            report_known_hang(label);
-            return;
-        }
-        panic!(
-            "ssh.exe alone: no prompt (accepted logins: {new}, ssh.exe: {processes}). Output:\n{}{}",
-            escaped(&alone.out),
-            process_tree()
-        );
-    }
-    alone.shell(&e, label);
+    again_after_a_known_hang(|| {
+        let jump = format!("{}@127.0.0.1", e.user);
+        let label = match login {
+            PlainLogin::Key => "plain-jump-key",
+            PlainLogin::Password => "plain-jump-password",
+        };
+        let mut alone = plain_ssh(&e, label, login, &["-J", &jump]);
+        alone.shell(&e, label);
+    });
 }
 
 #[test]
@@ -974,52 +1165,54 @@ fn the_staged_key_file_belongs_to_the_current_user_only() {
 #[test]
 fn the_ssh_in_the_data_openssh_folder_is_found_first_and_works() {
     let e = need_env!();
-    let svc = svc_in("w-data-openssh", json!({}));
-    let dest = svc.dirs().openssh();
-    std::fs::create_dir_all(&dest).unwrap();
-    std::fs::copy(windows_ssh_exe(), dest.join("ssh.exe")).unwrap();
-    let info = svc.call("ssh_info", json!({})).unwrap();
-    assert_eq!(info["found"], true, "{info}");
-    let found = PathBuf::from(info["path"].as_str().unwrap());
-    assert_eq!(
-        found.to_string_lossy().to_lowercase(),
-        dest.join("ssh.exe").to_string_lossy().to_lowercase(),
-        "data\\OpenSSH must come before System32: {info}"
-    );
-    // and it is the program that carries the terminal
-    let sid = password_server(&svc, &e);
-    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
-    let (mut t, _) = Term::open(&svc, &session);
-    t.expect_prompt(T);
-    run_marker(&mut t, "w9");
-    // the process that carries the terminal runs this very file
-    let paths = image_paths("ssh.exe");
-    assert!(
-        paths
-            .iter()
-            .any(|p| p.to_lowercase() == dest.join("ssh.exe").to_string_lossy().to_lowercase()),
-        "the terminal does not run the ssh.exe of data\\OpenSSH: {paths:?}"
-    );
+    again_after_a_known_hang(|| {
+        let svc = svc_in("w-data-openssh", json!({}));
+        let dest = svc.dirs().openssh();
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::copy(windows_ssh_exe(), dest.join("ssh.exe")).unwrap();
+        let info = svc.call("ssh_info", json!({})).unwrap();
+        assert_eq!(info["found"], true, "{info}");
+        let found = PathBuf::from(info["path"].as_str().unwrap());
+        assert_eq!(
+            found.to_string_lossy().to_lowercase(),
+            dest.join("ssh.exe").to_string_lossy().to_lowercase(),
+            "data\\OpenSSH must come before System32: {info}"
+        );
+        // and it is the program that carries the terminal
+        let sid = password_server(&svc, &e);
+        let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+        let (mut t, _) = open_at_the_prompt(&svc, &e, &session, "the terminal of the program");
+        run_marker(&mut t, "w9");
+        // the process that carries the terminal runs this very file
+        let paths = image_paths("ssh.exe");
+        assert!(
+            paths
+                .iter()
+                .any(|p| p.to_lowercase() == dest.join("ssh.exe").to_string_lossy().to_lowercase()),
+            "the terminal does not run the ssh.exe of data\\OpenSSH: {paths:?}"
+        );
+    });
 }
 
 #[test]
 fn no_console_window_of_our_own_appears_while_everything_runs_through_ssh_exe() {
     let e = need_env!();
-    let svc = svc_in(
-        "w-windows",
-        json!({"terminal_engine": "openssh", "sftp_engine": "openssh", "monitor_engine": "openssh", "ssh_multiplex": false}),
-    );
-    let sid = key_text_server(&svc, &e); // the key is staged through icacls: that spawn has no window either
-    let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
-    let (mut t, _) = Term::open(&svc, &session);
-    t.expect_prompt(T);
-    run_marker(&mut t, "w10");
-    let _ = svc.call(
-        "monitor_sample",
-        json!({"session_id": session, "info": true}),
-    );
-    let _ = svc.call("list_dir", json!({"session_id": session, "path": "/"}));
-    std::thread::sleep(Duration::from_millis(1500));
-    let w = own_windows();
-    assert!(w.is_empty(), "windows of our own process tree: {w:#?}");
+    again_after_a_known_hang(|| {
+        let svc = svc_in(
+            "w-windows",
+            json!({"terminal_engine": "openssh", "sftp_engine": "openssh", "monitor_engine": "openssh", "ssh_multiplex": false}),
+        );
+        let sid = key_text_server(&svc, &e); // the key is staged through icacls: that spawn has no window either
+        let session = connect(&svc, &sid, |p| panic!("unexpected question: {p}"));
+        let (mut t, _) = open_at_the_prompt(&svc, &e, &session, "the terminal of the program");
+        run_marker(&mut t, "w10");
+        let _ = svc.call(
+            "monitor_sample",
+            json!({"session_id": session, "info": true}),
+        );
+        let _ = svc.call("list_dir", json!({"session_id": session, "path": "/"}));
+        std::thread::sleep(Duration::from_millis(1500));
+        let w = own_windows();
+        assert!(w.is_empty(), "windows of our own process tree: {w:#?}");
+    });
 }

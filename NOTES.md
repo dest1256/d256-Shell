@@ -317,3 +317,8 @@ Author: dest1256.
 - The built-in client does not reconnect by itself; `onRestart` of the terminal does it for the monitor and the files. Without Enter it says “Connection to the server lost.”.
 - A test of a graph: `expectMoving` fails when the picture is the same for 10 s while samples come.
 - Server video cards are read by `nvidia-smi -l 2`: with a monitor interval under 2 s a figure is written several times over. Left as it is.
+
+## The known hang in the Windows tests (after 1.10.6)
+
+- `windows_ssh.rs` only: every terminal on `ssh.exe` to the sshd of Windows. The hang is told by all of: the server logged the accepted login (two through a hop), `ssh.exe` alive, nothing on the terminal. The test is then run again, at most twice; three in a row or anything else is red. Each one is a `KNOWN-HANG` warning with the run's count and three answers from the server: PTY asked, shell asked, session started, plus the shells under `sshd`; the log of the step has the lines `sshd.log` got since the start of that `ssh` and the processes with their console hosts. The tests against Linux servers (`terminal.rs`) have no such rule.
+- Reading the answers: no `pty-req`/`shell` in the log with a silent client points at the client (`ssh.exe` or our ConPTY); both asked and no shell process points at the server; a shell running and nothing shown points at the server's console host or the way back.
