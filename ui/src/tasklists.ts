@@ -6,7 +6,7 @@ import { h, modal, popupMenu, MenuItem, setText, toast } from './dom';
 import { t, locale } from './i18n';
 import { fmtBytes } from './monitor';
 import { Col, Grid, GridRow } from './taskgrid';
-import { Proc, TaskSource } from './tasks';
+import { Proc, shortUser, TaskSource } from './tasks';
 
 export interface ListsHost {
   src: TaskSource;
@@ -119,12 +119,12 @@ export class TaskLists {
     const note = this.parts(body, foot, grid.el, [start, stop, restart, kind]);
     return () => {
       this.load();
-      const word = (id: string, title: string, w: number, f: (s: TaskService) => string, flex = false): Col<TaskService> => ({ id, title, w, flex, v: (s) => f(s).toLowerCase(), text: f, tip: f });
+      const word = (id: string, title: string, w: number, f: (s: TaskService) => string): Col<TaskService> => ({ id, title, w, v: (s) => f(s).toLowerCase(), text: f, tip: f });
       const windows = this.data?.system === 'windows';
       const cols: Col<TaskService>[] = [
-        word('name', t('Name'), 220, (s) => s.name),
+        word('name', t('Name'), 260, (s) => s.name),
         { id: 'pid', title: 'PID', w: 70, num: true, v: (s) => s.pid ?? 0, text: (s) => String(s.pid ?? '') },
-        word('desc', t('Description'), 240, (s) => s.desc, true),
+        word('desc', t('Description'), 240, (s) => s.desc),
         word('state', t('Status'), 110, (s) => stateName(s.state)),
         word('startup', t('Startup type'), 120, (s) => startName(s.startup)),
       ];
@@ -235,12 +235,12 @@ export class TaskLists {
     const note = this.parts(body, foot, grid.el, [toggle]);
     return () => {
       this.load();
-      const word = (id: string, title: string, w: number, f: (s: TaskStartup) => string, flex = false): Col<TaskStartup> => ({ id, title, w, flex, v: (s) => f(s).toLowerCase(), text: f, tip: f });
+      const word = (id: string, title: string, w: number, f: (s: TaskStartup) => string): Col<TaskStartup> => ({ id, title, w, v: (s) => f(s).toLowerCase(), text: f, tip: f });
       const cols: Col<TaskStartup>[] = [
-        word('name', t('Name'), 240, (s) => s.name, true),
+        word('name', t('Name'), 260, (s) => s.name),
         word('source', t('Source'), 190, (s) => sourceName(s.source)),
         word('state', t('Status'), 110, (s) => (s.enabled ? t('Enabled') : t('Disabled'))),
-        word('command', t('Command line'), 280, (s) => s.command, true),
+        word('command', t('Command line'), 280, (s) => s.command),
       ];
       const q = this.host.q().trim().toLowerCase();
       const list = (this.data?.startup ?? []).filter((s) => !q || `${s.name} ${s.command}`.toLowerCase().includes(q));
@@ -256,12 +256,12 @@ export class TaskLists {
   // ---------------------------------------------------------------- users
 
   users(body: HTMLElement, foot: HTMLElement): () => void {
-    type Row = { name: string; cpu: number; mem: number; count: string; proc?: Proc };
+    type Row = { name: string; full: string; cpu: number; mem: number; count: string; proc?: Proc };
     const grid: Grid<Row> = new Grid<Row>(
       {
         select: (r) => ((this.sel = r.key), this.host.redraw()),
         toggle: (r) => {
-          if (!this.open.delete(r.p!.name)) this.open.add(r.p!.name);
+          if (!this.open.delete(r.p!.full)) this.open.add(r.p!.full);
           this.host.redraw();
         },
         open: (r) => r.p!.proc && this.host.properties(r.p!.proc),
@@ -272,10 +272,10 @@ export class TaskLists {
     const note = this.parts(body, foot, grid.el, []);
     return () => {
       const cols: Col<Row>[] = [
-        { id: 'name', title: t('User'), w: 240, flex: true, v: (r) => r.name, text: (r) => r.name, tip: (r) => r.name },
+        { id: 'name', title: t('User'), w: 260, v: (r) => r.name.toLowerCase(), text: (r) => r.name, tip: (r) => r.full },
         { id: 'cpu', title: t('CPU'), w: 90, num: true, v: (r) => r.cpu, text: (r) => share(r.cpu) },
-        { id: 'mem', title: t('Memory'), w: 110, num: true, v: (r) => r.mem, text: (r) => (r.mem ? fmtBytes(r.mem) : '') },
-        { id: 'count', title: t('Processes'), w: 110, num: true, v: (r) => r.count, text: (r) => r.count },
+        { id: 'mem', title: t('Memory'), w: 100, num: true, v: (r) => r.mem, text: (r) => (r.mem ? fmtBytes(r.mem) : '') },
+        { id: 'count', title: t('Processes'), w: 90, num: true, v: (r) => r.count, text: (r) => r.count },
       ];
       const by = new Map<string, Proc[]>();
       for (const p of this.host.src.procs) {
@@ -290,8 +290,8 @@ export class TaskLists {
       const users = [...by].filter(([u]) => !q || u.toLowerCase().includes(q)).sort((a, b) => sum(b[1], (p) => p.mem) - sum(a[1], (p) => p.mem));
       for (const [user, list] of users) {
         const open = this.open.has(user);
-        rows.push({ key: `u${user}`, depth: 0, expandable: true, open, p: { name: user, cpu: sum(list, (p) => p.cpu ?? 0), mem: sum(list, (p) => p.mem), count: String(list.length) } });
-        if (open) for (const p of list.slice().sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || b.mem - a.mem).slice(0, 50)) rows.push({ key: `u${user} ${p.pid}:${p.start}`, depth: 1, p: { name: p.name, cpu: p.cpu ?? 0, mem: p.mem, count: '', proc: p } });
+        rows.push({ key: `u${user}`, depth: 0, expandable: true, open, p: { name: list[0].user ? shortUser(list[0]) : user, full: user, cpu: sum(list, (p) => p.cpu ?? 0), mem: sum(list, (p) => p.mem), count: String(list.length) } });
+        if (open) for (const p of list.slice().sort((a, b) => (b.cpu ?? 0) - (a.cpu ?? 0) || b.mem - a.mem).slice(0, 50)) rows.push({ key: `u${user} ${p.pid}:${p.start}`, depth: 1, p: { name: p.name, full: p.name, cpu: p.cpu ?? 0, mem: p.mem, count: '', proc: p } });
       }
       grid.set(cols, rows, this.sel);
       setText(note, t('Users: {0}', by.size));

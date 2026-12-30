@@ -1,15 +1,24 @@
 // A table of the task manager: only the rows on screen are in the document, rows are kept and only what changed in
 // them is rewritten. Names of processes are chosen by others: everything goes in as text.
 import { h, setText } from './dom';
+import { pref } from './util';
 
 export const ROW = 24;
+
+/** The widths the user has dragged: by table, then by column. */
+function saved(): Record<string, Record<string, number>> {
+  try {
+    return JSON.parse(pref.get('taskcols') ?? '{}') as Record<string, Record<string, number>>;
+  } catch {
+    return {};
+  }
+}
 
 export interface Col<T> {
   id: string;
   title: string;
+  /** The width by default; the user may drag another one. */
   w: number;
-  /** Takes the room that is left. */
-  flex?: boolean;
   num?: boolean;
   /** For sorting. */
   v: (p: T) => number | string;
@@ -64,7 +73,15 @@ export class Grid<T> {
   /** The row at the top stays at the top when rows come and go above it. */
   anchored = false;
 
-  constructor(private o: GridOptions<T>, testid: string) {
+  private widths: Record<string, number>;
+
+  /** `store`: what the widths are remembered under, when several tables share a test id. */
+  constructor(
+    private o: GridOptions<T>,
+    testid: string,
+    private store = testid,
+  ) {
+    this.widths = saved()[store] ?? {};
     this.el = h('div', { class: 'tk-grid', tabindex: '0', role: 'grid', 'data-testid': testid }, this.head, this.body);
     this.el.addEventListener('scroll', () => this.paint());
     this.el.addEventListener('pointerenter', () => (this.hover = true));
@@ -92,6 +109,68 @@ export class Grid<T> {
       this.o.head?.(e.clientX, e.clientY);
     });
     this.head.addEventListener('pointerdown', (e) => this.drag(e));
+    // a double click on the edge of a heading: the width by default again
+    this.head.addEventListener('dblclick', (e) => {
+      const col = this.edge(e);
+      if (!col) return;
+      delete this.widths[col];
+      this.keep();
+      this.layout();
+    });
+    // a text that does not fit is told whole
+    this.el.addEventListener('pointerover', (e) => {
+      const cell = (e.target as Element).closest<HTMLElement>('.tk-gc, .tk-gh > div');
+      if (!cell) return;
+      const cut = cell.scrollWidth > cell.clientWidth;
+      if (cell.parentElement === this.head) cell.title = cut ? (cell.textContent ?? '') : '';
+      else if (cut) cell.dataset.cut = '1';
+      else delete cell.dataset.cut;
+      const col = this.cols.find((c) => c.id === cell.dataset.col);
+      const r = this.rowOf(e);
+      if (col && !col.tip && r?.p) cell.title = cut ? col.text(r.p) : '';
+    });
+  }
+
+  /** The column whose edge the pointer is on. */
+  private edge(e: Event): string | undefined {
+    const t = e.target as Element;
+    return t.classList.contains('tk-rs') ? t.parentElement?.dataset.col : undefined;
+  }
+
+  private keep(): void {
+    const all = saved();
+    all[this.store] = this.widths;
+    pref.set('taskcols', JSON.stringify(all));
+  }
+
+  /** The widths of the columns. The room left goes to "Description", or else to the last column of text; a column the
+   * user has sized keeps its width. */
+  private layout(): void {
+    const narrow = this.el.clientWidth > 0 && this.el.clientWidth < 760;
+    const free = (c: Col<T>) => this.widths[c.id] === undefined;
+    const text = this.cols.filter((c) => !c.num);
+    const fill = text.find((c) => c.id === 'desc' && free(c)) ?? text.reverse().find(free);
+    const width = (c: Col<T>) => this.widths[c.id] ?? (narrow && c.id === 'name' ? Math.min(c.w, 190) : c.w);
+    this.el.style.setProperty('--cols', this.cols.map((c) => (c === fill ? `minmax(${width(c)}px,1fr)` : `${width(c)}px`)).join(' '));
+    this.el.style.setProperty('--min', `${this.cols.reduce((a, c) => a + width(c), 0)}px`);
+  }
+
+  private resize(e: PointerEvent, col: string): void {
+    e.preventDefault();
+    const from = e.clientX;
+    const width = (e.target as Element).parentElement!.getBoundingClientRect().width;
+    const move = (ev: PointerEvent) => {
+      if (Math.abs(ev.clientX - from) < 2 && this.widths[col] === undefined) return;
+      this.widths[col] = Math.round(Math.max(40, Math.min(1200, width + ev.clientX - from)));
+      this.layout();
+    };
+    const up = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      this.keep();
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
   }
 
   private rowOf(e: Event): GridRow<T> | undefined {
@@ -101,6 +180,11 @@ export class Grid<T> {
 
   /** A click on a heading sorts, a drag moves the column. */
   private drag(e: PointerEvent): void {
+    const edge = this.edge(e);
+    if (edge) {
+      if (!e.button) this.resize(e, edge);
+      return;
+    }
     const from = (e.target as Element).closest<HTMLElement>('[data-col]')?.dataset.col;
     if (!from || e.button) return;
     const x = e.clientX;
@@ -142,13 +226,12 @@ export class Grid<T> {
     this.sel = sel;
     this.index = new Map(rows.map((r, i) => [r.key, i]));
     this.rank = new Map(rows.map((r, i) => [r.key, i]));
-    this.el.style.setProperty('--cols', cols.map((c) => (c.flex ? `minmax(${c.w}px,1fr)` : `${c.w}px`)).join(' '));
-    this.el.style.setProperty('--min', `${cols.reduce((a, c) => a + c.w, 0)}px`);
+    this.layout();
     const sig = JSON.stringify([cols.map((c) => [c.id, c.title, c.total]), sort]);
     if (sig !== this.headSig) {
       this.headSig = sig;
       this.head.replaceChildren(
-        ...cols.map((c) => h('div', { 'data-col': c.id, 'data-testid': `tk-col-${c.id}`, class: c.num ? 'n' : '' }, c.total !== undefined ? h('big', {}, c.total) : null, c.title + (sort?.[0] === c.id ? (sort[1] > 0 ? ' ▲' : ' ▼') : ''))),
+        ...cols.map((c) => h('div', { 'data-col': c.id, 'data-testid': `tk-col-${c.id}`, class: c.num ? 'n' : '' }, c.total !== undefined ? h('big', {}, c.total) : null, c.title + (sort?.[0] === c.id ? (sort[1] > 0 ? ' ▲' : ' ▼') : ''), h('i', { class: 'tk-rs', 'data-testid': `tk-rs-${c.id}` }))),
       );
     }
     this.body.style.height = `${rows.length * ROW}px`;
@@ -202,7 +285,7 @@ export class Grid<T> {
     this.cols.forEach((c, n) => {
       const cell = row.el.children[n] as HTMLElement;
       setText(cell.querySelector('.tk-text')!, c.text(p));
-      const tip = c.tip?.(p) ?? '';
+      const tip = c.tip ? c.tip(p) : cell.dataset.cut ? c.text(p) : '';
       if (cell.title !== tip) cell.title = tip;
       const heat = c.heat ? `rgba(255,170,40,${Math.min(0.72, c.heat(p)).toFixed(2)})` : '';
       if (cell.dataset.heat !== heat) cell.style.background = cell.dataset.heat = heat;

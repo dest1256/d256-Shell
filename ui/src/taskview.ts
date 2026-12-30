@@ -13,7 +13,7 @@ import { t, locale } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, windowOf } from './monitor';
 import { updateSettings } from './settings';
 import { pref } from './util';
-import { childrenOf, descendants, hasSecret, masked, Proc, TaskSource } from './tasks';
+import { childrenOf, descendants, hasSecret, masked, Proc, shortUser, TaskSource } from './tasks';
 import { Col, Grid, GridRow } from './taskgrid';
 
 export type Mode = 'simple' | 'advanced';
@@ -191,8 +191,7 @@ export class TaskView {
         return {
           id,
           title: t('Name'),
-          w: 220,
-          flex: true,
+          w: 260,
           v: (p) => p.name.toLowerCase(),
           text: (p) => p.name,
           tip: (p) => p.name,
@@ -223,7 +222,7 @@ export class TaskView {
       case 'handles':
         return num(t('Handles'), 96, (p) => p.handles ?? 0, (p) => (p.handles === null ? '—' : String(p.handles)));
       case 'user':
-        return word(t('User'), 130, (p) => p.user || '—');
+        return { ...word(t('User'), 130, (p) => shortUser(p) || '—'), tip: (p) => p.user };
       case 'prio':
         return word(t('Priority'), 110, (p) => (this.win() ? (classNames()[CLASSES[p.prio]] ?? String(p.prio)) : `${p.prio} (nice ${p.nice})`));
       case 'ctr':
@@ -394,7 +393,7 @@ export class TaskView {
   /** "Fewer details": the applications (on a server, the processes of the user) and one button. */
   private buildLess(): () => void {
     const windows = this.win();
-    const grid = new Grid<Proc>({ select: (r) => this.select(key(r.p!)), menu: (r, x, y) => this.shortMenu(this.proc(key(r.p!)), x, y), open: (r) => this.properties(this.proc(key(r.p!))) }, 'tk-grid');
+    const grid = new Grid<Proc>({ select: (r) => this.select(key(r.p!)), menu: (r, x, y) => this.shortMenu(this.proc(key(r.p!)), x, y), open: (r) => this.properties(this.proc(key(r.p!))) }, 'tk-grid', 'less');
     this.grid = grid;
     this.body.append(grid.el);
     const foot = this.footer();
@@ -443,6 +442,7 @@ export class TaskView {
         sort: (c) => this.cycle(table, c),
       },
       'tk-grid',
+      table,
     );
     grid.anchored = details;
     this.grid = grid;
@@ -601,6 +601,7 @@ export class TaskView {
         },
       },
       'tk-grid',
+      'advanced',
     );
     grid.anchored = this.saved.tree;
     this.grid = grid;
@@ -762,9 +763,9 @@ export class TaskView {
     const byPid = () => new Map(this.src.procs.filter((p) => !p.dead).map((p) => [p.pid, p]));
     let procs = byPid();
     const name = (c: TaskConn) => (c.pid === null ? '—' : (procs.get(c.pid)?.name ?? String(c.pid)));
-    const text = (id: string, title: string, w: number, f: (c: TaskConn) => string, flex = false): Col<TaskConn> => ({ id, title, w, flex, v: (c) => f(c).toLowerCase(), text: f, tip: f });
+    const text = (id: string, title: string, w: number, f: (c: TaskConn) => string): Col<TaskConn> => ({ id, title, w, v: (c) => f(c).toLowerCase(), text: f, tip: f });
     const cols: Col<TaskConn>[] = [
-      text('name', t('Process'), 180, name, true),
+      text('name', t('Process'), 260, name),
       { id: 'pid', title: 'PID', w: 70, num: true, v: (c) => c.pid ?? -1, text: (c) => (c.pid === null ? '—' : String(c.pid)) },
       text('proto', t('Protocol'), 70, (c) => c.proto),
       { id: 'local', title: t('Local address'), w: 210, v: (c) => c.port, text: (c) => c.local, tip: (c) => c.local },
@@ -802,13 +803,13 @@ export class TaskView {
     const windows = this.win();
     const rate = (v: number) => (v < 1024 ? '' : fmtRate(v));
     const cols: Col<Row>[] = [
-      { id: 'name', title: t('Process'), w: 180, v: (p) => p.name.toLowerCase(), text: (p) => p.name, tip: (p) => p.name, flex: windows },
+      { id: 'name', title: t('Process'), w: 260, v: (p) => p.name.toLowerCase(), text: (p) => p.name, tip: (p) => p.name },
       { id: 'pid', title: 'PID', w: 70, num: true, v: (p) => p.pid, text: (p) => String(p.pid) },
       { id: 'r', title: t('Read'), w: 100, num: true, v: (p) => p.r, text: (p) => rate(p.r) },
       { id: 'w', title: t('Write'), w: 100, num: true, v: (p) => p.w, text: (p) => rate(p.w) },
     ];
     // Windows tells the open files of a process only by a long search through all of them
-    if (!windows) cols.push({ id: 'file', title: t('File'), w: 320, flex: true, v: (p) => this.writing[p.pid] ?? '', text: (p) => this.writing[p.pid] ?? '', tip: (p) => this.writing[p.pid] ?? '' });
+    if (!windows) cols.push({ id: 'file', title: t('File'), w: 320, v: (p) => this.writing[p.pid] ?? '', text: (p) => this.writing[p.pid] ?? '', tip: (p) => this.writing[p.pid] ?? '' });
     const grid = this.processGrid<Row>('disk', (r) => this.src.procs.find((p) => !p.dead && p.pid === r.pid));
     const note = h('div', { class: 'tk-legend', 'data-testid': 'tk-disknote' });
     this.body.append(grid.el, note);

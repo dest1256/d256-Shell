@@ -18,7 +18,8 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Security::{
-    GetTokenInformation, LookupAccountSidW, TokenUser, TOKEN_QUERY, TOKEN_USER,
+    GetSidIdentifierAuthority, GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation,
+    LookupAccountSidW, TokenUser, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
@@ -330,6 +331,23 @@ fn command_line(h: &Handle) -> Option<String> {
 
 /// "DOMAIN\name" of the account a process runs as.
 pub(crate) fn account(h: &Handle) -> Option<String> {
+    account_of(h).map(|a| a.0)
+}
+
+/// Whether an account belongs to this computer: a built-in one (SYSTEM, services, window manager), or one whose
+/// domain is the computer itself. `numbers` are the authority of its SID and the first part after it.
+fn local_account(numbers: (u8, u32), domain: &str, computer: &str) -> bool {
+    match numbers {
+        // Entra ID (Azure AD)
+        (12, _) => false,
+        // accounts of a computer or of a domain
+        (5, 21) => domain.eq_ignore_ascii_case(computer),
+        _ => true,
+    }
+}
+
+/// The name of the account and whether it is of this computer.
+fn account_of(h: &Handle) -> Option<(String, bool)> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: an open handle and a place for the token.
     if unsafe { OpenProcessToken(h.0, TOKEN_QUERY, &mut token) } == 0 {
@@ -372,10 +390,23 @@ pub(crate) fn account(h: &Handle) -> Option<String> {
     }
     let name = String::from_utf16_lossy(&name[..n as usize]);
     let domain = String::from_utf16_lossy(&domain[..d as usize]);
+    // SAFETY: the SID of the token data, which is valid; its authority and first part are read.
+    let numbers = unsafe {
+        let authority = (*GetSidIdentifierAuthority(user.User.Sid)).Value[5];
+        let parts = *GetSidSubAuthorityCount(user.User.Sid);
+        let first = if parts > 0 {
+            *GetSidSubAuthority(user.User.Sid, 0)
+        } else {
+            0
+        };
+        (authority, first)
+    };
+    let computer = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let local = local_account(numbers, &domain, &computer);
     Some(if domain.is_empty() {
-        name
+        (name, local)
     } else {
-        format!("{domain}\\{name}")
+        (format!("{domain}\\{name}"), local)
     })
 }
 
@@ -499,7 +530,9 @@ impl WinTasks {
         let pid = p.raw.pid;
         let h = open(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok();
         let exe = h.as_ref().and_then(image_path);
-        let user = h.as_ref().and_then(account);
+        let account = h.as_ref().and_then(account_of);
+        let local = account.as_ref().is_some_and(|a| a.1);
+        let user = account.map(|a| a.0);
         let cmd = h.as_ref().and_then(command_line);
         let mut critical = 0;
         if let Some(h) = &h {
@@ -533,6 +566,7 @@ impl WinTasks {
             name,
             user: user.unwrap_or_default(),
             noaccess: cmd.is_none() || exe.is_none(),
+            local,
             cmd,
             exe,
             ctr: None,
@@ -1016,6 +1050,15 @@ mod tests {
     }
 
     #[test]
+    fn accounts_of_this_computer_are_told_from_those_of_a_domain() {
+        assert!(local_account((5, 18), "NT AUTHORITY", "PC"));
+        assert!(local_account((5, 90), "Window Manager", "PC"));
+        assert!(local_account((5, 21), "pc", "PC"));
+        assert!(!local_account((5, 21), "CORP", "PC"));
+        assert!(!local_account((12, 1), "AzureAD", "PC"));
+    }
+
+    #[test]
     fn the_processes_of_this_computer_are_described() {
         let mut tasks = WinTasks::default();
         let (facts, row) = found(&mut tasks, std::process::id());
@@ -1025,6 +1068,13 @@ mod tests {
         );
         assert!(facts.cmd.is_some() && !facts.user.is_empty(), "{facts:?}");
         assert_eq!(facts.kind, "d256");
+        // our own account: of this computer unless the machine is in a domain
+        let computer = std::env::var("COMPUTERNAME").unwrap();
+        let ours = facts
+            .user
+            .to_lowercase()
+            .starts_with(&format!("{}\\", computer.to_lowercase()));
+        assert_eq!(facts.local, ours, "{}", facts.user);
         assert!(facts.critical && !facts.noaccess && row.mem > 0 && row.threads > 0);
         std::thread::sleep(std::time::Duration::from_millis(200));
         let next = tasks.sample(false);

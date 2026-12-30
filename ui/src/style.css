@@ -662,6 +662,9 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .tk-gh { position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: var(--cols); background: var(--term-bg); border-bottom: 1px solid var(--line); min-width: var(--min); }
 .tk-gh > div { padding: 3px 8px; border-right: 1px solid var(--line); color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; align-self: stretch; display: flex; flex-direction: column; justify-content: flex-end; }
 .tk-gh > div:hover { background: var(--hover); }
+.tk-gh > div { position: relative; }
+.tk-rs { position: absolute; top: 0; bottom: 0; right: 0; width: 6px; cursor: col-resize; }
+.tk-rs:hover { background: var(--accent-soft); }
 .tk-gh > div.n { text-align: right; align-items: flex-end; }
 .tk-gh > div.drop { box-shadow: inset 3px 0 var(--accent); }
 .tk-gh big { display: block; font-size: 17px; color: var(--fg); }
@@ -720,7 +723,8 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .tk-split { flex: none; height: 5px; cursor: ns-resize; border-top: 1px solid var(--line); background: var(--press); }
 .tk-split:hover { background: var(--accent-soft); }
 .tk-detail { display: flex; flex-direction: column; min-height: 0; }
-.tk-lower { flex: none; }
+/* a low window keeps rows of the list above the panel */
+.tk-lower { flex: none; max-height: 40%; }
 .tk-dtabs { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 8px; border-bottom: 1px solid var(--line); background: var(--press); }
 .tk-dtabs button { background: transparent; border: 0; color: var(--muted); padding: 3px 9px; font-size: 12px; }
 .tk-dtabs button.on { color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }

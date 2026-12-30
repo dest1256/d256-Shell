@@ -246,6 +246,8 @@ export interface TaskFacts {
   desc: string | null;
   critical: boolean;
   noaccess: boolean;
+  /** An account of this computer (Windows). */
+  local: boolean;
 }
 
 export interface TaskRow {

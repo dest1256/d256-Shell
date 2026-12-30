@@ -18,6 +18,8 @@ export interface Proc {
   desc: string | null;
   critical: boolean;
   noaccess: boolean;
+  /** An account of this computer (Windows). */
+  local: boolean;
   state: string;
   cpu: number | null;
   mem: number;
@@ -176,6 +178,7 @@ export class TaskSource {
         desc: f?.desc ?? null,
         critical: f?.critical ?? false,
         noaccess: f?.noaccess ?? false,
+        local: f?.local ?? false,
         handles: r.handles ?? null,
         window: r.window ?? null,
         gpu: r.gpu ?? null,
@@ -216,6 +219,9 @@ export class TaskSource {
     return api.tasksAffinity(this.sessionId?.() ?? null, pid);
   }
 }
+
+/** The user as the tables show it: an account of this computer without the computer's name. */
+export const shortUser = (p: Proc): string => (p.local ? p.user.slice(p.user.indexOf('\\') + 1) : p.user);
 
 /** Looks like a password or a key: hidden until asked for. */
 const SECRET = /((?:--?(?:api-?key|token|pass(?:word|wd)?|requirepass|secret)[= ])|(?:(?:PASS|PASSWORD|TOKEN|SECRET|KEY)[A-Z_]*=)|(?::\/\/[^/\s:@]+:(?=[^/\s@]+@)))([^\s@]+)/gi;

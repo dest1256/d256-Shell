@@ -145,7 +145,7 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
     }
     if (!body.includes('"tasks_sample"')) return route.fallback();
     const row = (pid: number, over: object) => ({ pid, ppid: 4, start: '133000000000000000', state: 'run', cpu: 1, mem: 5e7, threads: 3, prio: 8, nice: 0, r: 2048, w: 0, handles: 10, ...over });
-    const fact = (pid: number, name: string, over: object) => ({ pid, start: '133000000000000000', began: 1_655_000_000_000, name, user: 'PC\\anna', cmd: name, exe: `C:\\Apps\\${name}`, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false, ...over });
+    const fact = (pid: number, name: string, over: object) => ({ pid, start: '133000000000000000', began: 1_655_000_000_000, name, user: 'PC\\anna', cmd: name, exe: `C:\\Apps\\${name}`, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false, local: true, ...over });
     return ok({
       os: 'windows',
       actions: true,
@@ -153,7 +153,7 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
       ram: 2 ** 33,
       full: true,
       procs: [row(10, { window: 'Notes' }), row(11, { ppid: 10 }), row(20, { prio: 13 }), row(30, {})],
-      facts: [fact(10, 'notes.exe', { desc: 'Notes' }), fact(11, 'notes.exe', { desc: 'Notes' }), fact(20, 'svchost.exe', { kind: 'svc', user: '' }), fact(30, 'tool.exe', {})],
+      facts: [fact(10, 'notes.exe', { desc: 'Notes' }), fact(11, 'notes.exe', { desc: 'Notes' }), fact(20, 'svchost.exe', { kind: 'svc', user: '' }), fact(30, 'tool.exe', { user: 'CORP\\boris', local: false })],
     });
   });
   await page.goto(bridge.url);
@@ -170,6 +170,11 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
   await expect(row(page, 'notes.exe')).toHaveCount(2);
 
   await page.getByTestId('mp-advanced').click();
+  // an account of this computer is named without it, a domain account with its domain
+  const user = (text: string) => row(page, text).locator('[data-col="user"]');
+  await expect(user('notes.exe').first()).toHaveText('anna');
+  await expect(user('notes.exe').first()).toHaveAttribute('title', 'PC\\anna');
+  await expect(user('tool.exe')).toHaveText('CORP\\boris');
   await row(page, 'tool.exe').click({ button: 'right' });
   await expect(page.getByTestId('tk-m-signal')).toHaveCount(0);
   await page.getByTestId('tk-m-priority').click();
@@ -335,4 +340,76 @@ test('a server that runs no commands has no list of services', async ({ page }) 
   await openManager(page);
   await page.getByTestId('tk-tab-svc').click();
   await expect(page.getByTestId('tk-note')).toContainText('Commands cannot be run', { timeout: 15_000 });
+});
+
+test('the widths of the columns: Name by default, the room left, a dragged width kept, on every page', async ({ page }) => {
+  test.setTimeout(150_000);
+  await connect(page, 'sshd-password');
+  await openManager(page);
+  const col = (grid: string, id: string) => page.getByTestId(grid).locator(`.tk-gh [data-col="${id}"]`);
+  const width = async (grid: string, id: string) => Math.round((await col(grid, id).boundingBox())!.width);
+  const headings = (grid: string) => page.getByTestId(grid).locator('.tk-gh > div');
+  /** The table is filled to its edge. */
+  const filled = async (grid: string) => {
+    const box = (await page.getByTestId(grid).boundingBox())!;
+    const last = (await headings(grid).last().boundingBox())!;
+    expect(last.x + last.width).toBeGreaterThan(box.x + box.width - 25);
+  };
+  const views: [string, string, string | null][] = [
+    ['tk-tab-processes', 'tk-grid', 'state'],
+    ['tk-tab-details', 'tk-grid', 'cmd'],
+    ['tk-tab-users', 'tk-users', 'name'],
+    ['tk-tab-svc', 'tk-svc', 'desc'],
+    ['tk-tab-start', 'tk-start', 'command'],
+    ['tk-atab-proc', 'tk-grid', null],
+    ['tk-atab-svc', 'tk-svc', 'desc'],
+    ['tk-atab-net', 'tk-net', 'state'],
+    ['tk-atab-disk', 'tk-disk', null],
+  ];
+  for (const [size, suffix] of [[{ width: 1500, height: 800 }, 'wide'], [{ width: 900, height: 700 }, 'narrow']] as const) {
+    await page.setViewportSize(size);
+    await page.getByTestId('mp-simple').click();
+    for (const [tab, grid, fill] of views) {
+      if (tab === 'tk-atab-proc') await page.getByTestId('mp-advanced').click();
+      await page.getByTestId(tab).click();
+      await expect(headings(grid).first()).toBeVisible({ timeout: 15_000 });
+      await page.screenshot({ path: `screenshots/161-${suffix}-${tab}.png` });
+      if (suffix !== 'wide') continue;
+      const name = await col(grid, 'name').count();
+      if (name && fill !== 'name') expect(await width(grid, 'name'), tab).toBeGreaterThanOrEqual(255);
+      if (name && fill && fill !== 'name') expect(await width(grid, 'name'), tab).toBeLessThanOrEqual(265);
+      if (fill) await filled(grid);
+    }
+  }
+
+  // a dragged width stays: over the refresh, a switch of pages and another load; a double click gives it back
+  await page.setViewportSize({ width: 1500, height: 800 });
+  await page.getByTestId('mp-simple').click();
+  await page.getByTestId('tk-tab-details').click();
+  const before = await width('tk-grid', 'name');
+  const edge = (await page.getByTestId('tk-grid').getByTestId('tk-rs-name').boundingBox())!;
+  await page.mouse.move(edge.x + 3, edge.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + 93, edge.y + 5, { steps: 5 });
+  await page.mouse.up();
+  await expect.poll(() => width('tk-grid', 'name')).toBe(before + 90);
+  await page.getByTestId('tk-tab-users').click();
+  await page.getByTestId('tk-tab-details').click();
+  expect(await width('tk-grid', 'name')).toBe(before + 90);
+  await page.waitForTimeout(2500);
+  expect(await width('tk-grid', 'name')).toBe(before + 90);
+  await page.getByTestId('tk-grid').getByTestId('tk-rs-name').dblclick();
+  await expect.poll(() => width('tk-grid', 'name')).toBe(before);
+
+  // what does not fit is told whole
+  const cell = page.getByTestId('tk-grid').locator('.tk-gr [data-col="cmd"]').filter({ hasText: 'sshd' }).first();
+  const edge2 = (await page.getByTestId('tk-grid').getByTestId('tk-rs-user').boundingBox())!;
+  await page.mouse.move(edge2.x + 3, edge2.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(edge2.x - 200, edge2.y + 5, { steps: 5 });
+  await page.mouse.up();
+  const user = page.getByTestId('tk-grid').locator('.tk-gr [data-col="user"]').filter({ hasText: 'tester' }).first();
+  await user.hover();
+  await expect(user).toHaveAttribute('title', 'tester');
+  await expect(cell).toBeVisible();
 });

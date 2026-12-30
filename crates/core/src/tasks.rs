@@ -40,6 +40,8 @@ pub struct Facts {
     pub critical: bool,
     /// Part of the facts are not given to this user.
     pub noaccess: bool,
+    /// The user is an account of this computer (Windows): its name is shown without the computer's.
+    pub local: bool,
 }
 
 /// What changes from sample to sample.
@@ -321,6 +323,7 @@ pub fn linux_facts(
                 .unwrap_or_else(|| u.to_string())
         }),
         noaccess: !kernel && exe.is_none(),
+        local: false,
         name,
         cmd,
         exe: exe.map(|e| e.trim_end_matches(" (deleted)").to_string()),
