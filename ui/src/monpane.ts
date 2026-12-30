@@ -1,13 +1,11 @@
-// The "Monitor" tab of a session: the monitor itself and the task manager, one of them on screen. Both are built once
-// and kept, so switching is instant and graphs, selection, search and scrolling stay. Which of them was looked at
-// last is remembered for every server.
+// The "Task Manager" tab of a session: the simple and the advanced view. The graphs of the monitor are the page
+// "Performance" of both; they are built once and kept, so they go on while another page is looked at.
 import { h } from './dom';
 import { t } from './i18n';
 import { MonitorSource } from './monitor';
 import { MonitorDetail } from './taskmgr';
 import { TaskSource } from './tasks';
 import { Mode, TaskView } from './taskview';
-import { pref } from './util';
 
 export interface MonitorPaneOptions {
   /** Null: this computer. */
@@ -20,32 +18,21 @@ export class MonitorPane {
   private detail: MonitorDetail;
   private source: TaskSource;
   private tasks: TaskView;
-  private view: 'monitor' | 'tasks';
-  private mode: Mode;
-  private views = h('span', { class: 'tk-seg' });
   private modes = h('span', { class: 'tk-seg' });
-  private monitorBox: HTMLElement;
-  private tasksBox: HTMLElement;
-  private keyName: string;
 
   constructor(
     private monitor: MonitorSource,
     o: MonitorPaneOptions,
   ) {
-    this.keyName = `monview:${monitor.target}`;
-    const [view, mode] = (pref.get(this.keyName) ?? '').split(':');
-    this.view = view === 'tasks' ? 'tasks' : 'monitor';
-    this.mode = mode === 'advanced' ? 'advanced' : 'simple';
-    this.detail = new MonitorDetail(monitor, () => this.show('tasks'));
-    this.source = new TaskSource(monitor, o.session, () => this.view === 'tasks' && this.tasks.el.offsetParent !== null);
-    this.tasks = new TaskView(this.source, { performance: () => this.show('monitor'), openFolder: o.openFolder });
-    this.monitorBox = h('div', { class: 'mp-view' }, this.detail.el);
-    this.tasksBox = h('div', { class: 'mp-view' }, this.tasks.el);
-    this.el = h('div', { class: 'mp', tabindex: '-1' }, h('div', { class: 'mp-head' }, this.views, h('span', { class: 'tk-grow' }), this.modes), h('div', { class: 'mp-stage' }, this.monitorBox, this.tasksBox));
+    // "Processes" in the list of "Performance" goes to the list of processes
+    this.detail = new MonitorDetail(monitor, () => this.tasks.go('list'));
+    this.source = new TaskSource(monitor, o.session, () => this.tasks.listing());
+    this.tasks = new TaskView(this.source, { performance: this.detail.el, place: monitor.target, openFolder: o.openFolder });
+    this.el = h('div', { class: 'mp', tabindex: '-1' }, h('div', { class: 'mp-head' }, this.modes), h('div', { class: 'mp-stage' }, h('div', { class: 'mp-view' }, this.tasks.el)));
     this.el.addEventListener('keydown', (e) => {
-      if (this.view !== 'tasks' || !e.ctrlKey || e.code !== 'KeyE') return;
+      if (!e.ctrlKey || e.code !== 'KeyE') return;
       e.preventDefault();
-      this.setMode(this.mode === 'simple' ? 'advanced' : 'simple');
+      this.setMode(this.tasks.mode === 'simple' ? 'advanced' : 'simple');
     });
     this.paint();
   }
@@ -63,40 +50,28 @@ export class MonitorPane {
     this.detail.dispose();
   }
 
-  show(view: 'monitor' | 'tasks'): void {
-    if (view === this.view) return;
-    this.view = view;
-    this.paint();
-    if (view === 'tasks') {
-      this.source.start();
-      this.tasks.schedule();
-      this.el.focus();
-    } else this.monitor.restart();
+  /** The graphs: what a click on those under the terminal opens. */
+  performance(): void {
+    this.tasks.go('perf');
+    this.el.focus();
   }
 
-  /** The task manager with this process selected. */
+  /** The list with this process selected. */
   reveal(pid: number, start: string): void {
-    this.show('tasks');
     this.tasks.show(pid, start);
+    this.el.focus();
   }
 
   private setMode(mode: Mode): void {
-    this.mode = mode;
+    this.tasks.setMode(mode);
     this.paint();
     // the focus was in a part that may be rebuilt
     this.el.focus();
   }
 
   private paint(): void {
-    pref.set(this.keyName, `${this.view}:${this.mode}`);
-    const button = (testid: string, label: string, on: boolean, run: () => void, title?: string) => h('button', { type: 'button', class: on ? 'on' : '', 'data-testid': testid, 'aria-pressed': String(on), title, onclick: run }, label);
-    this.views.replaceChildren(button('mp-monitor', t('Monitor'), this.view === 'monitor', () => this.show('monitor')), button('mp-tasks', t('Task Manager'), this.view === 'tasks', () => this.show('tasks')));
     const hint = t('Simple and advanced view (Ctrl+E)');
-    this.modes.replaceChildren(button('mp-simple', t('Simple'), this.mode === 'simple', () => this.setMode('simple'), hint), button('mp-advanced', t('Advanced'), this.mode === 'advanced', () => this.setMode('advanced'), hint));
-    this.modes.hidden = this.view !== 'tasks';
-    // hidden by visibility: the other one keeps its size and its scrolling
-    this.monitorBox.classList.toggle('off', this.view !== 'monitor');
-    this.tasksBox.classList.toggle('off', this.view !== 'tasks');
-    this.tasks.setMode(this.mode);
+    const button = (mode: Mode, label: string) => h('button', { type: 'button', class: this.tasks.mode === mode ? 'on' : '', 'data-testid': `mp-${mode}`, 'aria-pressed': String(this.tasks.mode === mode), title: hint, onclick: () => this.setMode(mode) }, label);
+    this.modes.replaceChildren(button('simple', t('Simple')), button('advanced', t('Advanced')));
   }
 }

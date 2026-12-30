@@ -635,7 +635,6 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .mp-stage { flex: 1; min-height: 0; position: relative; }
 .mp-view { position: absolute; inset: 0; display: flex; }
 .mp-view > * { flex: 1; min-width: 0; min-height: 0; }
-.mp-view.off { visibility: hidden; }
 .tk-seg { display: inline-flex; }
 .tk-seg[hidden] { display: none; }
 .tk-seg button { border-radius: 0; font-size: 12px; padding: 3px 10px; }
@@ -651,6 +650,12 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .tk-banner { flex: none; padding: 5px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: 12px; }
 .tk-banner.error { background: var(--danger-soft, var(--accent-soft)); color: var(--danger); }
 .tk-banner[hidden], .tk-sub[hidden], .tk-foot[hidden] { display: none; }
+.tk-stage { flex: 1; min-height: 0; position: relative; }
+.tk-page, .tk-perf { position: absolute; inset: 0; display: flex; flex-direction: column; }
+.tk-page.off, .tk-perf.off { visibility: hidden; }
+/* the graphs keep the text size of the program, not the smaller one of the tables */
+.tk-perf { font-size: 14px; }
+.tk-perf > .monitor { flex: 1; min-width: 0; min-height: 0; }
 .tk-sub { flex: none; }
 .tk-tabs { display: flex; gap: 2px; padding: 4px 8px 0; border-bottom: 1px solid var(--line); background: var(--press); }
 .tk-tabs button { background: transparent; border: 0; border-radius: 6px 6px 0 0; color: var(--muted); padding: 4px 12px; font-size: 12px; }

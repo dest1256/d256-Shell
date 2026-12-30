@@ -176,7 +176,7 @@ fn apply_multiplex(args: &mut Vec<String>, dir: &Option<PathBuf>, token: &str) {
 type MonitorVia = Option<Result<OpenSshCtx, String>>;
 
 /// The monitor runs its own `ssh` that asks nothing; with a jump host that wants a password it cannot log in.
-const MONITOR_HOP_PASSWORD: &str = "A jump host asks for a password, and the monitor cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for the monitor (Settings → Security, or the “Settings” tab of the server).";
+const MONITOR_HOP_PASSWORD: &str = "A jump host asks for a password, and Task Manager cannot ask for it: it starts its own ssh process without questions. Choose the built-in client for Task Manager (Settings → Security, or the “Settings” tab of the server).";
 
 /// The processes that carry the files and the monitor of a new session (`None`: the built-in client).
 pub type ComponentEngines = (Option<OpenSshCtx>, MonitorVia);
@@ -1375,7 +1375,7 @@ impl Hub {
             .map_err(|e| {
                 let text = match &e {
                     ConnectError::SftpUnavailable(m) if m == MONITOR_HOP_PASSWORD => m.clone(),
-                    _ => format!("The monitor could not start ssh: {e}. Choose the built-in client for the monitor if the server asks for a code."),
+                    _ => format!("Task Manager could not start ssh: {e}. Choose the built-in client for Task Manager if the server asks for a code."),
                 };
                 api_err("monitor_unavailable", text)
             })?;

@@ -313,7 +313,7 @@ export class MonitorSource {
   private expect(): void {
     this.late = window.setTimeout(() => this.missed(), Math.max(2000, this.intervalMs()));
     this.giveUp ||= window.setTimeout(() => {
-      this.error = this.reason || t('The server does not answer the monitor.');
+      this.error = this.reason || t('The server does not answer Task Manager.');
       this.emit();
     }, Math.max(10_000, 3 * this.intervalMs()));
   }
@@ -389,7 +389,7 @@ export class MonitorSource {
       // a clear break is told at once; a missed sample only when nothing comes for a while (`expect`)
       const broken = final || code === 'connection_lost' || code === 'no_session' || !this.last;
       this.errorCode = code;
-      this.reason = silent ? t('The server does not answer the monitor.') : message;
+      this.reason = silent ? t('The server does not answer Task Manager.') : message;
       if (broken) {
         this.answered();
         this.error = message;

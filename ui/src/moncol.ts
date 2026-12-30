@@ -169,7 +169,7 @@ export class MonitorColumn {
     private own: string,
     private active: () => boolean,
   ) {
-    const pick = h('button', { class: 'mon-col-btn', type: 'button', title: t('Indicators on the monitor'), 'aria-label': t('Indicators on the monitor'), 'data-testid': 'mon-col-pick', onclick: () => this.togglePop() }, icon('settings', 13));
+    const pick = h('button', { class: 'mon-col-btn', type: 'button', title: t('Indicators in the column'), 'aria-label': t('Indicators in the column'), 'data-testid': 'mon-col-pick', onclick: () => this.togglePop() }, icon('settings', 13));
     this.el = h('div', { class: 'mon-colbox', 'data-testid': 'monitor-column' }, h('div', { class: 'mc-head' }, this.sel, pick), this.pop, this.down, this.body);
     this.sel.addEventListener('change', () => void updateSettings({ monitor_col_target: this.sel.value === this.own ? 'auto' : this.sel.value }));
     const away = (e: Event) => {
@@ -310,7 +310,7 @@ export class MonitorColumn {
     };
     const line = (key: string, id: string, text: string, input: HTMLElement | null, cls = '') =>
       h('label', { class: `mc-pick${cls}`, 'data-key': `${this.key}:${id}`, 'data-order': key, 'data-label': text, 'data-testid': `mon-row-${id}`, tabindex: input ? undefined : '0' }, h('span', { class: 'cfg-grip', 'aria-hidden': 'true' }, '⠿'), input, h('span', {}, text));
-    const out: HTMLElement[] = [h('div', { class: 'mc-pop-title', 'data-key': 'title' }, t('Indicators on the monitor')), h('div', { class: 'muted small mc-hint', 'data-key': 'hint' }, t('Drag to reorder (or Alt+↑ / Alt+↓). With Shift the whole video card or all disks move.'))];
+    const out: HTMLElement[] = [h('div', { class: 'mc-pop-title', 'data-key': 'title' }, t('Indicators in the column')), h('div', { class: 'muted small mc-hint', 'data-key': 'hint' }, t('Drag to reorder (or Alt+↑ / Alt+↓). With Shift the whole video card or all disks move.'))];
     const groups = new Set<string>();
     for (const { key, k, g, disk } of rows) {
       const group = COLUMN_GROUPS.group(key);

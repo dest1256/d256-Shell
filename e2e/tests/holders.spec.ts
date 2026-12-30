@@ -71,7 +71,7 @@ test('who uses a folder of a server: the tab, another program, a confirmed end; 
   const pid = (await shell.locator('td').nth(1).textContent()) as string;
   await shell.getByTestId('who-show').click();
   await expect(who).toHaveCount(0);
-  await expect(page.getByTestId('mp-tasks')).toHaveClass(/on/);
+  await expect(page.getByTestId('tk-tab-details')).toHaveClass(/on/);
   await expect(page.getByTestId('tk-grid').locator('.tk-gr.sel')).toContainText(pid, { timeout: 15_000 });
   await page.getByTestId('pane-term').click();
 

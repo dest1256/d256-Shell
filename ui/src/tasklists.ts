@@ -22,7 +22,7 @@ type Op = 'start' | 'stop' | 'restart' | 'auto' | 'manual' | 'disabled';
 /** How often services are asked for while they are on screen. */
 const EVERY = 5000;
 
-const stateName = (s: TaskService['state']) => (s === 'running' ? t('Active') : s === 'stopped' ? t('Stopped') : s === 'failed' ? t('Failed') : '—');
+const stateName = (s: TaskService['state']) => (s === 'running' ? t('Running|service') : s === 'stopped' ? t('Stopped|service') : s === 'failed' ? t('Failed|service') : '—');
 const startName = (s: TaskService['startup']) => (s === 'auto' ? t('Automatic') : s === 'manual' ? t('Manual') : s === 'disabled' ? t('Disabled') : '');
 const sourceName = (s: string) => ({ user: t('Registry (this user)'), machine: t('Registry (all users)'), folder: t('Startup folder'), commonFolder: t('Startup folder (all users)') })[s] ?? s;
 const share = (v: number) => (v < 0.05 ? '' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`);

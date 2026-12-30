@@ -2,7 +2,7 @@
 
 ## 1.11.0 — 2026-12-30
 **Added**
-- **Task manager**, inside the “Monitor” tab of a session: a switch “Monitor | Task Manager” at the top. A local session shows this computer, an SSH session its server. It has a **simple** view (Processes with the groups Applications, Background and System, and Details) and an **advanced** one (Ctrl+E: tree or table, column sets, small graphs), search, colours by load and a menu on a process.
+- **Task manager:** the “Monitor” tab of a session is now “Task Manager”, with a switch “Simple | Advanced”. A local session shows this computer, an SSH session its server. It has a **simple** view (Performance, Processes with the groups Applications, Background and System, and Details) and an **advanced** one (Ctrl+E: tree or table, column sets, small graphs), search, colours by load and a menu on a process.
 - **Actions on processes:** end, end with all it has started, suspend and resume, priority and processor cores; on Linux also a signal and `nice`. Each is confirmed, and the process number is checked against its start time, so a reused number is not touched. A system process, or the `sshd` of the session itself, asks for a tick.
 - On Windows, what the program may not do is asked through the Windows permission prompt, for that one action.
 
@@ -18,7 +18,11 @@
 
 **Changed**
 - The command the task manager runs on a server says in `ps` that it belongs to d256 Shell.
-- The item “Processes” of the “Monitor” view opens the task manager.
+- **The monitor is the “Performance” tab of the task manager**, in both views, with everything it had: graphs, disks, networks, video cards, order of blocks, hiding, names, settings. The graphs under the terminal open it. It is the default; the view and the tab are remembered for each server. While it is looked at, the list of processes is not read. The item “Processes” of its list (Windows) goes to the processes.
+- Names that said “monitor” now say “Task Manager” (the engine and the settings section) or “graph column” (the column beside the terminal).
+- Services show “Running” in words of their own (in Russian they said “Активных”); the tab “Details” and the button “Send” of a signal are translated apart from other words.
+- On “Processes” the free width goes to the name; the status column is narrow.
+- The reading command of the task manager and what it runs are no longer marked as new or ended in the list.
 - On a server the task manager reads the processes with one command that lives only while the manager is on screen. Where no commands can be run, it reads `/proc` over SFTP every 5 seconds and only shows.
 - On Linux with the system OpenSSH, that command goes over the shared connection of the session; no new login is made.
 - On the CPU page of this computer on Windows, the number of threads is shown, and rows without data are hidden.

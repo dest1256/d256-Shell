@@ -235,7 +235,7 @@ test('Settings has tabs; closing the manager tab keeps the SSH tab alive', async
   await page.getByRole('button', { name: 'Settings' }).click();
   await expect(page.getByTestId('settings-dialog')).toBeVisible();
   const tabs = await page.getByTestId('settings-tabs').locator('button').allTextContents();
-  expect(tabs).toEqual(['General', 'Appearance', 'Terminal', 'Files and SFTP', 'Monitor', 'Security', 'About']);
+  expect(tabs).toEqual(['General', 'Appearance', 'Terminal', 'Files and SFTP', 'Task Manager', 'Security', 'About']);
   await expect(page.getByTestId('settings-panel-general')).toBeVisible();
   await expect(page.getByTestId('settings-panel-terminal')).toBeHidden();
   for (const id of ['appearance', 'terminal', 'files', 'monitor', 'security', 'about', 'general']) {

@@ -1,6 +1,6 @@
 # d256 Shell
 
-**A portable SSH client for Windows and Linux** — terminal · SFTP file browser · editor · server monitor
+**A portable SSH client for Windows and Linux** — terminal · SFTP file browser · editor · task manager
 
 ![Windows](https://img.shields.io/badge/Windows-0078D6?logo=windows&logoColor=white)
 ![Linux](https://img.shields.io/badge/Linux-FCC624?logo=linux&logoColor=black)
@@ -76,9 +76,9 @@ In the server form the private key can be pasted or loaded from a file: its text
 
 A tab with **two panes**: this computer (tree of the drives and folders) and the server (tree and list with the owner of every file). **F5** copies to the other pane, **F6** moves, **F7** new folder, **F8** delete, **F2** rename, **F3 / F4** the built-in editor, **F9** the terminal, **Tab** switches the pane; the status log, the folder trees and the function key bar can be hidden. Compare the two folders, filter by name, watch the transfer queue (queued / failed / successful). Deleting on your own computer goes to the recycle bin.
 
-### Monitor of this computer
+### Load of this computer
 
-Local terminals get the same bar as SSH sessions, for your own computer: processor, memory, disks, network and the **video card** (3D and CUDA load, video memory, temperature, power; from the Windows performance counters and, if present, `nvidia-smi`), plus the processor temperature and the busiest processes (for example the `python` of ComfyUI). A column to the right of any terminal, local or SSH, shows the same data next to your work; a click on the bar opens the full “Monitor” tab. The column has a target selector (this computer or any connected server, so you can work on a server and watch your own PC) and ticks for the indicators (for example RAM + CUDA + 3D only); both are remembered. All tabs of one computer or server share one monitor.
+Local terminals get the same bar as SSH sessions, for your own computer: processor, memory, disks, network and the **video card** (3D and CUDA load, video memory, temperature, power; from the Windows performance counters and, if present, `nvidia-smi`), plus the processor temperature and the busiest processes (for example the `python` of ComfyUI). A column to the right of any terminal, local or SSH, shows the same data next to your work; a click on the bar opens “Performance” in the “Task Manager” tab. The column has a target selector (this computer or any connected server, so you can work on a server and watch your own PC) and ticks for the indicators (for example RAM + CUDA + 3D only); both are remembered. All tabs of one computer or server share one monitor.
 
 ![Monitor bar of this computer](docs/screenshots/local-monitor-bar.png)
 
@@ -86,7 +86,7 @@ Local terminals get the same bar as SSH sessions, for your own computer: process
 
 ### Task manager
 
-In the “Monitor” tab of a session, switch “Monitor | Task Manager”: the processes of this computer (local session) or of the server (SSH session). The **simple** view groups them into Applications, Background and System; the **advanced** one (Ctrl+E) has a tree or a table, column sets and graphs. Search, colours by load, and from the menu of a process: end, end the tree, suspend, priority, processor cores, and on Linux signals and `nice`, each with a confirmation and a check that the number still belongs to the same process. No `sudo`; on Windows what needs more rights goes through the UAC prompt, one action at a time.
+The “Task Manager” tab of a session, “Simple | Advanced”: this computer (local session) or the server (SSH session). It opens on **Performance**, the graphs; the view and the tab are remembered for each server. The **simple** view groups them into Applications, Background and System; the **advanced** one (Ctrl+E) has a tree or a table, column sets and graphs. Search, colours by load, and from the menu of a process: end, end the tree, suspend, priority, processor cores, and on Linux signals and `nice`, each with a confirmation and a check that the number still belongs to the same process. No `sudo`; on Windows what needs more rights goes through the UAC prompt, one action at a time.
 
 In the advanced view a panel under the list, and a window of its own on a double click, show everything of one process: general facts, graphs, threads, modules, open files, connections, memory, environment variables (secrets hidden until asked for) and permissions. The **Network** and **Disk** tabs show who listens or is connected and who reads and writes, and two buttons answer “Who uses a port” and “Who holds a file”.
 
@@ -108,13 +108,13 @@ Right-click a file or folder in the file panel or the SFTP manager, or press the
 
 English, Русский, Español, Deutsch, Français, Português (Brasil), 简体中文 and 日本語. The default follows the system language; change it in Settings → Language.
 
-### Server monitor
+### Server load
 
-A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus a detailed tab with charts, per-core and per-disk load. Data is read from `/proc` and `/sys` over SFTP, without commands on the server, with one exception: the figures of an **NVIDIA video card** come from one `nvidia-smi` per connection, which runs only while they are on screen (the monitor tab, or a column or bar you added the card to; in the bar it is off by default). AMD and Intel cards are read from `/sys`. What the disks have read and written since the connection is counted too (for this computer: since the program started), with the average speed and a “Reset to zero”; partitions, LVM and RAID are not counted twice. The graphs show the last minute. A missed reading leaves the last figures on screen, dimmed; when the server stays silent or the connection breaks, the program says so instead of showing old figures.
+A status bar under the terminal (CPU, RAM, swap, load average, network, uptime and sparklines) plus “Performance” in the task manager, with charts, per-core and per-disk load. Data is read from `/proc` and `/sys` over SFTP, without commands on the server, with one exception: the figures of an **NVIDIA video card** come from one `nvidia-smi` per connection, which runs only while they are on screen (“Performance”, or a column or bar you added the card to; in the bar it is off by default). AMD and Intel cards are read from `/sys`. What the disks have read and written since the connection is counted too (for this computer: since the program started), with the average speed and a “Reset to zero”; partitions, LVM and RAID are not counted twice. The graphs show the last minute. A missed reading leaves the last figures on screen, dimmed; when the server stays silent or the connection breaks, the program says so instead of showing old figures.
 
 A **Networks** page lists every network of the machine with its state, addresses and speed; virtual and Docker networks are kept off the side list by default, and you can group, hide and rename them. The total speed counts each byte once. The same page works for this computer.
 
-![Server monitor](docs/screenshots/monitor.png)
+![Performance of a server](docs/screenshots/monitor.png)
 
 ## Security
 

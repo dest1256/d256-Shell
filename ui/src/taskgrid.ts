@@ -72,6 +72,8 @@ export class Grid<T> {
   rank = new Map<string, number>();
   /** The row at the top stays at the top when rows come and go above it. */
   anchored = false;
+  /** The column that takes the free width instead of the description or the last word column. */
+  fillColumn = '';
 
   private widths: Record<string, number>;
 
@@ -149,7 +151,7 @@ export class Grid<T> {
     const narrow = this.el.clientWidth > 0 && this.el.clientWidth < 760;
     const free = (c: Col<T>) => this.widths[c.id] === undefined;
     const text = this.cols.filter((c) => !c.num);
-    const fill = text.find((c) => c.id === 'desc' && free(c)) ?? text.reverse().find(free);
+    const fill = this.fillColumn ? text.find((c) => c.id === this.fillColumn && free(c)) : (text.find((c) => c.id === 'desc' && free(c)) ?? text.reverse().find(free));
     const width = (c: Col<T>) => this.widths[c.id] ?? (narrow && c.id === 'name' ? Math.min(c.w, 190) : c.w);
     this.el.style.setProperty('--cols', this.cols.map((c) => (c === fill ? `minmax(${width(c)}px,1fr)` : `${width(c)}px`)).join(' '));
     this.el.style.setProperty('--min', `${this.cols.reduce((a, c) => a + width(c), 0)}px`);

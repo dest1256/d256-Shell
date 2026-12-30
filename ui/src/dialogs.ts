@@ -375,7 +375,7 @@ export async function settingsDialog(): Promise<void> {
   /** The settings are grouped in tabs; every field stays in the form (all of them are saved together). */
   const panels = new Map<string, HTMLElement>();
   const buttons = new Map<string, HTMLElement>();
-  const names: [string, string][] = [['general', t('General')], ['appearance', t('Appearance')], ['terminal', t('Terminal')], ['files', t('Files and SFTP')], ['monitor', t('Monitor')], ['security', t('Security')], ['about', t('About')]];
+  const names: [string, string][] = [['general', t('General')], ['appearance', t('Appearance')], ['terminal', t('Terminal')], ['files', t('Files and SFTP')], ['monitor', t('Task Manager')], ['security', t('Security')], ['about', t('About')]];
   const show = (id: string) => {
     for (const [k, p] of panels) p.classList.toggle('on', k === id);
     for (const [k, b] of buttons) b.classList.toggle('on', k === id);
@@ -555,13 +555,13 @@ export async function settingsDialog(): Promise<void> {
         field(t('Terminal engine'), engine),
         h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
         field(t('Files engine'), sftpEngine),
-        field(t('Monitor engine'), monEngine),
+        field(t('Task Manager engine'), monEngine),
         h('p', { class: 'muted small' }, info.login_sharing === false
-          ? t('Files and monitor: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for the monitor, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')
-          : t('Files and monitor: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for the monitor, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
+          ? t('Files and Task Manager: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for Task Manager, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')
+          : t('Files and Task Manager: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for Task Manager, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
         ...(info.login_sharing === false ? [] : [
           h('label', { class: 'check' }, muxOn, ' ' + t('One login for the system ssh of a session')),
-          h('p', { class: 'muted small' }, t('Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
+          h('p', { class: 'muted small' }, t('Linux and macOS: the files and Task Manager of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
         ]),
         field(t('Additional OpenSSH arguments (for all servers)'), sshArgs),
         sshArgsErr,

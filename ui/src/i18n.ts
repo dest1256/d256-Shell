@@ -59,8 +59,10 @@ export function applyLanguage(pref: string): boolean {
   return resolveLanguage(pref) !== lang;
 }
 
+/** A key may end with "|where" when one English word needs different translations ("Running|service"): the ending is
+ * never shown. */
 export function t(key: string, ...args: (string | number | undefined | null)[]): string {
-  const s = catalog[key] ?? key;
+  const s = catalog[key] ?? key.replace(/\|[a-z]+$/, '');
   return args.length ? s.replace(/\{(\d+)\}/g, (m, i) => (+i >= args.length ? m : String(args[+i] ?? ""))) : s;
 }
 

@@ -61,7 +61,7 @@ test('a server can choose its own engine in its Settings tab; Automatic uses the
   await waitFor(page, /\$ $/m);
   await expect(page.getByTestId('tab-badge-s1')).toHaveText('OpenSSH');
   // Automatic for the files and the monitor: the system OpenSSH too (8.4+), no login of the built-in client at all
-  await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /Files: OpenSSH · Monitor: OpenSSH/);
+  await expect(page.getByTestId('tab-badge-s1')).toHaveAttribute('title', /Files: OpenSSH · Task Manager: OpenSSH/);
   await expect(page.getByTestId('explorer-row').first()).toBeVisible({ timeout: 30_000 });
 
   // the server overrides it

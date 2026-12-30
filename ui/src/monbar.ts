@@ -147,11 +147,11 @@ export class MonitorBar {
     onColumn?: () => void,
   ) {
     const column = onColumn
-      ? h('button', { class: 'mon-col-btn', type: 'button', title: t('Monitor column on the right'), 'aria-label': t('Monitor column on the right'), 'data-testid': 'mon-col-toggle', onclick: (e) => (e.stopPropagation(), onColumn()) }, icon('sidebar', 13))
+      ? h('button', { class: 'mon-col-btn', type: 'button', title: t('Graph column on the right'), 'aria-label': t('Graph column on the right'), 'data-testid': 'mon-col-toggle', onclick: (e) => (e.stopPropagation(), onColumn()) }, icon('sidebar', 13))
       : null;
     this.el = h(
       'div',
-      { class: 'mon-bar', role: 'button', tabindex: '0', title: t('Click to open the detailed monitor'), 'data-testid': 'monitor-bar', onclick: onOpen, onkeydown: (e) => (e.target === this.el && (e as KeyboardEvent).key === 'Enter' ? onOpen() : undefined) },
+      { class: 'mon-bar', role: 'button', tabindex: '0', title: t('Click to open Performance in Task Manager'), 'data-testid': 'monitor-bar', onclick: onOpen, onkeydown: (e) => (e.target === this.el && (e as KeyboardEvent).key === 'Enter' ? onOpen() : undefined) },
       this.nums,
       this.more,
       this.gear,

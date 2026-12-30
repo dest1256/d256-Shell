@@ -2,7 +2,7 @@ import { test, expect, Page } from '@playwright/test';
 import { Bridge, startBridge } from '../fixtures';
 import { acceptHostKey, addServer, connectFirst, createVault, PASS } from '../helpers';
 
-// The task manager inside the "Monitor" tab, against a real test server.
+// The "Task Manager" tab of a session, against a real test server.
 
 let bridge: Bridge;
 test.afterEach(async () => bridge?.stop());
@@ -25,9 +25,11 @@ const termText = (page: Page) =>
 
 async function openManager(page: Page) {
   await page.getByTestId('monitor-bar').click({ position: { x: 20, y: 5 } });
-  await expect(page.getByTestId('mp-monitor')).toHaveClass(/on/);
-  await page.getByTestId('mp-tasks').click();
+  await expect(perfTab(page)).toHaveClass(/on/);
+  await page.getByTestId('tk-tab-processes').or(page.getByTestId('tk-atab-proc')).click();
 }
+/** The tab "Performance" of the view on screen. */
+const perfTab = (page: Page) => page.getByTestId('tk-tab-perf').or(page.getByTestId('tk-atab-perf'));
 
 const rows = (page: Page) => page.getByTestId('tk-grid').locator('.tk-gr:not(.group)');
 const row = (page: Page, text: string) => rows(page).filter({ hasText: text });
@@ -59,14 +61,15 @@ test('processes of a server: search, views, a confirmed end, a second consent fo
   await page.getByTestId('tk-m-secret').click();
   await expect(secret).toContainText('hunter2');
 
-  // the search and the selected process stay over a switch to the monitor and to the advanced view
+  // the search and the selected process stay over a switch to "Performance" and to the advanced view
   await page.getByTestId('tk-search').fill('sleep');
   const sleep = row(page, 'sleep 7780');
   await sleep.click();
   await expect(sleep).toHaveClass(/sel/);
-  await page.getByTestId('mp-monitor').click();
-  await expect(page.getByTestId('tasks')).toBeHidden();
-  await page.getByTestId('mp-tasks').click();
+  await page.getByTestId('tk-tab-perf').click();
+  await expect(page.getByTestId('tk-grid')).toBeHidden();
+  await expect(page.getByTestId('monitor')).toBeVisible();
+  await page.getByTestId('tk-tab-details').click();
   await expect(sleep).toHaveClass(/sel/);
   await page.keyboard.press('Control+e');
   await expect(page.getByTestId('mp-advanced')).toHaveClass(/on/);
@@ -109,16 +112,93 @@ test('processes of a server: search, views, a confirmed end, a second consent fo
   await page.getByTestId('tk-confirm-cancel').click();
   await page.screenshot({ path: 'screenshots/150-tasks-advanced.png' });
 
-  // the tab closed and opened again: the manager, advanced, as it was left
+  // the tab closed and opened again by the graphs: the view as it was left, on "Performance"
   await page.getByTestId('pane-close-monitor').click();
   await page.getByTestId('monitor-bar').click({ position: { x: 20, y: 5 } });
-  await expect(page.getByTestId('mp-tasks')).toHaveClass(/on/);
   await expect(page.getByTestId('mp-advanced')).toHaveClass(/on/);
-  await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
-  await page.getByTestId('mp-simple').click();
-  await page.getByTestId('tk-tab-perf').click();
+  await expect(page.getByTestId('tk-atab-perf')).toHaveClass(/on/);
   await expect(page.getByTestId('monitor')).toBeVisible();
-  await expect(page.getByTestId('mp-monitor')).toHaveClass(/on/);
+  await page.getByTestId('tk-atab-proc').click();
+  await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
+});
+
+/** The stored view of the only server: "view:tab of the simple view:tab of the advanced one". */
+const stored = (page: Page) =>
+  page.evaluate(() => {
+    const k = Object.keys(localStorage).find((x) => x.startsWith('d256shell.taskview:'));
+    return k ? localStorage.getItem(k) : null;
+  });
+/** Forget the view of the server and leave a choice of 1.10 in its place. */
+const leaveOldChoice = (page: Page, value: string) =>
+  page.evaluate((v) => {
+    const k = Object.keys(localStorage).find((x) => x.startsWith('d256shell.taskview:'))!;
+    localStorage.removeItem(k);
+    localStorage.setItem(k.replace('.taskview:', '.monview:'), v);
+  }, value);
+
+test('"Performance" is what opens: by default, by the graphs under the terminal, from a choice of 1.10; no processes are read behind it', async ({ page }) => {
+  let samples = 0;
+  page.on('request', (r) => (r.url().endsWith('/rpc') && r.postData()?.includes('"tasks_sample"') ? samples++ : 0));
+  await connect(page, 'sshd-password');
+  const bar = page.getByTestId('monitor-bar');
+  await bar.click({ position: { x: 20, y: 5 } });
+  // a new server: the simple view, "Performance", the tabs in place and the graphs drawn
+  await expect(page.getByTestId('pane-monitor')).toContainText('Task Manager');
+  await expect(page.getByTestId('mp-simple')).toHaveClass(/on/);
+  await expect(page.getByTestId('tk-tab-perf')).toHaveClass(/on/);
+  await expect(page.getByTestId('tk-tab-processes')).toBeVisible();
+  await expect(page.getByTestId('monitor').getByTestId('md-side')).toContainText('CPU', { timeout: 15_000 });
+  expect(await stored(page)).toBe('simple:perf:perf');
+  await page.waitForTimeout(2500);
+  expect(samples).toBe(0);
+
+  // the advanced view keeps "Performance" and its tabs
+  await page.getByTestId('mp-advanced').click();
+  await expect(page.getByTestId('tk-atab-perf')).toHaveClass(/on/);
+  await expect(page.getByTestId('tk-atab-net')).toBeVisible();
+  await expect(page.getByTestId('monitor')).toBeVisible();
+  expect(samples).toBe(0);
+
+  // the processes are read once they are looked at, and no longer behind "Performance"
+  await page.getByTestId('tk-atab-proc').click();
+  await expect(rows(page).first()).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('tk-atab-perf').click();
+  await page.waitForTimeout(1000);
+  const before = samples;
+  await page.waitForTimeout(2500);
+  expect(samples).toBe(before);
+
+  // the graphs under the terminal open "Performance" again, by the mouse and by Enter, whatever was looked at
+  await page.getByTestId('tk-atab-svc').click();
+  await page.getByTestId('pane-term').click();
+  await bar.click({ position: { x: 20, y: 5 } });
+  await expect(page.getByTestId('tk-atab-perf')).toHaveClass(/on/);
+  await page.getByTestId('tk-atab-proc').click();
+  await page.getByTestId('pane-term').click();
+  await bar.press('Enter');
+  await expect(page.getByTestId('tk-atab-perf')).toHaveClass(/on/);
+
+  // a choice of 1.10: its view is kept; "Monitor" is "Performance", the task manager keeps its tab
+  for (const [old, mode, kept] of [['monitor:advanced', 'advanced', 'advanced:perf:perf'], ['tasks:advanced', 'advanced', 'advanced:processes:perf'], ['monitor:simple', 'simple', 'simple:perf:perf']]) {
+    await page.getByTestId('pane-close-monitor').click();
+    await leaveOldChoice(page, old);
+    await bar.click({ position: { x: 20, y: 5 } });
+    await expect(page.getByTestId(`mp-${mode}`)).toHaveClass(/on/);
+    await expect(page.getByTestId('monitor')).toBeVisible();
+    expect(await stored(page)).toBe(kept);
+  }
+});
+
+test('"Performance" of this computer and of a server without commands shows its graphs', async ({ page }) => {
+  await connect(page, 'sshd-sftponly');
+  await page.getByTestId('monitor-bar').click({ position: { x: 20, y: 5 } });
+  await expect(page.getByTestId('tk-tab-perf')).toHaveClass(/on/);
+  await expect(page.getByTestId('monitor').getByTestId('md-side')).toContainText('Memory', { timeout: 15_000 });
+  await page.getByTestId('rail-terminals').click();
+  await page.getByTestId('profile-item').first().dblclick();
+  await page.getByTestId('monitor-bar').filter({ visible: true }).click({ position: { x: 20, y: 5 } });
+  await expect(page.getByTestId('tk-tab-perf').filter({ visible: true })).toHaveClass(/on/);
+  await expect(page.getByTestId('md-side').filter({ visible: true })).toContainText('CPU', { timeout: 15_000 });
 });
 
 test('a server that runs no commands: the list is only looked at', async ({ page }) => {
@@ -356,7 +436,7 @@ test('the widths of the columns: Name by default, the room left, a dragged width
     expect(last.x + last.width).toBeGreaterThan(box.x + box.width - 25);
   };
   const views: [string, string, string | null][] = [
-    ['tk-tab-processes', 'tk-grid', 'state'],
+    ['tk-tab-processes', 'tk-grid', 'name'],
     ['tk-tab-details', 'tk-grid', 'cmd'],
     ['tk-tab-users', 'tk-users', 'name'],
     ['tk-tab-svc', 'tk-svc', 'desc'],
@@ -379,6 +459,11 @@ test('the widths of the columns: Name by default, the room left, a dragged width
       if (name && fill !== 'name') expect(await width(grid, 'name'), tab).toBeGreaterThanOrEqual(255);
       if (name && fill && fill !== 'name') expect(await width(grid, 'name'), tab).toBeLessThanOrEqual(265);
       if (fill) await filled(grid);
+      // "Processes": the room goes to the name, the status stays narrow
+      if (tab === 'tk-tab-processes') {
+        expect(await width(grid, 'name')).toBeGreaterThan(600);
+        expect(await width(grid, 'state')).toBeLessThanOrEqual(100);
+      }
     }
   }
 

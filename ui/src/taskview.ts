@@ -19,8 +19,10 @@ import { Col, Grid, GridRow } from './taskgrid';
 export type Mode = 'simple' | 'advanced';
 
 export interface TaskViewOptions {
-  /** The simple view's "Performance" is the monitor itself. */
-  performance: () => void;
+  /** The page "Performance": the graphs of the server or of this computer. */
+  performance: HTMLElement;
+  /** Whose tasks these are: the view and the tab looked at are remembered for each. */
+  place: string;
   /** Show a folder in the file panel of the session. */
   openFolder?: (dir: string) => void;
 }
@@ -41,11 +43,11 @@ interface Saved {
   set: string;
   cols: string[];
   sort: Record<string, [string, number]>;
-  tab: 'processes' | 'details' | 'start' | 'users' | 'svc';
+  tab: 'perf' | 'processes' | 'details' | 'start' | 'users' | 'svc';
   /** "Fewer details": only the applications. */
   less: boolean;
   /** The advanced view: its tab, and the panel under the list of processes. */
-  atab: 'proc' | 'svc' | 'net' | 'disk';
+  atab: 'perf' | 'proc' | 'svc' | 'net' | 'disk';
   lower: boolean;
   lowerH: number;
   page: Page;
@@ -59,6 +61,21 @@ function load(): Saved {
   } catch {
     return d;
   }
+}
+
+/** The view and the tabs last looked at for this server. A new one starts with "Simple" and "Performance"; a choice of
+ * 1.10 ("view:mode", where the view was the monitor or the task manager) is carried over: the monitor is now
+ * "Performance", the task manager keeps its tab. */
+function placed(place: string, saved: Saved): { mode: Mode; tab: Saved['tab']; atab: Saved['atab'] } {
+  const mode = (v: string | undefined): Mode => (v === 'advanced' ? 'advanced' : 'simple');
+  const own = pref.get(`taskview:${place}`);
+  if (own) {
+    const [m, tab, atab] = own.split(':');
+    return { mode: mode(m), tab: (tab || 'perf') as Saved['tab'], atab: (atab || 'perf') as Saved['atab'] };
+  }
+  const [view, m] = (pref.get(`monview:${place}`) ?? '').split(':');
+  if (view !== 'tasks') return { mode: mode(m), tab: 'perf', atab: 'perf' };
+  return { mode: mode(m), tab: saved.tab === 'perf' ? 'processes' : saved.tab, atab: saved.atab === 'perf' ? 'proc' : saved.atab };
 }
 
 const pct = (v: number) => `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`;
@@ -93,7 +110,7 @@ function allowed(text: string, windows: boolean): Set<number> {
 export class TaskView {
   readonly el = h('div', { class: 'tk', 'data-testid': 'tasks' });
   private saved = load();
-  private mode: Mode = 'simple';
+  mode: Mode = 'simple';
   private q = '';
   private sel = '';
   /** Applications opened in the simple view. */
@@ -121,6 +138,9 @@ export class TaskView {
   private bar = h('div', { class: 'tk-bar' });
   private banner = h('div', { class: 'tk-banner', 'data-testid': 'tk-banner' });
   private sub = h('div', { class: 'tk-sub' });
+  private page = h('div', { class: 'tk-page' });
+  private perfBox = h('div', { class: 'tk-perf' });
+  private tabShape = '';
   private body = h('div', { class: 'tk-body' });
   private foot = h('div', { class: 'tk-foot' });
   private redraw: () => void = () => undefined;
@@ -142,7 +162,13 @@ export class TaskView {
       this.src.monitor.restart();
       this.render();
     });
-    this.el.append(this.bar, this.banner, this.sub, this.body, this.foot);
+    const { mode, tab, atab } = placed(o.place, this.saved);
+    this.mode = mode;
+    Object.assign(this.saved, { tab, atab });
+    this.page.append(this.bar, this.banner, this.body, this.foot);
+    this.perfBox.append(o.performance);
+    // the tabs stay where they are; under them is one page or the other, the hidden one keeps its scrolling
+    this.el.append(this.sub, h('div', { class: 'tk-stage' }, this.page, this.perfBox));
     this.el.addEventListener('keydown', (e) => this.keys(e));
     this.off = [src.subscribe(() => this.schedule()), src.monitor.subscribe(() => this.schedule())];
   }
@@ -154,10 +180,40 @@ export class TaskView {
     this.windows = [];
   }
 
+  /** "Performance" is on screen. */
+  private get perf(): boolean {
+    return (this.mode === 'simple' ? this.saved.tab : this.saved.atab) === 'perf';
+  }
+
+  /** The list of processes is wanted: on screen, or behind a window of properties. "Performance" does without it. */
+  listing(): boolean {
+    return this.el.offsetParent !== null && (!this.perf || this.windows.length > 0);
+  }
+
+  /** "Performance", or the list of processes. */
+  go(where: 'perf' | 'list'): void {
+    if (this.mode === 'simple') this.saved.tab = where === 'perf' ? 'perf' : 'processes';
+    else this.saved.atab = where === 'perf' ? 'perf' : 'proc';
+    this.switched();
+  }
+
+  /** A switch between the views keeps "Performance" if that is what was looked at. */
   setMode(mode: Mode): void {
-    if (mode !== this.mode) this.reveal = true;
+    if (mode === this.mode) return;
+    const from = this.perf;
     this.mode = mode;
+    if (from || this.perf) this.go(from ? 'perf' : 'list');
+    else this.switched();
+  }
+
+  private switched(): void {
+    this.asked = 0;
+    this.reveal = true;
+    this.save();
     this.render();
+    if (this.perf) {
+      if (this.el.offsetParent) this.src.monitor.restart();
+    } else this.src.start();
   }
 
   schedule(): void {
@@ -170,6 +226,7 @@ export class TaskView {
 
   private save(): void {
     pref.set('tasks', JSON.stringify(this.saved));
+    pref.set(`taskview:${this.o.place}`, `${this.mode}:${this.saved.tab}:${this.saved.atab}`);
   }
 
   private proc(k = this.sel): Proc | undefined {
@@ -297,8 +354,10 @@ export class TaskView {
   }
 
   private cls(p: Proc, tint: boolean): string {
-    if (p.dead) return 'dead';
-    if (p.fresh) return 'new';
+    // the reading command and what it runs come and go every second: listed, but not marked as new or gone
+    const own = p.kind === 'd256';
+    if (p.dead && !own) return 'dead';
+    if (p.fresh && !own) return 'new';
     if (!tint) return '';
     return (p.gpu ?? 0) >= 0.5 || p.vram ? 'k-gpu' : p.kind ? `k-${p.kind}` : '';
   }
@@ -315,11 +374,11 @@ export class TaskView {
   show(pid: number, start: string): void {
     this.wanted = `${pid}:${start}`;
     this.q = this.search.value = '';
-    this.saved.atab = 'proc';
     // the list by number holds every process
     if (this.mode === 'simple') this.saved.tab = 'details';
+    else this.saved.atab = 'proc';
     this.saved.less = false;
-    this.render();
+    this.switched();
   }
 
   render(): void {
@@ -329,6 +388,15 @@ export class TaskView {
       this.reveal = true;
     }
     const windows = this.win();
+    const perf = this.perf;
+    this.tabs();
+    this.page.classList.toggle('off', perf);
+    this.perfBox.classList.toggle('off', !perf);
+    // behind "Performance" the list is left as it was
+    if (perf) {
+      for (const w of this.windows) w.detail.show(w.key, this.proc(w.key));
+      return;
+    }
     const shape = `${this.mode} ${this.saved.tab} ${this.saved.atab} ${this.saved.lower} ${this.saved.tree} ${this.saved.less} ${this.src.ready} ${windows}`;
     if (shape !== this.shape) this.build(shape);
     this.pause.classList.toggle('on', this.src.monitor.paused);
@@ -347,9 +415,8 @@ export class TaskView {
     this.shape = shape;
     this.grid = null;
     this.panel = null;
-    for (const part of [this.bar, this.sub, this.body, this.foot]) clear(part);
+    for (const part of [this.bar, this.body, this.foot]) clear(part);
     this.foot.hidden = true;
-    this.sub.hidden = true;
     this.redraw = () => undefined;
     this.bar.append(this.search, h('span', { class: 'tk-grow' }), this.pause, this.rate());
     if (!this.src.ready) {
@@ -370,10 +437,28 @@ export class TaskView {
     return sel;
   }
 
-  private tabs(): HTMLElement {
-    const tab = (id: Saved['tab'] | 'perf', label: string) =>
-      h('button', { type: 'button', class: id === this.saved.tab ? 'on' : '', 'data-testid': `tk-tab-${id}`, onclick: () => (id === 'perf' ? this.o.performance() : ((this.saved.tab = id), this.save(), (this.reveal = true), this.render())) }, label);
-    return h('div', { class: 'tk-tabs' }, tab('processes', t('Processes')), tab('perf', t('Performance')), tab('start', t('Startup')), tab('users', t('Users')), tab('details', t('Details')), tab('svc', t('Services')));
+  /** The tabs of the view on screen. "Fewer details" has none, unless "Performance" is looked at. */
+  private tabs(): void {
+    const simple = this.mode === 'simple';
+    const on: string = simple ? this.saved.tab : this.saved.atab;
+    const none = simple && this.saved.less && on !== 'perf';
+    const shape = `${this.mode} ${on} ${none} ${this.win()}`;
+    if (shape === this.tabShape) return;
+    this.tabShape = shape;
+    this.sub.hidden = none;
+    // no tabs: none in the page either
+    if (none) return this.sub.replaceChildren();
+    const list: [string, string][] = simple
+      ? [['processes', t('Processes')], ['perf', t('Performance')], ['start', t('Startup')], ['users', t('Users')], ['details', t('Details|tab')], ['svc', t('Services')]]
+      : [['proc', t('Processes')], ['perf', t('Performance')], ['svc', t('Services')], ['net', t('Network')], ['disk', this.win() ? t('I/O') : t('Disk')]];
+    const open = (id: string) => {
+      if (simple) this.saved.tab = id as Saved['tab'];
+      else this.saved.atab = id as Saved['atab'];
+      this.switched();
+      // the buttons are made again: the keys of the tab go on working
+      this.sub.querySelector<HTMLElement>('.on')?.focus({ preventScroll: true });
+    };
+    this.sub.replaceChildren(h('div', { class: 'tk-tabs' }, ...list.map(([id, label]) => h('button', { type: 'button', class: id === on ? 'on' : '', 'data-testid': `tk-${simple ? '' : 'a'}tab-${id}`, onclick: () => open(id) }, label))));
   }
 
   /** The number of processes and the button that ends the selected one. */
@@ -420,8 +505,6 @@ export class TaskView {
 
   private buildSimple(): () => void {
     if (this.saved.less) return this.buildLess();
-    this.sub.append(this.tabs());
-    this.sub.hidden = false;
     if (this.saved.tab === 'start' || this.saved.tab === 'users' || this.saved.tab === 'svc') {
       this.lists.fresh();
       return this.saved.tab === 'svc' ? this.lists.services(this.body, this.foot) : this.saved.tab === 'users' ? this.lists.users(this.body, this.foot) : this.lists.startup(this.body, this.foot);
@@ -445,6 +528,8 @@ export class TaskView {
       table,
     );
     grid.anchored = details;
+    // "Processes": the name takes the free width, the status stays narrow
+    if (!details) grid.fillColumn = 'name';
     this.grid = grid;
     this.body.append(grid.el);
     const foot = this.footer();
@@ -484,6 +569,7 @@ export class TaskView {
     const sum = (f: (p: Proc) => number) => all.reduce((a, p) => a + f(p), 0);
     const cols = this.columns(['name', 'state', 'cpu', 'mem', 'io', 'gpu']).map((c) => {
       if (c.id === 'name') c.w = Math.min(c.w, 260);
+      if (c.id === 'state') c.w = Math.min(c.w, 96);
       if (c.id === 'cpu') Object.assign(c, { total: pct(last?.cpu ?? sum((p) => p.cpu ?? 0)), heat: (p: Proc) => (p.cpu ?? 0) / 12 });
       if (c.id === 'mem') Object.assign(c, { total: last?.mem != null ? pct(last.mem) : '', heat: (p: Proc) => (p.mem / ram) * 14 });
       if (c.id === 'io') Object.assign(c, { total: last ? fmtRate(last.dr + last.dw) : '', heat: (p: Proc) => ((p.r ?? 0) + (p.w ?? 0)) / 4e6 });
@@ -538,10 +624,6 @@ export class TaskView {
   }
 
   private buildAdvanced(): () => void {
-    const tab = (id: Saved['atab'], label: string) =>
-      h('button', { type: 'button', class: id === this.saved.atab ? 'on' : '', 'data-testid': `tk-atab-${id}`, onclick: () => ((this.saved.atab = id), this.save(), (this.asked = 0), this.render()) }, label);
-    this.sub.append(h('div', { class: 'tk-tabs' }, tab('proc', t('Processes')), tab('svc', t('Services')), tab('net', t('Network')), tab('disk', this.win() ? t('I/O') : t('Disk'))));
-    this.sub.hidden = false;
     const find = [this.button('tk-whofile', t('Who holds a file'), () => void this.whoHolds()), this.button('tk-port', t('Who uses a port'), () => this.portDialog())];
     this.asked = 0;
     if (this.saved.atab !== 'proc') {
@@ -1070,6 +1152,7 @@ export class TaskView {
   // ---------------------------------------------------------------- actions
 
   private keys(e: KeyboardEvent): void {
+    if (this.perf) return;
     const field = (e.target as Element).closest('input,select');
     if (e.ctrlKey && e.key.toLowerCase() === 'f') {
       e.preventDefault();
@@ -1105,7 +1188,7 @@ export class TaskView {
 
   private signal(p: Proc, name: string): void {
     if (name === 'CONT') return void this.perform('signal', name, [p]);
-    void this.ask(t('Send SIG{0} to “{1}”?', name, short(p)), '', t('Send'), [p]).then((ok) => (ok ? this.perform('signal', name, [p]) : undefined));
+    void this.ask(t('Send SIG{0} to “{1}”?', name, short(p)), '', t('Send|signal'), [p]).then((ok) => (ok ? this.perform('signal', name, [p]) : undefined));
   }
 
   /** At once for an ordinary process; a system one asks first. */

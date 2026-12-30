@@ -419,10 +419,15 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const watch = monitors.watch(LOCAL_TARGET, () => activeId === id, () => (panes.active === 'monitor' ? null : barParts()));
     const mon = watch.src;
     const mcol = monitorColumn(LOCAL_TARGET, () => activeId === id);
-    const bar = new MonitorBar(mon, () => void openMonitor(), undefined, () => mcol.toggle());
+    const bar = new MonitorBar(mon, () => void openPerformance(), undefined, () => mcol.toggle());
     bar.setVisible(getSettings().monitor_enabled);
     const offSettings = onSettings((st) => bar.setVisible(st.monitor_enabled));
-    async function openMonitor(): Promise<void> {
+    /** The graphs: "Performance" of the task manager. */
+    async function openPerformance(): Promise<void> {
+      await openManager();
+      monitorPane?.performance();
+    }
+    async function openManager(): Promise<void> {
       if (panes.has('monitor')) return panes.activate('monitor');
       const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
@@ -433,7 +438,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
           void explorer.load(dir);
         },
       }));
-      panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
+      panes.add({ id: 'monitor', title: t('Task Manager'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
     panes.add({ id: 'term', title: t('Terminal'), view: h('div', { class: 'session-term' }, h('div', { class: 'term-col' }, term.el, bar.el)), closable: false, onShow: () => term.show() });
     tab.view.append(exWrap, split, panes.el, mcol.split, mcol.el);
@@ -451,7 +456,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.duplicate = () => localTerminal(title, key, local, testid, runKey);
     let monitorPane: MonitorPane | null = null;
     tab.terminals = () => [term.id];
-    tab.showProcess = (pid, start) => void openMonitor().then(() => monitorPane?.reveal(pid, start));
+    tab.showProcess = (pid, start) => void openManager().then(() => monitorPane?.reveal(pid, start));
     // a script that is running is written down (a finished one and a plain shell are not)
     if (local.script) tab.saved = () => (tab.state === 'off' ? null : { kind: 'run', id: local.script as string, title: tab.title });
     addLocalTab(tab);
@@ -625,7 +630,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       onReconnect: () => reconnect(),
     });
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
-    if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Monitor')}: ${engineName(info.monitor_engine ?? 'builtin')}` + (info.engine_notes?.length ? ' — ' + info.engine_notes.map((n) => t(n)).join(' ') : '');
+    if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Task Manager')}: ${engineName(info.monitor_engine ?? 'builtin')}` + (info.engine_notes?.length ? ' — ' + info.engine_notes.map((n) => t(n)).join(' ') : '');
     const over = await overridesFor(s.serverId);
     let restarted = (): void => undefined; // set below, with the monitor it concerns
     const terminal = new TerminalView(info.session_id, s.serverId, {
@@ -659,7 +664,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       mon.setIntervalOverride(o.monitor_interval_ms);
     });
     const mcol = monitorColumn(target, () => activeId === id);
-    const bar = new MonitorBar(mon, () => void openMonitor(), info.sftp_error ? t('Monitoring is unavailable: the server has no SFTP') : undefined, () => mcol.toggle());
+    const bar = new MonitorBar(mon, () => void openPerformance(), info.sftp_error ? t('Monitoring is unavailable: the server has no SFTP') : undefined, () => mcol.toggle());
     bar.setVisible(getSettings().monitor_enabled);
     const offSettings = onSettings((st) => bar.setVisible(st.monitor_enabled));
     tab.onShow = () => panes.activate(panes.active || 'term');
@@ -685,7 +690,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const copyTerms = new Set<TerminalView>();
     let monitorPane: MonitorPane | null = null;
     tab.terminals = () => [terminal.id, ...[...copyTerms].map((c) => c.id)];
-    tab.showProcess = (pid, start) => void openMonitor().then(() => monitorPane?.reveal(pid, start));
+    tab.showProcess = (pid, start) => void openManager().then(() => monitorPane?.reveal(pid, start));
     let source: TerminalView = terminal; // the terminal that was focused last: that one is duplicated
     terminal.el.addEventListener('focusin', () => (source = terminal));
     function setSide(on: boolean): void {
@@ -789,7 +794,12 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       return true;
     }
 
-    async function openMonitor(): Promise<void> {
+    /** The graphs: "Performance" of the task manager. */
+    async function openPerformance(): Promise<void> {
+      await openManager();
+      monitorPane?.performance();
+    }
+    async function openManager(): Promise<void> {
       if (panes.has('monitor')) return panes.activate('monitor');
       const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
@@ -800,7 +810,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
           void explorer.load(dir);
         },
       }));
-      panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
+      panes.add({ id: 'monitor', title: t('Task Manager'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
 
     // ---- built-in editor: one pane per open file next to the terminal

@@ -360,6 +360,12 @@ Author: dest1256.
 - Test servers have neither systemd nor procd: the integration tests put a `systemctl`, a `ubus` and a tree of their own in front.
 - A temporary Windows service needs administrator rights: the test for it is `#[ignore]` and run by hand.
 
+## 1.11.0: the monitor is a tab of the task manager
+
+- `monpane.ts` holds only “Simple | Advanced”; `taskview.ts` owns the tabs, with `MonitorDetail` as the page “Performance” (hidden by visibility, so its graphs and scrolling stay). `TaskSource` asks for nothing while it is looked at.
+- The view and tabs are kept per server in `taskview:<target>`; the choice of 1.10 (`monview:<target>`) is read once, when there is no new one. The graphs under the terminal always open “Performance” (asked so), so the remembered tab is not what they open.
+- The pane keeps the id `monitor` (test ids, `panes.active`).
+
 ## 1.11.0: what of the demo is not done (accepted, left as it is)
 
 - Simple view, Processes: no “Network” column (no system tells the traffic of a process without administrator rights).

@@ -103,8 +103,8 @@ test('a refresh moves nothing: the list of the monitor with 40 adapters, the pag
   await expect(row.locator('[data-col="cpu"]')).not.toHaveText(cpu!, { timeout: 15_000 });
   expect(await grid.evaluate((el) => el.scrollTop)).toBe(240);
   expect(await row.evaluate((el) => (el as HTMLElement & { seen?: boolean }).seen)).toBe(true);
-  // back on the monitor: the page chosen before and its scrolling are still there
-  await page.getByTestId('mp-monitor').click();
+  // back on "Performance": the page chosen before and its scrolling are still there
+  await page.getByTestId('tk-tab-perf').click();
 
   // disk space: the cards are updated, not built again
   await tab.getByTestId('md-item-space').click();

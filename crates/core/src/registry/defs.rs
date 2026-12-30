@@ -328,15 +328,15 @@ pub static DEFS: &[Def] = &[
         apply: Apply::NewSessions,
         keywords: &["monitor", "openssh", "russh", "built-in", "engine", "client"],
         hint: if cfg!(unix) {
-            "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions."
+            "Automatic: the system OpenSSH 8.4 or newer when it is found, otherwise the built-in client. OpenSSH keeps one long-lived ssh process for Task Manager; it never asks questions."
         } else {
-            "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for the monitor; it never asks questions."
+            "Automatic: the built-in client. System OpenSSH keeps one long-lived ssh process for Task Manager; it never asks questions."
         },
         ..row(
             "monitor_engine",
             Kind::Enum(&["auto", "openssh", "builtin"]),
             Dv::Str("auto"),
-            "Monitor engine",
+            "Task Manager engine",
             Section::Connection,
         )
     },
@@ -348,7 +348,7 @@ pub static DEFS: &[Def] = &[
         // OpenSSH for Windows has no ControlMaster: the setting does nothing there
         visible: cfg!(unix),
         keywords: &["ssh", "openssh", "controlmaster", "multiplex", "login", "share"],
-        hint: "Linux and macOS: the files and the monitor of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.",
+        hint: "Linux and macOS: the files and Task Manager of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.",
         ..row(
             "ssh_multiplex",
             Kind::Bool,
@@ -484,7 +484,7 @@ pub static DEFS: &[Def] = &[
             "monitor_col_target",
             word(200),
             Dv::Str("auto"),
-            "Monitor column: target",
+            "Graph column: target",
             Section::Monitor,
         )
     },
@@ -499,7 +499,7 @@ pub static DEFS: &[Def] = &[
                 max_len: 100,
             },
             Dv::Empty,
-            "Monitor column: indicators",
+            "Graph column: indicators",
             Section::Monitor,
         )
     },
@@ -514,7 +514,7 @@ pub static DEFS: &[Def] = &[
                 max_len: 300,
             },
             Dv::Empty,
-            "Monitor column: order",
+            "Graph column: order",
             Section::Monitor,
         )
     },
@@ -529,7 +529,7 @@ pub static DEFS: &[Def] = &[
                 max_len: 300,
             },
             Dv::Empty,
-            "Monitor list: order",
+            "Performance list: order",
             Section::Monitor,
         )
     },

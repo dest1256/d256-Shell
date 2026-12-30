@@ -28,7 +28,7 @@ const EVERY = 2000;
 const SECRET_NAME = /(pass|secret|token|key|auth|cred|cookie|session)/i;
 
 export const threadState = (s: string): string =>
-  ({ run: t('Running'), sleep: t('Sleeping'), disk: t('Waiting for the disk'), stop: t('Suspended'), zombie: t('Zombie'), idle: t('Idle') })[s] ?? s;
+  ({ run: t('Running|thread'), sleep: t('Sleeping'), disk: t('Waiting for the disk'), stop: t('Suspended'), zombie: t('Zombie'), idle: t('Idle') })[s] ?? s;
 
 const memoryName = (code: string): string =>
   ({ resident: t('Resident'), private: t('Private'), shared: t('Shared'), committed: t('Committed'), virtual: t('Virtual'), swapped: t('Swapped'), peak: t('Peak') })[code] ?? code;
