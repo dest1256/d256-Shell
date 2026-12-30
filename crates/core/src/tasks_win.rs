@@ -22,7 +22,7 @@ use windows_sys::Win32::Security::{
     LookupAccountSidW, TokenUser, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    GetFileVersionInfoSizeW, GetFileVersionInfoW, GetLongPathNameW, VerQueryValueW,
 };
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -292,12 +292,43 @@ pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
+/// The path with its long names. Windows names one folder `RUNNER~1` or `runneradmin`, by how it was given to whoever
+/// is asked, and only the long form can be compared. What no longer exists keeps its last parts as they are.
+pub(crate) fn long_path(path: &str) -> String {
+    // a short name always has a "~": nothing is asked about the rest
+    if !path.contains('~') {
+        return path.to_string();
+    }
+    // past the old limit of length only the `\\?\` form is taken
+    let deep = path.len() >= 248 && path.get(1..3) == Some(":\\");
+    let asked = wide(&if deep {
+        format!("\\\\?\\{path}")
+    } else {
+        path.to_string()
+    });
+    let mut buf = vec![0u16; 32768];
+    // SAFETY: a terminated string, and a buffer with its length in characters.
+    let n =
+        unsafe { GetLongPathNameW(asked.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n > 0 && n < buf.len() {
+        let long = String::from_utf16_lossy(&buf[..n]);
+        return match long.strip_prefix("\\\\?\\") {
+            Some(rest) if deep => rest.to_string(),
+            _ => long,
+        };
+    }
+    match path.rsplit_once('\\') {
+        Some((above, name)) if above.contains('~') => format!("{}\\{name}", long_path(above)),
+        _ => path.to_string(),
+    }
+}
+
 pub(crate) fn image_path(h: &Handle) -> Option<String> {
     let mut buf = vec![0u16; 4096];
     let mut len = buf.len() as u32;
     // SAFETY: a buffer and its length in characters.
     let ok = unsafe { QueryFullProcessImageNameW(h.0, 0, buf.as_mut_ptr(), &mut len) };
-    (ok != 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    (ok != 0).then(|| long_path(&String::from_utf16_lossy(&buf[..len as usize])))
 }
 
 /// The command line as Windows itself keeps it for this question (no memory of the process is read).
@@ -831,7 +862,8 @@ fn from_ourselves(parent: u32) -> bool {
         .ok()
         .and_then(|h| image_path(&h));
     real == Some(parent)
-        && image.is_some_and(|p| p.to_lowercase() == own.to_string_lossy().to_lowercase())
+        && image
+            .is_some_and(|p| p.to_lowercase() == long_path(&own.to_string_lossy()).to_lowercase())
 }
 
 /// The program started with [`HELPER_ARG`]: `args` are what follows it. Returns the exit code.

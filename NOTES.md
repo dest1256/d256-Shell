@@ -366,6 +366,12 @@ Author: dest1256.
 - The view and tabs are kept per server in `taskview:<target>`; the choice of 1.10 (`monview:<target>`) is read once, when there is no new one. The graphs under the terminal always open “Performance” (asked so), so the remembered tab is not what they open.
 - The pane keeps the id `monitor` (test ids, `panes.active`).
 
+## 1.11.0: short (8.3) names on Windows
+
+- The working folder, program and modules of a process come as they were given to it, `RUNNER~1` included; handles name the long form. `tasks_win::long_path` (`GetLongPathNameW`, asked only for a path with a `~`) is applied where such paths are read, and `holders_win` compares and shows the long form only.
+- Short names can be off for a disk (they are on `E:` of the development computer and on for `C:`): a `TEMP` there does not show this. The tests take the short name themselves and say when there is none.
+- A working folder reached through a junction is still found as “open” (by its handle), not as “working folder”.
+
 ## 1.11.0: what of the demo is not done (accepted, left as it is)
 
 - Simple view, Processes: no “Network” column (no system tells the traffic of a process without administrator rights).

@@ -42,14 +42,11 @@ struct Aim {
 
 struct Aims(Vec<Aim>);
 
-/// A path as it is compared: no `\\?\`, no trailing backslash, small letters.
+/// A path as it is compared: long names, no `\\?\`, no trailing backslash, small letters.
 fn plain(path: &str) -> String {
-    let p = path.replace('/', "\\");
-    let p = match p.strip_prefix("\\\\?\\UNC\\") {
-        Some(rest) => format!("\\\\{rest}"),
-        None => p.strip_prefix("\\\\?\\").unwrap_or(&p).to_string(),
-    };
-    p.trim_end_matches('\\').to_lowercase()
+    shown(&path.replace('/', "\\"))
+        .trim_end_matches('\\')
+        .to_lowercase()
 }
 
 impl Aims {
@@ -67,12 +64,12 @@ impl Aims {
     }
 }
 
-/// The path without the `\\?\` in front, for showing.
+/// The path without the `\\?\` in front and with long names, for showing.
 fn shown(path: &str) -> String {
-    match path.strip_prefix("\\\\?\\UNC\\") {
+    tasks_win::long_path(&match path.strip_prefix("\\\\?\\UNC\\") {
         Some(rest) => format!("\\\\{rest}"),
         None => path.strip_prefix("\\\\?\\").unwrap_or(path).to_string(),
-    }
+    })
 }
 
 #[derive(Default)]
@@ -84,7 +81,8 @@ impl Hits {
         let path = path.trim_end_matches('\\').to_string();
         let list = self.0.entry(pid).or_default();
         // a program and a working folder are open handles too: the word that says more is kept
-        if let Some(h) = list.iter_mut().find(|h| h.path.eq_ignore_ascii_case(&path)) {
+        let same = plain(&path);
+        if let Some(h) = list.iter_mut().find(|h| plain(&h.path) == same) {
             if h.kind == "open" {
                 h.kind = kind;
             }
@@ -379,6 +377,10 @@ fn text_at(process: &Handle, len: u16, at: usize) -> Option<String> {
 
 /// The working folder, from the parameters the system keeps in the process.
 pub(crate) fn working_folder(process: &Handle) -> Option<String> {
+    given_folder(process).map(|d| tasks_win::long_path(&d))
+}
+
+fn given_folder(process: &Handle) -> Option<String> {
     // a 32-bit process on a 64-bit system keeps its own copy, and that is the current one
     let mut wow = 0usize;
     if cfg!(target_pointer_width = "64") && query(process, WOW64_INFORMATION, &mut wow) && wow != 0
@@ -485,7 +487,7 @@ fn modules(process: &Handle) -> Vec<String> {
             let n = unsafe {
                 K32GetModuleFileNameExW(process.0, m, buf.as_mut_ptr(), buf.len() as u32)
             };
-            (n > 0).then(|| String::from_utf16_lossy(&buf[..n as usize]))
+            (n > 0).then(|| tasks_win::long_path(&String::from_utf16_lossy(&buf[..n as usize])))
         })
         .collect()
 }
@@ -620,6 +622,7 @@ pub fn find(paths: &[String], cancel: &AtomicBool) -> Found {
 mod tests {
     use super::*;
     use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
 
     fn of(found: &Found, pid: u32) -> Vec<(&'static str, String)> {
         found
@@ -682,6 +685,143 @@ mod tests {
             found.holders
         );
         assert!(found.under(child.id(), me) && !found.timed_out);
+    }
+
+    fn short_name(path: &std::path::Path) -> String {
+        let long = tasks_win::wide(&path.to_string_lossy());
+        let mut buf = vec![0u16; 1024];
+        // SAFETY: a terminated string, and a buffer with its length in characters.
+        let n = unsafe { GetShortPathNameW(long.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) };
+        assert!(n > 0 && (n as usize) < buf.len(), "{path:?}");
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+
+    #[test]
+    fn a_short_name_and_a_long_one_are_the_same_thing() {
+        let dir = std::env::temp_dir().join(format!("d256 who long name {}", std::process::id()));
+        let inner = dir.join("inner folder");
+        std::fs::create_dir_all(&inner).unwrap();
+        let file = inner.join("held file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        // a program of our own in the folder, to be run from there
+        let program = inner.join("d256 test ping.exe");
+        let windows = std::env::var("SystemRoot").unwrap();
+        std::fs::copy(format!("{windows}\\System32\\PING.EXE"), &program).unwrap();
+        let text = |p: &std::path::Path| p.to_string_lossy().into_owned();
+        let long = |p: &std::path::Path| plain(&text(&std::fs::canonicalize(p).unwrap()));
+        let has_short = short_name(&program).contains('~');
+        if !has_short {
+            println!("short names are off on the disk of {dir:?}: that part is not checked");
+        }
+        // the folder, the file and the program, each as it may be written
+        let forms = |p: &std::path::Path| {
+            let whole = text(&std::fs::canonicalize(p).unwrap());
+            let mut out = vec![
+                shown(&whole),
+                whole.clone(),
+                shown(&whole).to_uppercase(),
+                shown(&whole).replace('\\', "/"),
+            ];
+            if has_short {
+                out.push(short_name(p));
+                out.push(format!("\\\\?\\{}", short_name(p)));
+                assert_eq!(plain(&short_name(p)), long(p));
+            }
+            out
+        };
+        let given = |p: &std::path::Path| {
+            if has_short {
+                short_name(p)
+            } else {
+                text(p)
+            }
+        };
+        let held = std::fs::File::open(&file).unwrap();
+        // the other program is started by the short names and stands in a folder named by them
+        let mut child = std::process::Command::new(given(&program))
+            .args(["-n", "30", "127.0.0.1"])
+            .current_dir(format!("{}\\", given(&inner)))
+            .stdout(std::process::Stdio::null())
+            .creation_flags(0x0800_0000) // no window
+            .spawn()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let never = AtomicBool::new(false);
+        let me = std::process::id();
+        let search = |p: String| find(&[p], &never);
+        let by_dir: Vec<(String, Found)> = forms(&dir)
+            .into_iter()
+            .map(|p| (p.clone(), search(p)))
+            .collect();
+        let by_file: Vec<(String, Found)> = forms(&file)
+            .into_iter()
+            .map(|p| (p.clone(), search(p)))
+            .collect();
+        let by_program: Vec<(String, Found)> = forms(&program)
+            .into_iter()
+            .map(|p| (p.clone(), search(p)))
+            .collect();
+        let one = tasks_win::open(child.id(), PROCESS_QUERY_INFORMATION | PROCESS_VM_READ).unwrap();
+        let (cwd, image) = (working_folder(&one), tasks_win::image_path(&one));
+        drop(one);
+        drop(held);
+        let _ = child.kill();
+        let _ = child.wait();
+        // the program file is let go a moment after its process has ended
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&dir).is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        for (asked, found) in &by_dir {
+            let how = of(found, child.id());
+            assert!(how.iter().any(|w| w.0 == "cwd"), "{asked}: {how:?}");
+            assert!(how.iter().any(|w| w.0 == "run"), "{asked}: {how:?}");
+            assert!(
+                of(found, me).iter().any(|w| w.1.ends_with("held file.txt")),
+                "{asked}: {:?}",
+                found.holders
+            );
+        }
+        for (asked, found) in &by_file {
+            assert!(
+                of(found, me).iter().any(|w| w.1.ends_with("held file.txt")),
+                "{asked}: {:?}",
+                found.holders
+            );
+        }
+        for (asked, found) in &by_program {
+            let how = of(found, child.id());
+            assert!(how.iter().any(|w| w.0 == "run"), "{asked}: {how:?}");
+        }
+        // one path, one line: whatever it was asked as, and always with the long names
+        for (asked, found) in by_dir.iter().chain(&by_file).chain(&by_program) {
+            for h in &found.holders {
+                let mut seen = HashSet::new();
+                for w in &h.how {
+                    assert!(seen.insert(plain(&w.path)), "{asked}: twice {:?}", h.how);
+                    assert!(!w.path.contains('~'), "{asked}: {}", w.path);
+                }
+            }
+        }
+        // what the task manager shows of a process has long names too
+        assert!(!cwd.clone().unwrap().contains('~'), "{cwd:?}");
+        assert!(!image.clone().unwrap().contains('~'), "{image:?}");
+    }
+
+    #[test]
+    fn long_names_of_what_is_gone_are_those_of_what_is_left() {
+        let dir = std::env::temp_dir().join(format!("d256 gone long name {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let short = short_name(&dir);
+        let real = plain(&std::fs::canonicalize(&dir).unwrap().to_string_lossy());
+        let asked = format!("{short}\\no such file");
+        let got = plain(&asked);
+        std::fs::remove_dir(&dir).unwrap();
+        assert_eq!(got, format!("{real}\\no such file"));
+        // nothing with a "~" that is no short name is touched
+        assert_eq!(tasks_win::long_path(r"Q:\no~1\thing"), r"Q:\no~1\thing");
     }
 
     /// A measurement, not a check.

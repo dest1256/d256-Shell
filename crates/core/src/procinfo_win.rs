@@ -475,7 +475,7 @@ mod tests {
         let cwd = std::env::current_dir().unwrap();
         assert_eq!(
             gen.cwd.unwrap().trim_end_matches('\\').to_lowercase(),
-            cwd.to_string_lossy().to_lowercase()
+            crate::tasks_win::long_path(&cwd.to_string_lossy()).to_lowercase()
         );
         assert!(of(Section::Threads)
             .threads
