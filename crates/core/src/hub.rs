@@ -882,6 +882,12 @@ impl Hub {
         if !hop_list.is_empty() {
             env.push((askpass::ENV_END_PARENT.into(), "1".into()));
         }
+        // commands can be run only over a shared login: nothing else starts another one
+        let shared = ctx
+            .multiplex
+            .is_some()
+            .then(|| crate::sftp::proc::Shared::from_sftp(&ctx.program, &args))
+            .flatten();
         let (stream, mut guard) = crate::sftp::proc::spawn(
             self.rt.handle(),
             crate::sftp::proc::ProcSpec {
@@ -902,7 +908,10 @@ impl Hub {
                 saved_password_used: true,
             }),
             Err(_) if killer.was_killed() => Err(ConnectError::AuthCancelled),
-            r => r,
+            r => r.map(|mut c| {
+                c.shared = shared;
+                c
+            }),
         }
     }
 
@@ -1391,6 +1400,65 @@ impl Hub {
         };
         conn.and_then(|c| self.rt.block_on(c.disk_io()))
             .ok_or_else(|| api_err("monitor_no_answer", "No disk counters."))
+    }
+
+    /// The connection the monitor of a session has, without opening one.
+    fn open_monitor_conn(&self, session_id: &str) -> Option<Arc<SftpConnection>> {
+        let found = {
+            let g = self.sessions.lock().expect("lock");
+            g.get(session_id)
+                .map(|s| (s.monitor_via.is_some(), s.mon_slot.clone()))
+        };
+        match found {
+            Some((false, _)) => self.sftp(session_id).ok(),
+            Some((true, slot)) => slot.lock().expect("lock").clone(),
+            None => None,
+        }
+    }
+
+    /// One sample of the processes of a session's server.
+    pub fn tasks_sample(&self, session_id: &str, full: bool) -> Result<Value, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        match self.rt.block_on(conn.tasks_sample(full)) {
+            Some(s) => Ok(json!(s)),
+            None if conn.is_closed() => {
+                Err(api_err("connection_lost", "Connection to the server lost."))
+            }
+            None => Err(api_err(
+                "monitor_no_answer",
+                "Monitoring is unavailable: the server does not provide /proc (Linux is required).",
+            )),
+        }
+    }
+
+    /// The task manager of a session is on no screen any more: its reading command ends. Opens nothing.
+    pub fn tasks_stop(&self, session_id: &str) {
+        if let Some(c) = self.open_monitor_conn(session_id) {
+            self.rt.spawn(async move { c.tasks_stop().await });
+        }
+    }
+
+    /// An action the user confirmed, over the login of the monitor.
+    pub fn tasks_act(
+        &self,
+        session_id: &str,
+        action: &crate::tasks::Action,
+        targets: &[crate::tasks::Target],
+    ) -> Result<Vec<crate::tasks::Outcome>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        self.rt
+            .block_on(conn.tasks_act(action, targets))
+            .ok_or_else(|| {
+                api_err(
+                    "tasks_view_only",
+                    "No command can be run over this login: processes can only be looked at.",
+                )
+            })
+    }
+
+    pub fn tasks_affinity(&self, session_id: &str, pid: u32) -> Result<Option<String>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_affinity(pid)))
     }
 
     /// The video cards of the server are on no screen any more: its `nvidia-smi` ends. Opens nothing.

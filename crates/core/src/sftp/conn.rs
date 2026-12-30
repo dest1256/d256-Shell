@@ -182,7 +182,7 @@ enum HostKeyFailure {
     Io(String),
 }
 
-struct Client {
+pub(crate) struct Client {
     host: String,
     port: u16,
     known_hosts: PathBuf,
@@ -643,6 +643,10 @@ pub struct SftpConnection {
     space: tokio::sync::Mutex<SpaceState>,
     /// Open `/proc` files of the monitor (kept between samples).
     pub(crate) mon: tokio::sync::Mutex<crate::monitor::MonState>,
+    /// The task manager of the server: its reading command and the previous sample.
+    pub(crate) tasks: tokio::sync::Mutex<crate::tasks_remote::State>,
+    /// A command over the login this system `ssh` shares (`ControlMaster`); `None`: it shares none.
+    pub(crate) shared: Option<crate::sftp::proc::Shared>,
 }
 
 impl SftpConnection {
@@ -844,9 +848,16 @@ impl SftpConnection {
             stale: Mutex::new(Vec::new()),
             light: tokio::sync::OnceCell::new(),
             mon: Default::default(),
+            tasks: Default::default(),
+            shared: None,
             names: Default::default(),
             space: Default::default(),
         })
+    }
+
+    /// The russh connection (none through a system `ssh` process).
+    pub(crate) fn handle(&self) -> Option<&Handle<Client>> {
+        self.handle.as_deref()
     }
 
     /// The shell-capable view of this connection (none when SFTP runs through a system `ssh` process).

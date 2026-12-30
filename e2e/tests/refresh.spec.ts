@@ -9,12 +9,19 @@ const G = 2 ** 30;
 
 /** A computer with 40 adapters, many processes and disks; `adapters` may be changed while the monitor is open. */
 async function busyComputer(page: Page) {
-  const state = { samples: 0, adapters: Array.from({ length: 40 }, (_, i) => `veth${String(i).padStart(2, '0')}`) };
+  const state = { samples: 0, taskSamples: 0, adapters: Array.from({ length: 40 }, (_, i) => `veth${String(i).padStart(2, '0')}`) };
   const part = (mount: string) => ({ mount, fs: 'ext4', total: 100 * G, used: 50 * G, free: 50 * G });
   const cards = Array.from({ length: 12 }, (_, i) => ({ id: `sd${i}`, type: 'disk', kind: 'HDD', model: `Model ${i}`, capacity: 100 * G, members: [], part_of: '', temp: null, total: 100 * G, used: 50 * G, free: 50 * G, parts: [part(`/mnt/disk${i}`)] }));
   await page.route('**/rpc', async (route) => {
     const body = route.request().postData() ?? '';
     if (body.includes('"local_disk_space"')) return route.fulfill({ json: { ok: true, result: { disks: cards } } });
+    // the task manager: the same thirty processes, their processor share changing with every request
+    if (body.includes('"tasks_sample"')) {
+      const t = ++state.taskSamples;
+      const list = Array.from({ length: 30 }, (_, i) => ({ pid: 100 + i, ppid: 1, start: '1', state: 'sleep', cpu: (t + i) % 90, mem: (i + 1) * 1024 * 1024, threads: 1, prio: 20, nice: 0, r: null, w: null }));
+      const facts = list.map((p, i) => ({ pid: p.pid, start: '1', name: `worker-${String(i).padStart(2, '0')}`, user: 'me', cmd: 'worker', exe: null, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false }));
+      return route.fulfill({ json: { ok: true, result: { os: 'linux', actions: true, cores: 1, ram: 16 * G, full: true, procs: list, facts } } });
+    }
     if (!body.includes('"local_monitor_sample"')) return route.fallback();
     const n = ++state.samples;
     const ifaces = state.adapters.map((name, i) => ({ name, rx: n * 1000 * (i + 1), tx: n * 500 }));
@@ -83,18 +90,21 @@ test('a refresh moves nothing: the list of the monitor with 40 adapters, the pag
   expect(await scrollOf(page, 'md-main')).toBe(main);
   expect(await page.evaluate(() => String(getSelection()))).toBe('veth30');
 
-  // the processes: the rows are the same ones after their figures changed, the page stays scrolled
+  // the processes (the task manager): the rows are the same ones after their figures changed, the list stays scrolled
   await tab.getByTestId('md-item-procs').click();
-  const row = tab.locator('[data-testid="md-proc"][data-pid="120"]');
-  await row.scrollIntoViewIfNeeded();
+  await page.getByTestId('tk-tab-details').click();
+  const grid = page.getByTestId('tk-grid');
+  await expect(grid.locator('.tk-gr[data-key="100:1"]')).toBeAttached({ timeout: 15_000 });
+  await grid.evaluate((el) => (el.scrollTop = 240));
+  const row = grid.locator('.tk-gr[data-key="120:1"]');
+  await expect(row).toBeAttached();
   await row.evaluate((el) => ((el as HTMLElement & { seen?: boolean }).seen = true));
-  const procs = await scrollOf(page, 'md-main');
-  expect(procs).toBeGreaterThan(0);
-  const cpu = await row.locator('td').nth(2).textContent();
-  await refreshed();
-  await expect(row.locator('td').nth(2)).not.toHaveText(cpu!);
-  expect(await scrollOf(page, 'md-main')).toBe(procs);
+  const cpu = await row.locator('[data-col="cpu"]').textContent();
+  await expect(row.locator('[data-col="cpu"]')).not.toHaveText(cpu!, { timeout: 15_000 });
+  expect(await grid.evaluate((el) => el.scrollTop)).toBe(240);
   expect(await row.evaluate((el) => (el as HTMLElement & { seen?: boolean }).seen)).toBe(true);
+  // back on the monitor: the page chosen before and its scrolling are still there
+  await page.getByTestId('mp-monitor').click();
 
   // disk space: the cards are updated, not built again
   await tab.getByTestId('md-item-space').click();

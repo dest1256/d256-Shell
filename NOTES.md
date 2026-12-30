@@ -328,3 +328,12 @@ Author: dest1256.
 
 - `windows_ssh.rs` only: every terminal on `ssh.exe` to the sshd of Windows. The hang is told by all of: the server logged the accepted login (two through a hop), `ssh.exe` alive, nothing on the terminal. The test is then run again, at most twice; three in a row or anything else is red. Each one is a `KNOWN-HANG` warning with the run's count and three answers from the server: PTY asked, shell asked, session started, plus the shells under `sshd`; the log of the step has the lines `sshd.log` got since the start of that `ssh` and the processes with their console hosts. The tests against Linux servers (`terminal.rs`) have no such rule.
 - Reading the answers: no `pty-req`/`shell` in the log with a silent client points at the client (`ssh.exe` or our ConPTY); both asked and no shell process points at the server; a shell running and nothing shown points at the server's console host or the way back.
+
+## 1.11.0, stage 1: task manager, processes
+
+- Core: `tasks.rs` (Linux parsing, scripts, actions), `tasks_remote.rs` (server), `tasks_local.rs` and `tasks_win.rs` (this computer). Window: `monpane.ts`, `taskview.ts`, `taskgrid.ts`, `tasks.ts`. Demo: `mockups/task-manager.html`.
+- A server is read by one shell that waits for requests (`t`, `f`), so nothing runs between polls and it ends with the channel. Over SFTP (no commands) the list is every 5 s.
+- Linux default engine is the system `ssh`: commands go over its ControlMaster with `ControlMaster=no`, `ProxyCommand=false`, `BatchMode=yes`, so no login can happen. Windows with the monitor engine set to OpenSSH: view only.
+- A process is (pid, start time) everywhere; both the script and the Windows code compare the start before acting.
+- Not in stage 1: “Restart”, properties and the lower panel, “who holds” and port search, services, autostart, users, the “Less” mode.
+- Measured (test container, 32 cores, 1006 processes, 1 s): reading command 1.3 % of one core, sshd 0.9 %, program 1.2 %; first list 516 ms. The container has no `/proc/<pid>/io`, so the cost with disk columns is not measured. Window (headless Chromium, 1000 mocked rows): 1.6–1.8 %. Windows, 285 processes: 0.54 % of one core.

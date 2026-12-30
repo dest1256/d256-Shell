@@ -39,11 +39,14 @@ function stat(id: string, label: string, color?: string): { el: HTMLElement; set
   return { el, set: (t) => setText(v, t) };
 }
 
-function table(rows: [string, string][]): { el: HTMLElement; set: (i: number, v: string) => void } {
+function table(rows: [string, string][]): { el: HTMLElement; set: (i: number, v: string) => void; show: (i: number, on: boolean) => void } {
   const vals = rows.map(([, v]) => h('span', { class: 'tm-tv' }, v));
   const el = h('div', { class: 'tm-table' });
   rows.forEach(([k], i) => el.append(h('span', { class: 'tm-tk' }, `${k}:`), vals[i]));
-  return { el, set: (i, v) => setText(vals[i], v) };
+  const show = (i: number, on: boolean) => {
+    for (const cell of [vals[i], vals[i].previousElementSibling as HTMLElement]) cell.style.display = on ? '' : 'none';
+  };
+  return { el, set: (i, v) => setText(vals[i], v), show };
 }
 
 function chartBox(id: string, caption: string, color: string, height: number): { el: HTMLElement; canvas: HTMLCanvasElement; peak: HTMLElement } {
@@ -100,11 +103,16 @@ function cpuView(onToggle: () => void, total: boolean): View {
       speed.el.title = whyText(s.why?.mhz);
       speed.el.style.display = s.cpu_mhz || s.why?.mhz ? '' : 'none';
       util.el.title = whyText(s.why?.cpu);
-      threads.set(s.load ? String(s.load.procs) : '—');
+      // Windows has no load average: it tells the number of threads, and rows without a figure are not there
+      const count = s.load?.procs ?? s.threads;
+      threads.set(count == null ? '—' : String(count));
+      threads.el.style.display = count == null ? 'none' : '';
       up.set(fmtDuration(s.uptime));
       tb.set(0, String(s.cores.length || '—'));
       tb.set(1, s.load ? [s.load.l1, s.load.l5, s.load.l15].map((x) => x.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 })).join(' / ') : '—');
       tb.set(2, s.load ? String(s.load.running) : '—');
+      tb.show(1, !!s.load);
+      tb.show(2, !!s.load);
       if (total || s.cores.length <= 1) {
         if (grid.parentNode) grid.replaceWith(one.el); // one processor: the grid of cores was put there before it was known
         drawChart(one.canvas, [{ data: pts.map((p) => p.cpu), color: C.cpu, fill: true }], { max: 100, grid: true, vgrid: true, frame: C.cpu, points: n });
@@ -443,42 +451,6 @@ function serverGpuView(id: string): View {
   };
 }
 
-function procsView(): View {
-  const hd = head(t('Processes'), '');
-  const body = h('tbody');
-  const el = h(
-    'div',
-    { class: 'tm-pane' },
-    hd.el,
-    h('div', { class: 'muted' }, t('The busiest processes: processor, video card and memory.')),
-    h('table', { class: 'tm-procs', 'data-testid': 'md-procs' }, h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'PID'), h('th', {}, 'CPU'), h('th', {}, 'GPU'), h('th', {}, t('VRAM')), h('th', {}, t('Memory')))), body),
-  );
-  return {
-    el,
-    update(s) {
-      const rows: HTMLElement[] = [];
-      const list = s.procs ?? [];
-      hd.setRight(String(list.length));
-      for (const p of list) {
-        rows.push(
-          h(
-            'tr',
-            { 'data-testid': 'md-proc', 'data-pid': String(p.pid) },
-            h('td', {}, p.name),
-            h('td', {}, String(p.pid)),
-            h('td', {}, fmtPct(p.cpu)),
-            h('td', { class: p.gpu != null && p.gpu >= 50 ? 'hot' : '' }, p.gpu == null ? '—' : fmtPct(p.gpu)),
-            h('td', {}, p.vram ? fmtBytes(p.vram) : '—'),
-            h('td', {}, fmtBytes(p.mem)),
-          ),
-        );
-      }
-      if (!list.length) rows.push(h('tr', {}, h('td', { colspan: '6', class: 'muted' }, t('Nothing is busy right now.'))));
-      patch(body, rows);
-    },
-  };
-}
-
 // ------------------------------------------------------------------ the tab
 
 /** The disks, the networks and the video cards of the list move as groups; every one of them is also an item alone. */
@@ -507,7 +479,11 @@ export class MonitorDetail {
   private have: string[] = [];
   private resetOrder = h('button', { class: 'tool-sm tm-order-reset', type: 'button', 'data-testid': 'md-order-reset', onclick: () => (this.saveOrder(undefined), this.nets.resetOrder()) }, t('Default order'));
 
-  constructor(private src: MonitorSource) {
+  constructor(
+    private src: MonitorSource,
+    /** "Processes" of the list opens the task manager. */
+    private openTasks: () => void,
+  ) {
     this.el = h('div', { class: 'monitor tm', 'data-testid': 'monitor' }, h('div', { class: 'tm-left', 'data-netlist': '' }, this.side, this.resetOrder, this.rateBox()), this.main);
     this.nets = NetStore.of(src.target);
     const offSrc = src.subscribe(() => this.schedule());
@@ -709,7 +685,6 @@ export class MonitorDetail {
     }
     if (key === 'cpu') return cpuView(() => ((this.cpuTotal = !this.cpuTotal), (this.view = null), this.schedule()), this.cpuTotal);
     if (key === 'mem') return memView();
-    if (key === 'procs') return procsView();
     if (key === 'space')
       return spaceView(this.src.space, (id) => {
         const disk = (this.src.last?.disks ?? []).find((d) => cardsOf(this.src.space, d.name).some((c) => c.id === id));
@@ -759,7 +734,7 @@ export class MonitorDetail {
           ? h('button', { class: 'tm-item x-hidden', 'data-key': 'hidden', 'data-testid': 'md-item-hidden', onclick: () => ((this.selected = 'nets'), this.schedule()) }, it.title)
           : h(
               'button',
-              { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, 'data-net': it.net, 'data-key': it.key, 'data-order': orderKey(it.key), 'data-label': it.title, onclick: () => ((this.selected = it.key), this.schedule()) },
+              { class: 'tm-item' + (it.key === this.selected ? ' active' : ''), title: it.tip || undefined, role: 'option', 'aria-selected': String(it.key === this.selected), 'data-testid': `md-item-${it.key.replace(':', '-')}`, 'data-net': it.net, 'data-key': it.key, 'data-order': orderKey(it.key), 'data-label': it.title, onclick: () => (it.key === 'procs' ? this.openTasks() : ((this.selected = it.key), this.schedule())) },
               h('canvas', { class: 'tm-thumb', style: `border-color:${it.color}` }),
               h('div', { class: 'tm-it' }, h('div', { class: 'tm-name' }, it.title), h('div', { class: 'tm-sub' }, it.sub), it.sub2 !== undefined ? h('div', { class: 'tm-sub' }, it.sub2) : null),
             ),

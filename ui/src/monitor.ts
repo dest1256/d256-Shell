@@ -35,6 +35,8 @@ export interface Sample {
   gpus?: GpuSample[];
   cpu_temp?: number | null;
   procs?: ProcSample[];
+  /** This computer on Windows: threads of all processes (Linux tells them with the load). */
+  threads?: number | null;
   /** A server only: the processes that hold video memory. */
   /** The video cards there are, told while they are not asked for. */
   gpu_cards?: number;

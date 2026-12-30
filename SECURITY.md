@@ -6,7 +6,14 @@ use the *Security → Report a vulnerability* tab of this repository, not public
 Include the version, OS, steps to reproduce and the impact. Do not attach real passwords, keys or the contents of the `data` folder.
 
 What counts as a vulnerability: leaking passwords or keys (logs, command line, environment), bypassing the host key check,
-running commands on the server without a user action (the one documented exception: on a server with an NVIDIA card the monitor runs `nvidia-smi` while its figures are on screen — a monitor tab, or a column or bar the card was added to; it is off in the bar by default), writing or deleting files outside the requested path.
+running commands on the server without a user action (the one documented exception: on a server with an NVIDIA card the monitor runs `nvidia-smi` while its figures are on screen — a monitor tab, or a column or bar the card was added to; it is off in the bar by default; and while the task manager is on screen it reads the processes with a command of its own), ending or changing a process without a confirmation, or one other than the confirmed one, writing or deleting files outside the requested path.
+
+## Task manager
+
+- **Server.** While the task manager is on screen, one shell command reads `/proc` and `/etc/passwd` and stops when the manager is hidden or the connection ends; nothing is installed or written on the server. With the system OpenSSH it uses the connection of the session and cannot log in by itself. Where no commands can be run, `/proc` is read over SFTP and actions are not offered.
+- **Actions** (end, suspend, resume, signal, `nice`, cores) run only on your confirmation, with the rights of the user who logged in: no `sudo`, no password asked. Only digits reach the command line, and a process whose start time differs from the listed one is left alone.
+- **Windows.** Direct system calls; no driver, no DLL injection, no writing into other processes. When Windows refuses an action, you may repeat it through the UAC prompt: a second copy of the program does that one described action and exits. It accepts it only when its parent is the program itself, and it has no access to passwords.
+- Command lines that look as if they hold a password are hidden until you press “Show”.
 
 ## Known advisories of dependencies
 

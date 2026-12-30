@@ -392,10 +392,16 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const offSettings = onSettings((st) => bar.setVisible(st.monitor_enabled));
     async function openMonitor(): Promise<void> {
       if (panes.has('monitor')) return panes.activate('monitor');
-      const { MonitorDetail } = await import('./taskmgr');
+      const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
-      const detail = new MonitorDetail(mon);
-      panes.add({ id: 'monitor', title: t('Monitor'), view: detail.el, closable: true, onShow: () => mon.start(), dispose: () => detail.dispose() });
+      const pane = new MonitorPane(mon, {
+        session: null,
+        openFolder: (dir) => {
+          exWrap.hidden = false;
+          void explorer.load(dir);
+        },
+      });
+      panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
     panes.add({ id: 'term', title: t('Terminal'), view: h('div', { class: 'session-term' }, h('div', { class: 'term-col' }, term.el, bar.el)), closable: false, onShow: () => term.show() });
     tab.view.append(exWrap, split, panes.el, mcol.split, mcol.el);
@@ -744,10 +750,16 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
 
     async function openMonitor(): Promise<void> {
       if (panes.has('monitor')) return panes.activate('monitor');
-      const { MonitorDetail } = await import('./taskmgr');
+      const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
-      const detail = new MonitorDetail(mon);
-      panes.add({ id: 'monitor', title: t('Monitor'), view: detail.el, closable: true, onShow: () => mon.start(), dispose: () => detail.dispose() });
+      const pane = new MonitorPane(mon, {
+        session: sessionNow,
+        openFolder: (dir) => {
+          exWrap.hidden = false;
+          void explorer.load(dir);
+        },
+      });
+      panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
 
     // ---- built-in editor: one pane per open file next to the terminal

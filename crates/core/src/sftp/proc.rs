@@ -109,6 +109,55 @@ impl Drop for ProcGuard {
     }
 }
 
+/// The system `ssh` of a connection that shares its login: how to run a command over that login and no other one.
+#[derive(Clone)]
+pub struct Shared {
+    program: std::path::PathBuf,
+    /// Up to and including the host.
+    args: Vec<String>,
+}
+
+impl Shared {
+    /// From the arguments of the SFTP process (`… -s -- host sftp`). The command only rides on the shared connection:
+    /// without it `ssh` would connect by itself, and the proxy command that fails at once keeps it from that.
+    pub fn from_sftp(program: &std::path::Path, args: &[String]) -> Option<Shared> {
+        let n = args.len();
+        if n < 4 || args[n - 4] != "-s" || args[n - 3] != "--" {
+            return None;
+        }
+        let mut out = args[..n - 4].to_vec();
+        crate::terminal::args::set_options(
+            &mut out,
+            &[
+                ("ControlMaster", "no"),
+                ("ProxyCommand", "false"),
+                ("BatchMode", "yes"),
+            ],
+        );
+        out.extend(["--".to_string(), args[n - 2].clone()]);
+        Some(Shared {
+            program: program.to_path_buf(),
+            args: out,
+        })
+    }
+
+    /// The process that runs `command` on the server, its input and output piped.
+    pub fn command(&self, command: &str) -> Command {
+        let mut cmd = Command::new(&self.program);
+        cmd.args(&self.args)
+            .arg(command)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        cmd
+    }
+}
+
 pub fn spawn(
     rt: &tokio::runtime::Handle,
     spec: ProcSpec,

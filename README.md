@@ -78,11 +78,15 @@ A tab with **two panes**: this computer (tree of the drives and folders) and the
 
 ### Monitor of this computer
 
-Local terminals get the same bar as SSH sessions, for your own computer: processor, memory, disks, network and the **video card** (3D and CUDA load, video memory, temperature, power; from the Windows performance counters and, if present, `nvidia-smi`), plus the processor temperature and the busiest processes (for example the `python` of ComfyUI). A column to the right of any terminal, local or SSH, shows the same data next to your work; a click on the bar opens the full task-manager tab. The column has a target selector (this computer or any connected server, so you can work on a server and watch your own PC) and ticks for the indicators (for example RAM + CUDA + 3D only); both are remembered. All tabs of one computer or server share one monitor.
+Local terminals get the same bar as SSH sessions, for your own computer: processor, memory, disks, network and the **video card** (3D and CUDA load, video memory, temperature, power; from the Windows performance counters and, if present, `nvidia-smi`), plus the processor temperature and the busiest processes (for example the `python` of ComfyUI). A column to the right of any terminal, local or SSH, shows the same data next to your work; a click on the bar opens the full “Monitor” tab. The column has a target selector (this computer or any connected server, so you can work on a server and watch your own PC) and ticks for the indicators (for example RAM + CUDA + 3D only); both are remembered. All tabs of one computer or server share one monitor.
 
 ![Monitor bar of this computer](docs/screenshots/local-monitor-bar.png)
 
 ![Monitor column](docs/screenshots/monitor-column.png)
+
+### Task manager
+
+In the “Monitor” tab of a session, switch “Monitor | Task Manager”: the processes of this computer (local session) or of the server (SSH session). The **simple** view groups them into Applications, Background and System; the **advanced** one (Ctrl+E) has a tree or a table, column sets and graphs. Search, colours by load, and from the menu of a process: end, end the tree, suspend, priority, processor cores, and on Linux signals and `nice`, each with a confirmation and a check that the number still belongs to the same process. No `sudo`; on Windows what needs more rights goes through the UAC prompt, one action at a time.
 
 ### Languages
 
@@ -102,7 +106,7 @@ A **Networks** page lists every network of the machine with its state, addresses
 |---|---|
 | **Host keys** | Always verified. A changed key means refusal; replacing it requires an explicit double confirmation. |
 | **Passwords** | Never written to logs, `ssh` arguments or environment variables (only a one-time askpass token is passed). |
-| **Server** | No `sudo`. Files and the monitor work over SFTP, the terminal is your own shell. The program runs a command of its own in two places only: `du` when you ask for the size of a folder (built-in client), and `nvidia-smi` while the figures of an NVIDIA card are on screen. |
+| **Server** | No `sudo`. Files and the monitor work over SFTP, the terminal is your own shell. The program runs a command of its own in three places only: `du` when you ask for the size of a folder (built-in client), `nvidia-smi` while the figures of an NVIDIA card are on screen, and in the task manager (one reading command while it is on screen, plus the actions you confirm). |
 | **Network** | SSH to your servers, plus one optional HTTPS request to `api.github.com` at start to see whether a newer release exists (Settings → Updates; nothing about you is sent, nothing is downloaded or installed by itself). No telemetry. |
 | **Dependencies** | crates.io and npm only, pinned versions; `cargo audit`, `cargo deny` and `npm audit` report no issues. |
 | **UI** | Fully bundled into the program — no CDNs or remote fonts, strict CSP. |
@@ -118,9 +122,9 @@ Take the processor of your computer first: **x64** (Intel and AMD, almost every 
 | System | x64 | ARM64 |
 |---|---|---|
 | Windows 10 / 11 | `d256Shell.zip` | `d256Shell-arm64.zip` (Windows 11) |
-| Ubuntu / Debian | `d256shell_1.10.7_amd64.deb` | `d256shell_1.10.7_arm64.deb` |
+| Ubuntu / Debian | `d256shell_1.11.0_amd64.deb` | `d256shell_1.11.0_arm64.deb` |
 | Arch | `PKGBUILD` | `PKGBUILD-aarch64` |
-| Any Linux, portable | `d256shell-1.10.7-linux-x86_64.tar.gz` | `d256shell-1.10.7-linux-aarch64.tar.gz` |
+| Any Linux, portable | `d256shell-1.11.0-linux-x86_64.tar.gz` | `d256shell-1.11.0-linux-aarch64.tar.gz` |
 
 The update check offers the file that matches the copy you run.
 
@@ -133,12 +137,12 @@ The update check offers the file that matches the copy you run.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.10.7_amd64.deb   # ARM64: _arm64.deb
+sudo apt install ./d256shell_1.11.0_amd64.deb   # ARM64: _arm64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.10.7-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
+Put `PKGBUILD`, `d256shell-1.11.0-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
 
 ```bash
 makepkg -si
@@ -147,7 +151,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.10.7-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
+tar xzf d256shell-1.11.0-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.
@@ -180,6 +184,7 @@ Versions follow `MAJOR.MINOR.PATCH` ([Semantic Versioning](https://semver.org)):
 
 - **Windows, a terminal through the system OpenSSH:** `ssh.exe` occasionally hangs: nothing appears. It is seen mostly through a jump host, where both logins are accepted first and where it happens without the program’s password helper too; it has been seen, rarely, without a jump host as well. The cause is not found. Close the tab and open it again, or choose the built-in client for the folder or the server. Through a jump host “Automatic” already does: with nothing but `-J` in the additional arguments of the server (and no global ones) the terminal is the built-in client.
 - PuTTY key files (`.ppk`) are not supported — export them to OpenSSH format.
+- The task manager on a server that runs no commands only shows processes. It has no per-process network traffic.
 - The monitor and terminal duplication require a Linux server with SFTP; on OpenWrt the `openssh-sftp-server` package is needed.
 - Copying between different servers is not available yet; no SSH agent or hardware key support.
 - Notes are stored in `vault.bin`: older versions (before 1.1) ignore them and would drop them when they save the vault, so use 1.1 or newer everywhere the same `data` folder is used.

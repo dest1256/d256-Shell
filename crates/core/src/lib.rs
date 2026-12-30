@@ -25,6 +25,14 @@ pub mod service;
 pub mod settings;
 pub mod sftp;
 pub mod space;
+pub mod tasks;
+mod tasks_local;
+mod tasks_remote;
+#[cfg(windows)]
+mod tasks_win;
+/// The program started to do one action of the task manager with administrator rights.
+#[cfg(windows)]
+pub use tasks_win::{helper as task_helper, HELPER_ARG as TASK_HELPER_ARG};
 pub mod terminal;
 pub mod transfers;
 pub mod vault;

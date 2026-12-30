@@ -58,8 +58,9 @@ test('local monitor: a bar under the local terminal with the video card, a click
   await expect(tab.getByTestId('stat-gpu-temp')).toHaveText('71 °C');
   await expect(tab.getByTestId('stat-gpu-power')).toHaveText('312 W');
   await page.screenshot({ path: 'screenshots/83-local-monitor-gpu.png' });
+  // "Processes" opens the task manager of this computer
   await tab.getByTestId('md-item-procs').click();
-  await expect(tab.getByTestId('md-proc').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId('tk-grid').locator('.tk-gr:not(.group)').first()).toBeVisible({ timeout: 15_000 });
 });
 
 test('local monitor: the column shows the ticked indicators one below the other, foldable', async ({ page }) => {

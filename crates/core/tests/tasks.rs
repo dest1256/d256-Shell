@@ -1,0 +1,270 @@
+//! The task manager against the docker test servers: the reading command, the SFTP fallback and the actions.
+mod common;
+use common::*;
+use d256shell_core::sftp::conn::SftpConnection;
+use d256shell_core::tasks::{Action, Snapshot, Target};
+use std::time::Duration;
+
+async fn connect(host: &str, user: &str) -> SftpConnection {
+    let dir = tmp(&format!("tasks-{host}"));
+    let mut p = params(host, Some(PASS), &dir.join("known_hosts"));
+    p.username = user.to_string();
+    let (i, _) = interaction(true, |_| None);
+    SftpConnection::connect(p, i).await.expect("connect")
+}
+
+/// A `sleep` of our own on the server, told apart by its argument; it lives as long as the returned terminal.
+async fn start_sleep(c: &SftpConnection, seconds: u32) -> russh::Channel<russh::client::Msg> {
+    let shell = c.link().unwrap().open_shell(80, 24, None).await.unwrap();
+    shell
+        .data(format!("sleep {seconds}\n").as_bytes())
+        .await
+        .unwrap();
+    shell
+}
+
+/// Samples until the `sleep` of `seconds` is there; its number and start time.
+async fn find_sleep(c: &SftpConnection, seconds: u32) -> (Snapshot, Target) {
+    let cmd = format!("sleep {seconds}");
+    for _ in 0..50 {
+        let s = c.tasks_sample(true).await.expect("sample");
+        if let Some(f) = s
+            .facts
+            .iter()
+            .find(|f| f.cmd.as_deref() == Some(cmd.as_str()))
+        {
+            let t = Target {
+                pid: f.pid,
+                start: f.start.clone(),
+            };
+            return (s, t);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("no '{cmd}' in the list");
+}
+
+async fn state_of(c: &SftpConnection, t: &Target) -> Option<&'static str> {
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let s = c.tasks_sample(false).await.expect("sample");
+    s.procs.iter().find(|p| p.pid == t.pid).map(|p| p.state)
+}
+
+async fn whole_round(host: &str, user: &str, seconds: u32) {
+    let c = connect(host, user).await;
+    let _shell = start_sleep(&c, seconds).await;
+    let (first, t) = find_sleep(&c, seconds).await;
+    assert!(first.actions && first.full && first.os == "linux");
+    assert!(first.cores > 0 && first.ram > 0 && first.procs.len() > 3);
+    let mine = first.facts.iter().find(|f| f.pid == t.pid).unwrap();
+    assert_eq!(
+        (mine.name.as_str(), mine.user.as_str(), mine.kind),
+        ("sleep", user, "own")
+    );
+    assert!(mine.exe.is_some() && !mine.critical && !mine.noaccess);
+    // the connection this list comes over asks twice before it is ended
+    assert!(
+        first
+            .facts
+            .iter()
+            .any(|f| f.critical && f.name.starts_with("sshd")),
+        "{:?}",
+        first.facts
+    );
+    // the second sample counts shares and describes nothing again
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let next = c.tasks_sample(false).await.unwrap();
+    assert!(!next.full && !next.facts.iter().any(|f| f.pid == t.pid));
+    let row = next.procs.iter().find(|p| p.pid == t.pid).unwrap();
+    assert!(
+        row.cpu.is_some() && row.mem > 0 && row.threads == 1,
+        "{row:?}"
+    );
+    // a kernel may be built without I/O accounting (the one of Docker here is): then there are no rates, not zeros
+    let accounted = c.read_small("/proc/self/io", 4096).await.is_some();
+    assert_eq!(
+        (row.r.is_some(), row.w.is_some()),
+        (accounted, accounted),
+        "{row:?}"
+    );
+
+    let targets = std::slice::from_ref(&t);
+    let older = vec![Target {
+        pid: t.pid,
+        start: "1".into(),
+    }];
+    assert_eq!(
+        c.tasks_act(&Action::End, &older).await.unwrap()[0].code,
+        "changed"
+    );
+    let ok = |out: Option<Vec<d256shell_core::tasks::Outcome>>| {
+        let out = out.expect("commands");
+        assert_eq!(out[0].code, "ok", "{out:?}");
+    };
+    ok(c.tasks_act(&Action::Suspend, targets).await);
+    assert_eq!(state_of(&c, &t).await, Some("stop"));
+    ok(c.tasks_act(&Action::Resume, targets).await);
+    assert_eq!(state_of(&c, &t).await, Some("sleep"));
+    ok(c.tasks_act(&Action::Nice(7), targets).await);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let s = c.tasks_sample(false).await.unwrap();
+    assert_eq!(s.procs.iter().find(|p| p.pid == t.pid).unwrap().nice, 7);
+    ok(c.tasks_act(&Action::Affinity(1), targets).await);
+    assert_eq!(c.tasks_affinity(t.pid).await.as_deref(), Some("0"));
+    ok(c.tasks_act(&Action::Signal("KILL"), targets).await);
+    // a shell that collects its jobs only at the next prompt (BusyBox) keeps it as a zombie until then
+    let left = state_of(&c, &t).await;
+    assert!(matches!(left, None | Some("zombie")), "{left:?}");
+    let code = c.tasks_act(&Action::End, targets).await.unwrap()[0].code;
+    assert_eq!(code, if left.is_none() { "gone" } else { "ok" });
+    // a process of root is not this user's to end
+    let s = c.tasks_sample(true).await.unwrap();
+    let root = s
+        .facts
+        .iter()
+        .find(|f| f.user == "root" && f.pid > 1)
+        .or_else(|| s.facts.iter().find(|f| f.pid == 1))
+        .unwrap();
+    let out = c
+        .tasks_act(
+            &Action::Suspend,
+            &[Target {
+                pid: root.pid,
+                start: root.start.clone(),
+            }],
+        )
+        .await
+        .unwrap();
+    assert_eq!(out[0].code, "denied", "{out:?}");
+    // stopped and asked again: everything is told anew
+    c.tasks_stop().await;
+    let again = c.tasks_sample(false).await.unwrap();
+    assert!(again.full && again.facts.len() == again.procs.len());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn processes_of_a_server_are_listed_and_acted_on() {
+    if !enabled() {
+        return;
+    }
+    whole_round("sshd-password", USER, 5101).await;
+}
+
+/// The shell, `ps`, `grep`, `cat` and `kill` of this user are those of BusyBox.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_command_works_with_busybox() {
+    if !enabled() {
+        return;
+    }
+    whole_round("sshd-password", "busybox", 5102).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_runs_no_commands_is_only_looked_at() {
+    if !enabled() {
+        return;
+    }
+    let c = connect("sshd-sftponly", USER).await;
+    let s = c.tasks_sample(true).await.expect("sample over SFTP");
+    assert!(!s.actions && s.full && s.os == "linux" && !s.procs.is_empty());
+    // the SFTP server itself is in the list, with what could be read of it
+    assert!(
+        s.facts.iter().any(|f| f.user == USER && f.cmd.is_some()),
+        "{:?}",
+        s.facts
+    );
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let next = c.tasks_sample(false).await.unwrap();
+    assert!(next.procs.iter().any(|p| p.cpu.is_some()));
+    let t = Target {
+        pid: s.procs[0].pid,
+        start: s.procs[0].start.clone(),
+    };
+    assert!(c.tasks_act(&Action::End, &[t]).await.is_none());
+}
+
+/// Processor time of a process and of its collected children, seconds (a tick is 1/100 s here).
+async fn cpu_of(c: &SftpConnection, pid: u32) -> f64 {
+    let stat = c
+        .read_small(&format!("/proc/{pid}/stat"), 4096)
+        .await
+        .unwrap_or_default();
+    let fields: Vec<&str> = stat
+        .rsplit_once(") ")
+        .map_or("", |x| x.1)
+        .split(' ')
+        .collect();
+    (11..15)
+        .filter_map(|i| fields.get(i)?.parse::<f64>().ok())
+        .sum::<f64>()
+        / 100.0
+}
+
+/// The cost of a list of a thousand processes, once a second. Run by hand:
+/// `cargo test -p d256shell-core --release --test tasks -- --ignored --nocapture`
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement, not a check"]
+async fn measure_a_thousand_processes() {
+    if !enabled() {
+        return;
+    }
+    const SECONDS: u64 = 30;
+    let c = connect("sshd-password", USER).await;
+    let shell = c.link().unwrap().open_shell(80, 24, None).await.unwrap();
+    shell
+        .data(
+            &b"(i=0; while [ $i -lt 1000 ]; do sleep 900 & i=$((i+1)); done) >/dev/null 2>&1\n"[..],
+        )
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let first = std::time::Instant::now();
+    let s = c.tasks_sample(true).await.unwrap();
+    println!(
+        "first list: {} processes, {:?}, {} KB as JSON",
+        s.procs.len(),
+        first.elapsed(),
+        serde_json::to_vec(&s).unwrap().len() / 1024
+    );
+    let script = s
+        .facts
+        .iter()
+        .find(|f| {
+            f.cmd
+                .as_deref()
+                .is_some_and(|c| c.contains("while read -r op"))
+        })
+        .expect("the reading command in its own list")
+        .pid;
+    // the sshd that carries the list: the parent of the reading command
+    let sshd = s.procs.iter().find(|p| p.pid == script).unwrap().ppid;
+    let me = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let ticks = |t: &str| -> f64 {
+        let f: Vec<&str> = t.rsplit_once(") ").unwrap().1.split(' ').collect();
+        (f[11].parse::<f64>().unwrap() + f[12].parse::<f64>().unwrap()) / 100.0
+    };
+    let (script0, sshd0, me0) = (cpu_of(&c, script).await, cpu_of(&c, sshd).await, ticks(&me));
+    let mut spent = Duration::ZERO;
+    let mut every = tokio::time::interval(Duration::from_secs(1));
+    let began = std::time::Instant::now();
+    for _ in 0..SECONDS {
+        every.tick().await;
+        let at = std::time::Instant::now();
+        let s = c.tasks_sample(false).await.unwrap();
+        std::hint::black_box(serde_json::to_vec(&s).unwrap());
+        spent += at.elapsed();
+    }
+    let secs = began.elapsed().as_secs_f64();
+    let me1 = ticks(&std::fs::read_to_string("/proc/self/stat").unwrap());
+    let share = |d: f64| 100.0 * d / secs;
+    println!(
+        "server: command {:.1} % of one core, sshd {:.1} % of one core ({} cores there); program: {:.1} % of one core; a sample takes {:?}",
+        share(cpu_of(&c, script).await - script0),
+        share(cpu_of(&c, sshd).await - sshd0),
+        s.cores,
+        share(me1 - me0),
+        spent / SECONDS as u32
+    );
+    shell.data(&b"for p in /proc/[0-9]*; do [ \"$(tr '\\0' ' ' <$p/cmdline)\" = 'sleep 900 ' ] && kill ${p#/proc/}; done 2>/dev/null\n"[..]).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+}

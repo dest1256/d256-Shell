@@ -15,6 +15,7 @@ mod engines;
 mod folders;
 mod layers;
 mod local;
+mod tasks;
 
 #[derive(Debug, Serialize)]
 pub struct ApiError {
@@ -124,6 +125,8 @@ pub struct Service {
     askpass_exe: std::path::PathBuf,
     /// Counters of this computer (the local monitor keeps state between samples).
     localmon: Mutex<crate::localmon::LocalMonitor>,
+    /// The task manager of this computer.
+    localtasks: Mutex<crate::tasks_local::LocalTasks>,
     dirsizes: crate::dirsize::Jobs,
     localspace: Mutex<crate::space::LocalSpace>,
 }
@@ -208,6 +211,7 @@ impl Service {
             settings: Mutex::new(settings),
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
+            localtasks: Default::default(),
             dirsizes: crate::dirsize::Jobs::with_log(log),
             localspace: Default::default(),
         }
@@ -772,6 +776,7 @@ impl Service {
                 self.hub.term_context_cancel(&need("token")?);
                 Ok(json!({}))
             }
+            m if m.starts_with("tasks_") => self.tasks_call(m, &params),
             "monitor_gpu_stop" => {
                 self.hub.monitor_gpu_stop(&need("session_id")?);
                 Ok(json!({}))

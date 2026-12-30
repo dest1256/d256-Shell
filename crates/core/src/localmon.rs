@@ -402,6 +402,24 @@ impl LocalMonitor {
         (gpus, apps)
     }
 
+    /// Load and video memory of every process the last sample knew of (for the task manager).
+    pub fn process_gpu(&self) -> HashMap<u32, (Option<f64>, Option<u64>)> {
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut out: HashMap<u32, (Option<f64>, Option<u64>)> = self
+            .smi_cache
+            .iter()
+            .flat_map(|c| c.2.iter())
+            .map(|(pid, vram)| (*pid, (None, Some(*vram))))
+            .collect();
+        #[cfg(windows)]
+        if let Some(w) = &self.win {
+            for (pid, (load, vram)) in w.gpu_state().1 {
+                out.insert(pid, (Some(load), Some(vram)));
+            }
+        }
+        out
+    }
+
     /// One sample in the shape of the server monitor, plus `gpus`, `cpu_temp` and `procs`.
     pub fn sample(&mut self, with_info: bool, source: WinSource) -> Value {
         #[cfg(not(windows))]

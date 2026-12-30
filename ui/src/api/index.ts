@@ -202,6 +202,59 @@ export interface DirSize {
 
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */
 /** What the disks have read and written since their computer started. */
+export interface TaskFacts {
+  pid: number;
+  start: string;
+  name: string;
+  user: string;
+  cmd: string | null;
+  exe: string | null;
+  ctr: string | null;
+  kind: 'own' | 'svc' | 'sys' | 'ctr' | 'd256' | '';
+  desc: string | null;
+  critical: boolean;
+  noaccess: boolean;
+}
+
+export interface TaskRow {
+  pid: number;
+  ppid: number;
+  start: string;
+  state: string;
+  cpu: number | null;
+  mem: number;
+  threads: number;
+  prio: number;
+  nice: number;
+  r: number | null;
+  w: number | null;
+  handles?: number;
+  window?: string;
+  gpu?: number;
+  vram?: number;
+}
+
+export interface TaskSnapshot {
+  os: 'linux' | 'windows';
+  actions: boolean;
+  cores: number;
+  ram: number;
+  full: boolean;
+  procs: TaskRow[];
+  facts: TaskFacts[];
+}
+
+export interface TaskTarget {
+  pid: number;
+  start: string;
+}
+
+export interface TaskOutcome {
+  pid: number;
+  code: 'ok' | 'gone' | 'changed' | 'denied' | 'failed' | 'cancelled';
+  message: string;
+}
+
 export interface DiskIo {
   /** The start of the computer; `null`: it does not say. */
   boot: string | null;
@@ -342,6 +395,12 @@ export const api = {
   /** Give up a context lookup that is still waiting for a shell (the copy that asked was closed). */
   termContextCancel: (token: string) => call<object>('term_context_cancel', { token }),
   /** The video cards of the server are on no screen any more: its `nvidia-smi` ends. */
+  /** The processes of this computer (no session) or of a session's server. */
+  tasksSample: (session_id: string | null, full: boolean) => call<TaskSnapshot>('tasks_sample', session_id ? { session_id, full } : { full }),
+  /** The task manager is on no screen any more: the reading command on the server ends. */
+  tasksStop: (session_id: string) => call<unknown>('tasks_stop', { session_id }),
+  tasksAct: (session_id: string | null, action: string, value: string, targets: TaskTarget[], elevated = false) => call<{ results: TaskOutcome[] }>('tasks_act', { ...(session_id ? { session_id } : {}), action, value, targets, elevated }),
+  tasksAffinity: (session_id: string | null, pid: number) => call<{ affinity: string | null }>('tasks_affinity', session_id ? { session_id, pid } : { pid }),
   monitorGpuStop: (session_id: string) => call<unknown>('monitor_gpu_stop', { session_id }),
   monitorSample: (session_id: string, info = false, want: string[] | null = null) => call<Record<string, unknown>>('monitor_sample', want ? { session_id, info, want } : { session_id, info }),
   setServerPassword: (id: string, password: string) => call<object>('set_server_password', { id, password }),

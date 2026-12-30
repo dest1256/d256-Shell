@@ -119,6 +119,7 @@ struct RawProc {
     name: String,
     time: u64,
     mem: u64,
+    threads: u32,
 }
 
 fn process_list() -> Vec<RawProc> {
@@ -175,6 +176,7 @@ fn process_list() -> Vec<RawProc> {
                 name,
                 time: (e.user.max(0) + e.kernel.max(0)) as u64,
                 mem: e.private_working_set.max(0) as u64,
+                threads: e.threads,
             });
         }
         if e.next == 0 {
@@ -452,6 +454,8 @@ pub struct WinCounters {
     disks: HashMap<u32, Option<windisk::Props>>,
     /// pid -> (start time, processor time) and the time of all processors at the previous sample.
     proc_prev: HashMap<u32, (i64, u64)>,
+    /// Threads of all processes in the last sample that listed them.
+    threads: Option<u64>,
     total_prev: Option<u64>,
     adapters: Vec<Adapter>,
     names: std::sync::Mutex<HashMap<String, Option<String>>>,
@@ -485,6 +489,7 @@ impl WinCounters {
             wanted,
             disks: HashMap::new(),
             proc_prev: HashMap::new(),
+            threads: None,
             total_prev: None,
             adapters: Vec::new(),
             names: Default::default(),
@@ -531,6 +536,7 @@ impl WinCounters {
     /// The processes with their share of the time all processors had since the previous sample.
     fn direct_processes(&mut self, total: u64) -> Option<Vec<Proc>> {
         let list = process_list();
+        self.threads = (!list.is_empty()).then(|| list.iter().map(|p| u64::from(p.threads)).sum());
         if list.is_empty() || total == 0 {
             return None;
         }
@@ -658,6 +664,7 @@ impl WinCounters {
 
         // processes
         let procs = if source == WinSource::Counters {
+            self.threads = None;
             None
         } else {
             self.direct_processes(all_total)
@@ -792,6 +799,7 @@ impl WinCounters {
             "mem": mem, "load": Value::Null, "uptime": uptime, "net": net, "disks": disk_list,
             "ifaces": traffic.iter().map(|i| json!({ "name": i.0, "rx": i.1, "tx": i.2 })).collect::<Vec<_>>(),
             "cpu_mhz": mhz.value, "source": used, "why": why, "windows_source": source.key(),
+            "threads": self.threads,
         });
         if with_info {
             let mut info = crate::localmon::windows_info(

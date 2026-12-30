@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.11.0 — 2026-12-30
+**Added**
+- **Task manager**, inside the “Monitor” tab of a session: a switch “Monitor | Task Manager” at the top. A local session shows this computer, an SSH session its server. It has a **simple** view (Processes with the groups Applications, Background and System, and Details) and an **advanced** one (Ctrl+E: tree or table, column sets, small graphs), search, colours by load and a menu on a process.
+- **Actions on processes:** end, end with all it has started, suspend and resume, priority and processor cores; on Linux also a signal and `nice`. Each is confirmed, and the process number is checked against its start time, so a reused number is not touched. A system process, or the `sshd` of the session itself, asks for a tick.
+- On Windows, what the program may not do is asked through the Windows permission prompt, for that one action.
+
+**Changed**
+- The item “Processes” of the “Monitor” view opens the task manager.
+- On a server the task manager reads the processes with one command that lives only while the manager is on screen. Where no commands can be run, it reads `/proc` over SFTP every 5 seconds and only shows.
+- On Linux with the system OpenSSH, that command goes over the shared connection of the session; no new login is made.
+- On the CPU page of this computer on Windows, the number of threads is shown, and rows without data are hidden.
+
+**Security**
+- Linux: `zbus` 5.19.2 and `zvariant` 5.15.2 (RUSTSEC-2026-0740, RUSTSEC-2026-0741: a local program could cut d256 Shell off from D-Bus or make it use up memory).
+
 ## 1.10.7 — 2026-12-29
 **Added**
 - **Read from and written to the disks since the connection** (servers and this computer). A block “This session” on the “Disk space” page and on the page of a disk: data read and written, over what time, the average speed, and below it the totals since the computer started. Every disk card has a line “↓ … ↑ … this session”. The bar under the terminal has a new item, off by default.
