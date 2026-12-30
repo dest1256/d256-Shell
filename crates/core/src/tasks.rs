@@ -23,6 +23,8 @@ pub struct Target {
 pub struct Facts {
     pub pid: u32,
     pub start: String,
+    /// When it was started, milliseconds since 1970 by the clock of its computer.
+    pub began: Option<u64>,
     pub name: String,
     pub user: String,
     /// `None`: not readable with the rights of this user.
@@ -259,6 +261,9 @@ fn vital(name: &str) -> bool {
 pub struct Viewer {
     pub uid: Option<u32>,
     pub users: HashMap<u32, String>,
+    /// Clock ticks in a second (0: not asked, taken for 100) and the second the computer started (`btime`).
+    pub ticks: u64,
+    pub boot: u64,
     /// The program's own processes here: the reading command (server) or d256 Shell itself (this computer).
     pub own_root: u32,
     /// The processes above it: the connection this command came over.
@@ -307,6 +312,7 @@ pub fn linux_facts(
     Facts {
         pid: p.pid,
         start: p.start.to_string(),
+        began: began(viewer.boot, viewer.ticks, p.start),
         user: uid.map_or_else(String::new, |u| {
             viewer
                 .users
@@ -323,6 +329,19 @@ pub fn linux_facts(
         desc: None,
         critical,
     }
+}
+
+/// `start` of `stat` counts the ticks since the computer started.
+fn began(boot: u64, ticks: u64, start: u64) -> Option<u64> {
+    let ticks = if ticks == 0 { 100 } else { ticks };
+    (boot > 0).then(|| boot * 1000 + start.saturating_mul(1000) / ticks)
+}
+
+/// `btime` of `/proc/stat`.
+pub fn boot_time(stat: &str) -> u64 {
+    stat.lines()
+        .find_map(|l| l.strip_prefix("btime ")?.trim().parse().ok())
+        .unwrap_or(0)
 }
 
 /// `pid` and everything above it.
@@ -359,11 +378,11 @@ pub const MARK: &str = "d256-ps";
 
 /// The reading command. It waits for requests (`t <nonce>` a sample, `f <nonce> pid…` the facts of new processes)
 /// and ends with its input. Every answer ends with a line `@@E <nonce>`, which the names of processes cannot know.
-const SCRIPT: &str = "echo d256-ps; \
+const SCRIPT: &str = ": d256 Shell task manager; echo d256-ps; \
 echo \"I $(getconf CLK_TCK 2>/dev/null || echo 100) $(getconf PAGESIZE 2>/dev/null || echo 4096) $(id -u) $$\"; \
 cat /etc/passwd 2>/dev/null; echo '@@E 0'; \
 while read -r op n a; do case $op in \
-t) read -r u < /proc/uptime; echo \"U $u\"; grep -E '^cpu |^cpu[0-9]' /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; \
+t) read -r u < /proc/uptime; echo \"U $u\"; grep -E '^cpu |^cpu[0-9]|^btime' /proc/stat; grep -E '^(MemTotal|MemAvailable):' /proc/meminfo; \
 echo @@S; cat /proc/[0-9]*/stat 2>/dev/null; echo; echo @@I; grep -E '^(read|write)_bytes:' /proc/[0-9]*/io 2>/dev/null; echo \"@@E $n\";; \
 f) s=; g=; x=; for p in $a; do s=\"$s /proc/$p/status\"; g=\"$g /proc/$p/cgroup\"; x=\"$x /proc/$p/exe\"; done; \
 grep '^Uid:' $s /dev/null 2>/dev/null; echo @@G; grep . $g /dev/null 2>/dev/null; echo @@X; ls -ld $x 2>/dev/null; echo @@C; \
@@ -410,6 +429,7 @@ pub struct Tick {
     pub total: u64,
     pub cores: usize,
     pub ram: u64,
+    pub boot: u64,
     pub list: Vec<Raw>,
 }
 
@@ -468,6 +488,7 @@ pub fn parse_tick(text: &str, page: u64) -> Option<Tick> {
         }
     }
     Some(Tick {
+        boot: boot_time(head),
         uptime,
         total,
         cores,
@@ -548,6 +569,7 @@ impl Linux {
     }
 
     pub fn snapshot(&mut self, tick: Tick, read: &Read, actions: bool) -> Snapshot {
+        self.viewer.boot = tick.boot;
         if self.viewer.own_root > 0 {
             self.viewer.ancestors = upwards(&tick.list, self.viewer.own_root);
             self.viewer.ancestors.remove(&self.viewer.own_root);
@@ -677,7 +699,7 @@ impl Outcome {
 }
 
 /// `$1` what to do, `$2` its value, then `pid:start` pairs. The start time is compared first.
-const ACT: &str = "o=$1; v=$2; shift 2; echo d256-act; for t; do p=${t%:*}; w=${t#*:}; \
+const ACT: &str = ": d256 Shell task action; o=$1; v=$2; shift 2; echo d256-act; for t; do p=${t%:*}; w=${t#*:}; \
 s=$(cat /proc/$p/stat 2>/dev/null); if [ -z \"$s\" ]; then echo \"$p gone\"; continue; fi; \
 s=${s##*) }; set -- $s; shift 19; if [ \"$1\" != \"$w\" ]; then echo \"$p changed\"; continue; fi; \
 case $o in sig) e=$(kill -s $v $p 2>&1);; nice) e=$(renice $v -p $p 2>&1);; \

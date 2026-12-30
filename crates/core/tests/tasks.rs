@@ -62,6 +62,17 @@ async fn whole_round(host: &str, user: &str, seconds: u32) {
         ("sleep", user, "own")
     );
     assert!(mine.exe.is_some() && !mine.critical && !mine.noaccess);
+    // started a moment ago (the containers share the clock of this one)
+    let now = std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as u64;
+    let began = mine.began.expect("start time");
+    assert!(now.abs_diff(began) < 60_000, "{now} {began}");
+    // the reading command says in `ps` whose it is
+    let named = |f: &d256shell_core::tasks::Facts| {
+        f.cmd
+            .as_deref()
+            .is_some_and(|c| c.contains(": d256 Shell task manager;"))
+    };
+    assert!(first.facts.iter().any(|f| f.kind == "d256" && named(f)));
     // the connection this list comes over asks twice before it is ended
     assert!(
         first

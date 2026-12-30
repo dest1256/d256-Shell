@@ -216,6 +216,8 @@ impl SftpConnection {
                 Ok(Some((watch, hello))) => {
                     st.page = hello.page;
                     st.linux.viewer = tasks::Viewer {
+                        ticks: hello.ticks,
+                        boot: 0,
                         uid: hello.uid,
                         users: hello.users,
                         own_root: hello.shell,
@@ -293,6 +295,7 @@ impl SftpConnection {
             );
         }
         let tick = Tick {
+            boot: tasks::boot_time(&stat),
             uptime: uptime.split_whitespace().next()?.parse().ok()?,
             total,
             cores,

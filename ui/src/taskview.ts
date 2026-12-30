@@ -208,16 +208,15 @@ export class TaskView {
       case 'cmd':
         return word(t('Command line'), 320, (p) => (p.cmd === null ? '—' : this.shown.has(key(p)) ? p.cmd : masked(p.cmd)));
       case 'start':
-        return { id, title: t('Started'), w: 140, v: (p) => Number(BigInt(p.start) / 1000n), text: (p) => this.started(p) };
+        return { id, title: t('Started'), w: 140, v: (p) => p.began ?? 0, text: (p) => this.started(p) };
       default:
         return word(t('Description'), 220, (p) => p.desc ?? '');
     }
   }
 
-  /** Windows gives the moment; Linux counts from the start of the server, which says nothing to a person. */
   private started(p: Proc): string {
-    if (!this.win() || p.start === '0') return '';
-    return new Date(Number(BigInt(p.start) / 10000n - 11644473600000n)).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    if (p.began === null) return '—';
+    return new Date(p.began).toLocaleString(locale(), { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   /** A column nobody has a figure for is not shown. */
@@ -229,7 +228,7 @@ export class TaskView {
     if (id === 'vram') return any((p) => !!p.vram);
     if (id === 'handles') return any((p) => p.handles !== null);
     if (id === 'ctr') return any((p) => !!p.ctr);
-    if (id === 'start') return this.win();
+    if (id === 'start') return any((p) => p.began !== null);
     return true;
   }
 

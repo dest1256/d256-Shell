@@ -8,6 +8,7 @@ export interface Proc {
   ppid: number;
   /** When it started, as the system counts: a string (too big for a number on Windows). */
   start: string;
+  began: number | null;
   name: string;
   user: string;
   cmd: string | null;
@@ -152,6 +153,7 @@ export class TaskSource {
       if (born !== undefined && now - born > FRESH_MS) this.born.delete(key);
       return {
         ...r,
+        began: f?.began ?? null,
         name: f?.name ?? String(r.pid),
         user: f?.user ?? '',
         cmd: f?.cmd ?? null,

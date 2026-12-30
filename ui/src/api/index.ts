@@ -205,6 +205,8 @@ export interface DirSize {
 export interface TaskFacts {
   pid: number;
   start: string;
+  /** When it was started, ms since 1970. */
+  began: number | null;
   name: string;
   user: string;
   cmd: string | null;

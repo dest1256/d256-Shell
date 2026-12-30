@@ -59,6 +59,8 @@ mod linux {
             if self.linux.viewer.own_root == 0 {
                 let me = std::process::id();
                 self.linux.viewer = tasks::Viewer {
+                    ticks: ticks(),
+                    boot: 0,
                     uid: uid_of(me),
                     users: tasks::parse_passwd(&text("/etc/passwd").unwrap_or_default()),
                     own_root: me,
@@ -88,6 +90,7 @@ mod linux {
             let stat = text("/proc/stat").unwrap_or_default();
             let (total, cores) = tasks::parse_cpu_lines(stat.lines());
             let tick = Tick {
+                boot: tasks::boot_time(&stat),
                 uptime: text("/proc/uptime")
                     .and_then(|u| u.split_whitespace().next()?.parse().ok())
                     .unwrap_or(0.0),
@@ -126,6 +129,11 @@ mod linux {
             snapshot.full = fresh;
             snapshot
         }
+    }
+
+    fn ticks() -> u64 {
+        // SAFETY: sysconf only reads a setting of the system.
+        u64::try_from(unsafe { libc::sysconf(libc::_SC_CLK_TCK) }).unwrap_or(0)
     }
 
     fn start_of(pid: u32) -> Option<String> {

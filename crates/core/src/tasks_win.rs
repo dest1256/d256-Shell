@@ -461,6 +461,8 @@ impl WinTasks {
         Facts {
             pid,
             start: p.raw.start.to_string(),
+            // the system counts 100 ns from 1601
+            began: (p.raw.start / 10_000).checked_sub(11_644_473_600_000),
             name,
             user: user.unwrap_or_default(),
             noaccess: cmd.is_none() || exe.is_none(),

@@ -13,7 +13,7 @@
 - On the CPU page of this computer on Windows, the number of threads is shown, and rows without data are hidden.
 
 **Security**
-- Linux: `zbus` 5.19.2 and `zvariant` 5.15.2 (RUSTSEC-2026-0740, RUSTSEC-2026-0741: a local program could cut d256 Shell off from D-Bus or make it use up memory).
+- Linux: `zbus` 5.19.2 and `zvariant` 5.15.2 (RUSTSEC-2026-0740, RUSTSEC-2026-0741: a local program could cut d256 Shell off from D-Bus or make it use up memory). The exception for RUSTSEC-2026-0724 is no longer needed and is removed.
 
 ## 1.10.7 — 2026-12-29
 **Added**

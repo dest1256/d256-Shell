@@ -144,7 +144,7 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
     }
     if (!body.includes('"tasks_sample"')) return route.fallback();
     const row = (pid: number, over: object) => ({ pid, ppid: 4, start: '133000000000000000', state: 'run', cpu: 1, mem: 5e7, threads: 3, prio: 8, nice: 0, r: 2048, w: 0, handles: 10, ...over });
-    const fact = (pid: number, name: string, over: object) => ({ pid, start: '133000000000000000', name, user: 'PC\\anna', cmd: name, exe: `C:\\Apps\\${name}`, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false, ...over });
+    const fact = (pid: number, name: string, over: object) => ({ pid, start: '133000000000000000', began: 1_655_000_000_000, name, user: 'PC\\anna', cmd: name, exe: `C:\\Apps\\${name}`, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false, ...over });
     return ok({
       os: 'windows',
       actions: true,

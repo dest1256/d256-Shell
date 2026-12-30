@@ -14,7 +14,3 @@ running commands on the server without a user action (the one documented excepti
 - **Actions** (end, suspend, resume, signal, `nice`, cores) run only on your confirmation, with the rights of the user who logged in: no `sudo`, no password asked. Only digits reach the command line, and a process whose start time differs from the listed one is left alone.
 - **Windows.** Direct system calls; no driver, no DLL injection, no writing into other processes. When Windows refuses an action, you may repeat it through the UAC prompt: a second copy of the program does that one described action and exits. It accepts it only when its parent is the program itself, and it has no access to passwords.
 - Command lines that look as if they hold a password are hidden until you press “Show”.
-
-## Known advisories of dependencies
-
-- [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724) (`zbus` below 6.9.0, medium). **Linux only**: a local program can send a D-Bus message that cuts d256 Shell off from D-Bus (denial of service; no passwords or keys are involved). `zbus` comes in through `tauri-plugin-opener`, which has no release with the fixed version yet. The ID is ignored in `.cargo/audit.toml` until `zbus` 6.9.0 or newer can be used.

@@ -7,9 +7,7 @@ Then for every update:
    `bash scripts/bump-version.sh patch` (fixes) · `minor` (new features) · `major` (incompatible changes).
    The script changes the number everywhere and adds a heading to `CHANGELOG.md`.
 2. **Describe the changes** in `CHANGELOG.md` under the new heading (Added / Changed / Fixed).
-3. **Review the ignored advisories** (`.cargo/audit.toml`, `deny.toml`). `RUSTSEC-2026-0724` (`zbus`, Linux): run
-   `cargo update` and see whether `zbus` is 6.9.0 or newer in `Cargo.lock`; if it is, remove the ID and its paragraph in `SECURITY.md`.
-   Do not commit the other updates of this run unless they are meant.
+3. **Review the ignored advisories** (`.cargo/audit.toml`, `deny.toml`): remove an ID as soon as the audit passes without it.
 4. **Check and build** (in the dev container, from `.devcontainer`):
    ```
    docker compose exec dev bash scripts/check-all.sh
