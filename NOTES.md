@@ -360,3 +360,13 @@ Author: dest1256.
 - Test servers have neither systemd nor procd: the integration tests put a `systemctl`, a `ubus` and a tree of their own in front.
 - A temporary Windows service needs administrator rights: the test for it is `#[ignore]` and run by hand.
 
+## 1.11.0: what of the demo is not done (accepted, left as it is)
+
+- Simple view, Processes: no “Network” column (no system tells the traffic of a process without administrator rights).
+- Properties on Windows: the “Service” of a process is not named (it is on Linux); open files have no handle numbers.
+- Properties, Memory: no video memory line (the list has the VRAM column).
+- Users: no “Disconnect session”.
+- Startup: no “Startup impact” and no publisher (the place of the entry is shown); no startup tasks of Store apps; no desktop autostart of a local Linux.
+- The crosshair (“find the process of a window”).
+- “Restart” of a process: decided against.
+
