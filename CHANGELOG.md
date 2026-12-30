@@ -6,7 +6,11 @@
 - **Actions on processes:** end, end with all it has started, suspend and resume, priority and processor cores; on Linux also a signal and `nice`. Each is confirmed, and the process number is checked against its start time, so a reused number is not touched. A system process, or the `sshd` of the session itself, asks for a tick.
 - On Windows, what the program may not do is asked through the Windows permission prompt, for that one action.
 
+- **Who uses it:** in the menu of a file or folder (the file panel of a session and both panes of the SFTP manager), and as a button on the message when a delete, rename or overwrite did not work. It shows the processes, their users, what they hold and how (open, working folder, running from there, loaded), for a folder with everything inside. From there: show in the task manager, close the program, end it by force, try again. What d256 Shell itself holds is named with its tab. On a Linux server it also says why a removal is refused: rights, `chattr +i`, a mount point, a read-only file system.
+- The task manager shows when a process was started on Linux too.
+
 **Changed**
+- The command the task manager runs on a server says in `ps` that it belongs to d256 Shell.
 - The item “Processes” of the “Monitor” view opens the task manager.
 - On a server the task manager reads the processes with one command that lives only while the manager is on screen. Where no commands can be run, it reads `/proc` over SFTP every 5 seconds and only shows.
 - On Linux with the system OpenSSH, that command goes over the shared connection of the session; no new login is made.

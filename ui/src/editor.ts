@@ -25,6 +25,7 @@ import { drawSelection, EditorView, highlightActiveLine, highlightActiveLineGutt
 import { tags as tg } from '@lezer/highlight';
 import { ApiError, editor as api_, EditBase, EditOpened } from './api';
 import { h, modal, toast } from './dom';
+import { toastBusy } from './holders';
 import { encodingTitle, ENCODINGS, supportsBom } from './encodings';
 import { icon } from './icons';
 import { schemeById } from './schemes';
@@ -326,14 +327,15 @@ export class EditorPane {
         return false;
       }
       default:
-        this.fail(e.message, e.code);
+        this.fail(e.message, e.code, true);
         return false;
     }
   }
 
-  private fail(msg: string, detail?: string): void {
+  private fail(msg: string, detail?: string, saving = false): void {
     this.status.textContent = t('Error: {0}', msg);
-    toast(msg, detail);
+    if (saving) toastBusy(msg, detail, { session: this.hooks.session() || null, paths: [this.path], retry: () => void this.save() });
+    else toast(msg, detail);
   }
 
   /** "File changed on the server": show the differences, or overwrite anyway, or cancel. */

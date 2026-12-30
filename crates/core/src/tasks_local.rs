@@ -204,7 +204,7 @@ mod linux {
         // SAFETY: plain values.
         let ok = unsafe {
             match action {
-                Action::End => libc::kill(pid, libc::SIGTERM) == 0,
+                Action::End | Action::Close => libc::kill(pid, libc::SIGTERM) == 0,
                 Action::Suspend => libc::kill(pid, libc::SIGSTOP) == 0,
                 Action::Resume => libc::kill(pid, libc::SIGCONT) == 0,
                 Action::Signal(s) => libc::kill(pid, signal(s)) == 0,

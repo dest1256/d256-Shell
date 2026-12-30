@@ -4,6 +4,7 @@ import { ApiError, ConflictAction, TransferView, transfers } from './api';
 import { clear, h, modal, toast } from './dom';
 import { icon } from './icons';
 import { decimal, t, tm } from './i18n';
+import { mayBeBusy, openWhoUses } from './holders';
 
 function fmtSize(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -80,6 +81,13 @@ export interface PanelHooks {
   sessionIds: () => string[];
   /** The live session: a retried transfer must not use a dead one. */
   currentSession: () => string;
+}
+
+/** A download that could not replace a file of this computer: who holds it. */
+export function whoButton(j: TransferView): HTMLElement | null {
+  if (j.state !== 'error' || j.kind !== 'download' || !j.error || !mayBeBusy(j.error)) return null;
+  const path = j.files === 1 ? `${j.dest.replace(/\/$/, '')}/${j.label}` : j.dest;
+  return h('button', { class: 'link', 'data-testid': 'xfer-who', onclick: () => void openWhoUses({ session: null, paths: [path], failed: tm(j.error!) }) }, t('Who uses it'));
 }
 
 export class TransferPanel {
@@ -177,7 +185,11 @@ export class TransferPanel {
       btns.push(h('button', { class: 'icon-btn', title: t('Retry'), 'data-testid': 'xfer-retry', onclick: () => void transfers.retry(j.id, { session_id: this.hooks.currentSession() }).then(() => this.kick()).catch((e) => toast(String(e instanceof Error ? e.message : e))) }, icon('refresh', 13)));
     }
     const notes: HTMLElement[] = [];
-    if (j.error) notes.push(h('div', { class: 'xf-err', 'data-testid': 'xfer-error' }, tm(j.error)));
+    if (j.error) {
+      notes.push(h('div', { class: 'xf-err', 'data-testid': 'xfer-error' }, tm(j.error)));
+      const who = whoButton(j);
+      if (who) notes.push(who);
+    }
     if (j.state === 'done' && j.skipped.length) {
       notes.push(h('div', { class: 'xf-note', title: j.skipped.join('\n'), 'data-testid': 'xfer-skipped' }, t('Skipped: {0} (hover to see)', j.skipped.length)));
     }

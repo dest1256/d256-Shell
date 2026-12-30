@@ -359,9 +359,8 @@ impl SftpConnection {
         *self.tasks.lock().await = State::default();
     }
 
-    /// Do what the user confirmed. `None`: no command can be run over this login.
-    pub async fn tasks_act(&self, action: &Action, targets: &[Target]) -> Option<Vec<Outcome>> {
-        let command = tasks::action_command(action, targets)?;
+    /// Run one command to its end and give what it wrote. `None`: no command can be run over this login.
+    pub(crate) async fn run_one(&self, command: String, limit: Duration) -> Option<String> {
         let mut watch = if let Some(handle) = self.handle() {
             let ch = tokio::time::timeout(WAIT, handle.channel_open_session())
                 .await
@@ -382,8 +381,14 @@ impl SftpConnection {
                 }
             }
         };
-        let _ = tokio::time::timeout(WAIT, read).await;
-        let text = String::from_utf8_lossy(&out);
+        let _ = tokio::time::timeout(limit, read).await;
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Do what the user confirmed. `None`: no command can be run over this login.
+    pub async fn tasks_act(&self, action: &Action, targets: &[Target]) -> Option<Vec<Outcome>> {
+        let command = tasks::action_command(action, targets)?;
+        let text = self.run_one(command, WAIT).await?;
         // without the first line the command was never run
         text.contains("d256-act")
             .then(|| tasks::parse_outcomes(&text, targets))

@@ -337,3 +337,11 @@ Author: dest1256.
 - A process is (pid, start time) everywhere; both the script and the Windows code compare the start before acting.
 - Not in stage 1: “Restart”, properties and the lower panel, “who holds” and port search, services, autostart, users, the “Less” mode.
 - Measured (test container, 32 cores, 1006 processes, 1 s): reading command 1.3 % of one core, sshd 0.9 %, program 1.2 %; first list 516 ms. The container has no `/proc/<pid>/io`, so the cost with disk columns is not measured. Window (headless Chromium, 1000 mocked rows): 1.6–1.8 %. Windows, 285 processes: 0.54 % of one core.
+
+## 1.11.0, stage 2: who uses it
+
+- Core: `holders.rs` (the Linux scripts and their parsing), `holders_run.rs` (server, SFTP fallback, this computer), `holders_win.rs`; window: `holders.ts`, `taskask.ts` (the confirmation and action, shared with the task manager).
+- Linux: a file is compared by device and inode (`[ -ef ]`, the inode column of `maps`), a folder by path. A server and this computer run the same scripts. Over SFTP only links are read, by path, and no reason is told.
+- Windows: a file is asked of the Restart Manager; a folder by the handle list (a worker that hangs on a handle is left behind after 400 ms), the working folder from the PEB, modules. The whole search has 20 s.
+- The tab of a holder: its parents include the shell that `term_context` finds for a terminal of the same server, or the child of a local terminal.
+- Measured: server with 1000 processes, under 1 s (200 holders); Windows host, a folder or a file about 1.2 s.

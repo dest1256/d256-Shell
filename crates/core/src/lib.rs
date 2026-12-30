@@ -4,6 +4,10 @@ pub mod cpuid;
 pub mod dirsize;
 pub mod diskio;
 pub mod filelock;
+pub mod holders;
+mod holders_run;
+#[cfg(windows)]
+mod holders_win;
 pub mod hub;
 pub mod keyfile;
 pub mod known_hosts;

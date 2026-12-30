@@ -701,3 +701,17 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
   .tk-mini small span { display: none; }
   .tk-search { width: 150px; }
 }
+
+/* "Who uses it" */
+.modal.wh { width: min(880px, 94vw); max-width: none; }
+.wh-path { white-space: pre-wrap; word-break: break-all; color: var(--muted); }
+.wh-list { max-height: 45vh; overflow: auto; margin: 8px 0; }
+.wh-wait { display: flex; align-items: center; gap: 10px; padding: 12px 0; }
+.wh-table { width: 100%; border-collapse: collapse; }
+.wh-table th, .wh-table td { text-align: left; vertical-align: top; padding: 5px 8px; border-bottom: 1px solid var(--border); }
+.wh-how { word-break: break-all; }
+.wh-how b { font-weight: 600; white-space: nowrap; }
+.wh-act { white-space: nowrap; text-align: right; }
+.wh-act button { margin-left: 4px; }
+.wh-own { font-weight: 600; font-size: 12px; }
+.toast .toast-act { margin-left: 10px; }

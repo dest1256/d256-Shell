@@ -284,6 +284,7 @@ impl SftpConnection {
         let fg_comm = chain.fg.and_then(|f| stats.get(&f).map(|s| s.comm.clone()));
         Ok(json!({
             "found": true,
+            "pid": shell_pid,
             "shell": st.comm,
             "root": root,
             "cwd": cwd,

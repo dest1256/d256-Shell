@@ -13,6 +13,7 @@ use std::sync::Mutex;
 
 mod engines;
 mod folders;
+mod holders;
 mod layers;
 mod local;
 mod tasks;
@@ -127,6 +128,9 @@ pub struct Service {
     localmon: Mutex<crate::localmon::LocalMonitor>,
     /// The task manager of this computer.
     localtasks: Mutex<crate::tasks_local::LocalTasks>,
+    /// The "who uses it" searches that are running, by the token the window gave them.
+    searches:
+        Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     dirsizes: crate::dirsize::Jobs,
     localspace: Mutex<crate::space::LocalSpace>,
 }
@@ -212,6 +216,7 @@ impl Service {
             askpass_exe: std::env::current_exe().unwrap_or_default(),
             localmon: Mutex::new(crate::localmon::LocalMonitor::new()),
             localtasks: Default::default(),
+            searches: Default::default(),
             dirsizes: crate::dirsize::Jobs::with_log(log),
             localspace: Default::default(),
         }
@@ -777,6 +782,7 @@ impl Service {
                 Ok(json!({}))
             }
             m if m.starts_with("tasks_") => self.tasks_call(m, &params),
+            m if m.starts_with("holders_") => self.holders_call(m, &params),
             "monitor_gpu_stop" => {
                 self.hub.monitor_gpu_stop(&need("session_id")?);
                 Ok(json!({}))

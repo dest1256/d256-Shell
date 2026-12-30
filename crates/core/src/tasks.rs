@@ -618,6 +618,8 @@ impl Linux {
 pub enum Action {
     /// SIGTERM on Linux, TerminateProcess on Windows.
     End,
+    /// Ask the program to close: its windows on Windows (it may ask to save), SIGTERM on Linux.
+    Close,
     Suspend,
     Resume,
     /// Linux.
@@ -639,6 +641,7 @@ impl Action {
     pub fn parse(name: &str, value: &str) -> Option<Action> {
         Some(match name {
             "end" => Action::End,
+            "close" => Action::Close,
             "suspend" => Action::Suspend,
             "resume" => Action::Resume,
             "signal" => Action::Signal(SIGNALS.iter().find(|s| **s == value)?),
@@ -655,6 +658,7 @@ impl Action {
     pub fn words(&self) -> (&'static str, String) {
         match self {
             Action::End => ("end", String::new()),
+            Action::Close => ("close", String::new()),
             Action::Suspend => ("suspend", String::new()),
             Action::Resume => ("resume", String::new()),
             Action::Signal(s) => ("signal", (*s).to_string()),
@@ -667,7 +671,7 @@ impl Action {
     /// What the script of a server does for it; `None` for what only Windows has.
     fn script_op(&self) -> Option<(&'static str, String)> {
         Some(match self {
-            Action::End => ("sig", "TERM".into()),
+            Action::End | Action::Close => ("sig", "TERM".into()),
             Action::Suspend => ("sig", "STOP".into()),
             Action::Resume => ("sig", "CONT".into()),
             Action::Signal(s) => ("sig", (*s).into()),

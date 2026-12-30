@@ -107,8 +107,9 @@ export function confirmDialog(title: string, text: string, okLabel = 'OK', dange
   ).then((v) => v === true);
 }
 
-export function toast(msg: string, detail?: string): void {
+export function toast(msg: string, detail?: string, action?: { label: string; run: () => void }): void {
   const el = h('div', { class: 'toast', role: 'alert' }, msg);
+  if (action) el.append(h('button', { class: 'link toast-act', 'data-testid': 'toast-action', onclick: () => (el.remove(), action.run()) }, action.label));
   if (detail) {
     const d = h('pre', { class: 'detail' }, detail);
     d.style.display = 'none';

@@ -74,6 +74,12 @@ export class MonitorPane {
     } else this.monitor.restart();
   }
 
+  /** The task manager with this process selected. */
+  reveal(pid: number, start: string): void {
+    this.show('tasks');
+    this.tasks.show(pid, start);
+  }
+
   private setMode(mode: Mode): void {
     this.mode = mode;
     this.paint();

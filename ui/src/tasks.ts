@@ -176,8 +176,9 @@ export class TaskSource {
     this.ready = true;
   }
 
-  act(action: string, value: string, targets: TaskTarget[], elevated = false): Promise<{ results: TaskOutcome[] }> {
-    return api.tasksAct(this.sessionId?.() ?? null, action, value, targets, elevated);
+  /** Where actions go: the session of the server, or null for this computer. */
+  get target(): string | null {
+    return this.sessionId?.() ?? null;
   }
 
   affinity(pid: number): Promise<{ affinity: string | null }> {

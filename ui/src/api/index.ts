@@ -202,6 +202,36 @@ export interface DirSize {
 
 /** A card of "Disk space": a disk, a volume on several disks, a ZFS pool, a network share or a drive letter. */
 /** What the disks have read and written since their computer started. */
+/** One way a process holds something. */
+export interface HolderHow {
+  kind: 'open' | 'cwd' | 'run' | 'map';
+  path: string;
+}
+
+export interface Holder extends TaskTarget {
+  name: string;
+  user: string;
+  how: HolderHow[];
+  more: number;
+  critical: boolean;
+  /** It has a window that can be asked to close. */
+  window: boolean;
+  /** d256 Shell itself: the program, a terminal tab, or the file operations of this connection. */
+  own: '' | 'app' | 'tab' | 'session';
+  term: string | null;
+}
+
+export interface HoldersFound {
+  os: 'linux' | 'windows';
+  holders: Holder[];
+  /** Why the system does not let it be removed (Linux). */
+  reason: { code: 'readonly' | 'mount' | 'immutable' | 'append' | 'permission' | 'sticky'; path: string } | null;
+  incomplete: boolean;
+  timed_out: boolean;
+  remote: boolean;
+  cancelled: boolean;
+}
+
 export interface TaskFacts {
   pid: number;
   start: string;
@@ -253,7 +283,7 @@ export interface TaskTarget {
 
 export interface TaskOutcome {
   pid: number;
-  code: 'ok' | 'gone' | 'changed' | 'denied' | 'failed' | 'cancelled';
+  code: 'ok' | 'gone' | 'changed' | 'denied' | 'failed' | 'cancelled' | 'nowindow';
   message: string;
 }
 
@@ -402,6 +432,8 @@ export const api = {
   /** The task manager is on no screen any more: the reading command on the server ends. */
   tasksStop: (session_id: string) => call<unknown>('tasks_stop', { session_id }),
   tasksAct: (session_id: string | null, action: string, value: string, targets: TaskTarget[], elevated = false) => call<{ results: TaskOutcome[] }>('tasks_act', { ...(session_id ? { session_id } : {}), action, value, targets, elevated }),
+  holdersFind: (session_id: string | null, paths: string[], token: string) => call<HoldersFound>('holders_find', { ...(session_id ? { session_id } : {}), paths, token }),
+  holdersCancel: (token: string) => call<unknown>('holders_cancel', { token }),
   tasksAffinity: (session_id: string | null, pid: number) => call<{ affinity: string | null }>('tasks_affinity', session_id ? { session_id, pid } : { pid }),
   monitorGpuStop: (session_id: string) => call<unknown>('monitor_gpu_stop', { session_id }),
   monitorSample: (session_id: string, info = false, want: string[] | null = null) => call<Record<string, unknown>>('monitor_sample', want ? { session_id, info, want } : { session_id, info }),

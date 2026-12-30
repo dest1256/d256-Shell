@@ -1,7 +1,7 @@
 // The task manager inside the "Monitor" tab of a session: the simple view (applications, background and system
 // processes; details) and the advanced one (tree or table, columns, actions). Nothing is done to a process without
 // the user's word, and every action names the process by its number AND the time it started.
-import { ApiError, TaskOutcome } from './api';
+import { askProcess, actOnProcesses } from './taskask';
 import { clear, h, modal, popupMenu, MenuItem, setText, toast } from './dom';
 import { icon } from './icons';
 import { t, locale } from './i18n';
@@ -91,6 +91,8 @@ export class TaskView {
   /** Processes whose hidden words are shown. */
   private shown = new Set<string>();
   private reveal = false;
+  /** A process asked for from outside, not listed yet. */
+  private wanted = '';
   private raf = 0;
   private off: (() => void)[];
   private grid: Grid<Proc> | null = null;
@@ -287,7 +289,21 @@ export class TaskView {
 
   // ---------------------------------------------------------------- the frame
 
+  /** Select a process and bring it into view ("Show" of "who uses it"). */
+  show(pid: number, start: string): void {
+    this.wanted = `${pid}:${start}`;
+    this.q = this.search.value = '';
+    // the list by number holds every process
+    if (this.mode === 'simple') this.saved.tab = 'details';
+    this.render();
+  }
+
   render(): void {
+    if (this.wanted && this.proc(this.wanted)) {
+      this.sel = this.wanted;
+      this.wanted = '';
+      this.reveal = true;
+    }
     const windows = this.win();
     const shape = `${this.mode} ${this.saved.tab} ${this.saved.tree} ${this.src.ready} ${windows}`;
     if (shape !== this.shape) this.build(shape);
@@ -754,25 +770,8 @@ export class TaskView {
     void this.ask(title, '', label, [p]).then((ok) => (ok ? this.perform(action, value, [p]) : undefined));
   }
 
-  /** The question before an action; for what the system or the connection depends on, a box has to be ticked too. */
   private ask(title: string, text: string, label: string, procs: Proc[], extra = ''): Promise<boolean> {
-    const critical = procs.find((x) => x.critical);
-    const p = procs[0];
-    return modal<boolean>((close) => {
-      const go = h('button', { type: 'button', class: 'danger', 'data-testid': 'tk-confirm-ok', onclick: () => close(true) }, label) as HTMLButtonElement;
-      const box = h('input', { type: 'checkbox', 'data-testid': 'tk-confirm-check' }) as HTMLInputElement;
-      box.addEventListener('change', () => (go.disabled = !box.checked));
-      go.disabled = !!critical;
-      return h(
-        'div',
-        { role: 'dialog', 'data-testid': 'tk-confirm', class: critical ? 'tk-strict' : '' },
-        h('h3', {}, title),
-        critical ? h('p', {}, t('The system, or your connection to it, may depend on this process: it may stop responding, restart, or the connection may break. Unsaved data will be lost.')) : text ? h('p', {}, text) : null,
-        h('p', { class: 'muted' }, [`PID ${p.pid}`, p.user, extra].filter(Boolean).join(' · ')),
-        critical ? h('label', { class: 'tk-check' }, box, h('span', {}, t('I understand that the system may stop working'))) : null,
-        h('div', { class: 'row end' }, h('button', { type: 'button', 'data-testid': 'tk-confirm-cancel', onclick: () => close(false) }, t('Cancel')), go),
-      );
-    }).then((v) => v === true);
+    return askProcess(title, text, label, procs, extra);
   }
 
   private async niceDialog(p: Proc): Promise<void> {
@@ -823,43 +822,7 @@ export class TaskView {
     if (value !== null) await this.perform('affinity', value, [p]);
   }
 
-  private async perform(action: string, value: string, procs: Proc[], elevated = false): Promise<void> {
-    let results: TaskOutcome[];
-    try {
-      results = (await this.src.act(action, value, procs.map((p) => ({ pid: p.pid, start: p.start })), elevated)).results;
-    } catch (e) {
-      return toast(e instanceof ApiError ? e.message : String(e));
-    }
-    this.src.refresh();
-    const failed = results.filter((r) => r.code !== 'ok' && !(r.code === 'gone' && results.length > 1));
-    if (!failed.length) return toast(results.length > 1 ? t('Processes ended: {0}', results.filter((r) => r.code === 'ok').length) : t('Done'));
-    const denied = failed.filter((r) => r.code === 'denied');
-    // Windows can be asked for administrator rights for this one action
-    if (denied.length && this.src.local && this.win() && !elevated) {
-      const again = procs.filter((p) => denied.some((r) => r.pid === p.pid));
-      const ok = await modal<boolean>((close) =>
-        h(
-          'div',
-          { role: 'dialog', 'data-testid': 'tk-elevate' },
-          h('h3', {}, t('Access is denied.')),
-          h('p', {}, t('Do this once with administrator rights? Windows will ask you to confirm. The program itself is not restarted.')),
-          h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false) }, t('Cancel')), h('button', { type: 'button', class: 'primary', 'data-testid': 'tk-elevate-ok', onclick: () => close(true) }, t('Run as administrator'))),
-        ),
-      );
-      if (ok) await this.perform(action, value, again, true);
-      return;
-    }
-    const f = failed[0];
-    if (f.code === 'cancelled') return;
-    const who = procs.find((p) => p.pid === f.pid);
-    const reason =
-      f.code === 'gone'
-        ? t('The process has already exited.')
-        : f.code === 'changed'
-          ? t('This number now belongs to another process: nothing was done.')
-          : f.code === 'denied'
-            ? t('Not permitted: the process belongs to {0}.', who?.user || '—')
-            : t('The action failed.');
-    toast(reason, f.message || undefined);
+  private async perform(action: string, value: string, procs: Proc[]): Promise<void> {
+    await actOnProcesses({ session: this.src.target, windows: this.win(), done: () => this.src.refresh() }, action, value, procs);
   }
 }

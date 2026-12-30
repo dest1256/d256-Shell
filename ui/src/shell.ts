@@ -12,6 +12,8 @@ import { engineName, overridesFor, watchOverrides } from './layers';
 import { clear, confirmDialog, h, modal, popupMenu, promptDialog, toast } from './dom';
 import { Explorer } from './explorer';
 import { SftpManager } from './sftpmgr';
+import { setWhoHost } from './holders';
+import type { MonitorPane } from './monpane';
 import { MonitorBar, barParts } from './monbar';
 import { LOCAL_TARGET, monitors } from './monitor';
 import { MonitorColumn } from './moncol';
@@ -63,6 +65,10 @@ interface Tab {
   restart?: () => Promise<void>;
   /** Type a line into the shell of this SSH tab (the manager's unpack command, after the user confirmed it). */
   typeLine?: (line: string) => boolean;
+  /** The backend ids of the terminals of the tab. */
+  terminals?: () => (string | null)[];
+  /** The task manager of the tab with a process selected. */
+  showProcess?: (pid: number, start: string) => void;
   /** The tab as it is written down for the next start (null: not restored). */
   saved?: () => SavedTab | null;
   /** How this SSH tab was connected: the SFTP manager of the same server logs in the same way. */
@@ -168,6 +174,32 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     statusSessions.textContent = n ? t('Connected: {0}', n) : '';
   }
   let onActivate: (id: string) => void = () => undefined;
+  setWhoHost({
+    tabOfTerm: (term) => {
+      const tb = tabs.find((x) => x.terminals?.().includes(term));
+      return tb ? { title: tb.title, close: () => void closeTab(tb.id) } : null;
+    },
+    showProcess: (session, pid, start) => {
+      const has = (x: Tab | undefined) => (x?.showProcess ? x : undefined);
+      let tb: Tab | undefined;
+      if (session === null) {
+        // this computer: any local tab, the one in front first
+        const local = (x: Tab) => !!x.local && !!x.showProcess;
+        tb = has(tabs.find((x) => x.id === activeId && local(x))) ?? tabs.find(local);
+      } else {
+        const mine = tabs.find((x) => x.sessions?.includes(session));
+        // the SFTP manager has a login of its own: the terminal tab of the same saved server shows it
+        tb = has(mine) ?? (mine?.iconKey ? tabs.find((x) => x.iconKey === mine.iconKey && !!x.showProcess) : undefined);
+      }
+      if (!tb) return null;
+      const found = tb;
+      return () => {
+        activate(found.id);
+        found.showProcess!(pid, start);
+      };
+    },
+  });
+
   function activate(id: string): void {
     activeId = id;
     renderTabs();
@@ -394,13 +426,13 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       if (panes.has('monitor')) return panes.activate('monitor');
       const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
-      const pane = new MonitorPane(mon, {
+      const pane = (monitorPane = new MonitorPane(mon, {
         session: null,
         openFolder: (dir) => {
           exWrap.hidden = false;
           void explorer.load(dir);
         },
-      });
+      }));
       panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
     panes.add({ id: 'term', title: t('Terminal'), view: h('div', { class: 'session-term' }, h('div', { class: 'term-col' }, term.el, bar.el)), closable: false, onShow: () => term.show() });
@@ -417,6 +449,9 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tab.dirty = () => panes.anyDirty();
     tab.restart = () => term.restart();
     tab.duplicate = () => localTerminal(title, key, local, testid, runKey);
+    let monitorPane: MonitorPane | null = null;
+    tab.terminals = () => [term.id];
+    tab.showProcess = (pid, start) => void openMonitor().then(() => monitorPane?.reveal(pid, start));
     // a script that is running is written down (a finished one and a plain shell are not)
     if (local.script) tab.saved = () => (tab.state === 'off' ? null : { kind: 'run', id: local.script as string, title: tab.title });
     addLocalTab(tab);
@@ -647,6 +682,10 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     // virtualenv and foreground program (found on the server, shown to the user before it is typed into the copy).
     const side = new PaneSet(true, () => setSide(false));
     let copies = 0;
+    const copyTerms = new Set<TerminalView>();
+    let monitorPane: MonitorPane | null = null;
+    tab.terminals = () => [terminal.id, ...[...copyTerms].map((c) => c.id)];
+    tab.showProcess = (pid, start) => void openMonitor().then(() => monitorPane?.reveal(pid, start));
     let source: TerminalView = terminal; // the terminal that was focused last: that one is duplicated
     terminal.el.addEventListener('focusin', () => (source = terminal));
     function setSide(on: boolean): void {
@@ -668,6 +707,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         { over: await overridesFor(s.serverId), prefill: prefill ? prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: [], env: src.envCommands },
       );
       copy.el.addEventListener('focusin', () => (source = copy));
+      copyTerms.add(copy);
       const watch = watchClone(src, copy);
       side.add({
         id: pid,
@@ -681,6 +721,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         dispose: () => {
           if (source === copy) source = terminal;
           watch.cancel();
+          copyTerms.delete(copy);
           copy.dispose();
         },
         beforeClose: () => confirmDialog(t('Close the terminal copy?'), t('The connection of this copy will be closed and the programs running in it will be interrupted.'), t('Close'), true),
@@ -752,13 +793,13 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       if (panes.has('monitor')) return panes.activate('monitor');
       const { MonitorPane } = await import('./monpane');
       if (panes.has('monitor')) return panes.activate('monitor');
-      const pane = new MonitorPane(mon, {
+      const pane = (monitorPane = new MonitorPane(mon, {
         session: sessionNow,
         openFolder: (dir) => {
           exWrap.hidden = false;
           void explorer.load(dir);
         },
-      });
+      }));
       panes.add({ id: 'monitor', title: t('Monitor'), view: pane.el, closable: true, onShow: () => pane.shown(), dispose: () => pane.dispose() });
     }
 

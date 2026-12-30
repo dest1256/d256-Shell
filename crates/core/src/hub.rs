@@ -444,6 +444,22 @@ pub struct Hub {
     pub transfers: Arc<crate::transfers::Transfers>,
 }
 
+/// Holders at or under the shell of a terminal belong to its tab.
+fn mark_tab(found: &mut crate::holders::Found, term: &str, shell: u32) {
+    let mine: Vec<u32> = found
+        .holders
+        .iter()
+        .map(|h| h.pid)
+        .filter(|&pid| found.under(pid, shell))
+        .collect();
+    for h in &mut found.holders {
+        if mine.contains(&h.pid) {
+            h.own = "tab";
+            h.term = Some(term.to_string());
+        }
+    }
+}
+
 fn new_id() -> String {
     let mut b = [0u8; 8];
     getrandom::fill(&mut b).expect("rng");
@@ -1428,6 +1444,61 @@ impl Hub {
                 "monitor_no_answer",
                 "Monitoring is unavailable: the server does not provide /proc (Linux is required).",
             )),
+        }
+    }
+
+    /// Who holds files of the server of a session. A holder that runs under the shell of one of this server's terminal
+    /// tabs is marked with that terminal.
+    pub fn holders(
+        &self,
+        session_id: &str,
+        paths: &[String],
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<crate::holders::Found, ApiError> {
+        let conn = self.sftp(session_id)?;
+        let mut found = self.rt.block_on(conn.holders(paths, cancel));
+        if found.holders.is_empty() {
+            return Ok(found);
+        }
+        let terms: Vec<String> = {
+            let sessions = self.sessions.lock().expect("lock");
+            let server = |id: &str| {
+                sessions
+                    .get(id)
+                    .map(|s| (s.info.host.clone(), s.info.port, s.info.username.clone()))
+            };
+            let this = server(session_id);
+            self.terms
+                .lock()
+                .expect("lock")
+                .iter()
+                .filter(|(_, t)| !t.ssh_session.is_empty() && server(&t.ssh_session) == this)
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        for term in terms {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                break;
+            }
+            let Some(shell) = self
+                .term_context_once(&term)
+                .ok()
+                .and_then(|v| v["pid"].as_u64())
+            else {
+                continue;
+            };
+            mark_tab(&mut found, &term, shell as u32);
+        }
+        Ok(found)
+    }
+
+    /// The same for this computer: the holders that a local terminal tab started are marked.
+    pub fn mark_local_tabs(&self, found: &mut crate::holders::Found) {
+        let terms = self.terms.lock().expect("lock");
+        for (id, t) in terms.iter().filter(|(_, t)| t.ssh_session.is_empty()) {
+            if let Some(shell) = t.session.pid() {
+                mark_tab(found, id, shell);
+            }
         }
     }
 

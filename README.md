@@ -88,6 +88,10 @@ Local terminals get the same bar as SSH sessions, for your own computer: process
 
 In the “Monitor” tab of a session, switch “Monitor | Task Manager”: the processes of this computer (local session) or of the server (SSH session). The **simple** view groups them into Applications, Background and System; the **advanced** one (Ctrl+E) has a tree or a table, column sets and graphs. Search, colours by load, and from the menu of a process: end, end the tree, suspend, priority, processor cores, and on Linux signals and `nice`, each with a confirmation and a check that the number still belongs to the same process. No `sudo`; on Windows what needs more rights goes through the UAC prompt, one action at a time.
 
+### Who uses it
+
+Right-click a file or folder in the file panel or the SFTP manager, or press the button on the message of a delete or rename that failed: the processes that hold it (for a folder, anything inside), their users and how (open, working folder, running from there, loaded). Show a process in the task manager, close its program, end it by force, and try again. What d256 Shell itself holds is named with its tab. On a Linux server the reason of a refusal is told too: rights, `chattr +i`, a mount point, a read-only file system. Without root or administrator rights the list can be incomplete, and the window says so.
+
 ### Languages
 
 English, Русский, Español, Deutsch, Français, Português (Brasil), 简体中文 and 日本語. The default follows the system language; change it in Settings → Language.

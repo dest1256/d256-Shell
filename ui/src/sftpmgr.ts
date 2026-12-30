@@ -4,12 +4,13 @@
 // of the two folders and the quick filter.
 import { api, ApiError, DirEntry, Settings, TransferView, transfers } from './api';
 import { clear, confirmDialog, h, modal, toast } from './dom';
-import { Explorer, formatSize, Mark } from './explorer';
+import { Explorer, formatSize, Mark, BatchResult } from './explorer';
 import { icon } from './icons';
 import { locale, t, tm } from './i18n';
 import { PaneSet } from './panes';
 import { getSettings, onSettings, updateSettings } from './settings';
-import { startTransfer, TransferPanel } from './transfers';
+import { startTransfer, TransferPanel, whoButton } from './transfers';
+import { openWhoUses } from './holders';
 import { pref } from './util';
 
 /** A path of the local explorer (`/C:/Users/me`) as the operating system writes it (`C:\Users\me`). */
@@ -261,7 +262,7 @@ class QueuePanel {
       h('td', {}, j.kind === 'upload' ? '→ ' + t('to the server') : '← ' + t('to this computer')),
       h('td', { class: 'm', title: j.dest }, j.dest),
       h('td', { class: 'r m' }, j.total ? formatSize(j.total) : ''),
-      h('td', {}, status, retry, cancel),
+      h('td', {}, status, whoButton(j), retry, cancel),
     );
   }
 }
@@ -619,8 +620,10 @@ export class SftpManager {
       const job = await TransferPanel.wait(id);
       if (job.state !== 'done' || job.skipped.length) return void this.log.add(t('Not everything was copied: the originals stay'), 'err');
       const paths = items.map((i) => i.path);
-      const r = upload ? await api.lfs<{ errors: unknown[] }>('trash', { paths }) : await api.fs<{ errors: unknown[] }>(this.session, 'delete', { paths });
+      const r = upload ? await api.lfs<BatchResult>('trash', { paths }) : await api.fs<BatchResult>(this.session, 'delete', { paths });
       this.log.add(r.errors.length ? t('Some originals could not be deleted') : t('The originals are deleted'), r.errors.length ? 'err' : 'ok');
+      const first = r.errors[0];
+      if (first) toast(t('Some originals could not be deleted'), first.message, { label: t('Who uses it'), run: () => void openWhoUses({ session: upload ? null : this.session, paths: r.errors.map((e) => e.path), failed: first.message }) });
       await from.explorer.reload();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : String(e instanceof Error ? e.message : e));

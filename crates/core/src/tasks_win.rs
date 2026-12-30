@@ -33,7 +33,7 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
+    IsWindowVisible, PostMessageW, GWL_EXSTYLE, GW_OWNER, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 
 #[link(name = "ntdll")]
@@ -192,7 +192,7 @@ fn list() -> Vec<Listed> {
     out
 }
 
-struct Handle(HANDLE);
+pub(crate) struct Handle(pub(crate) HANDLE);
 
 impl Drop for Handle {
     fn drop(&mut self) {
@@ -201,7 +201,7 @@ impl Drop for Handle {
     }
 }
 
-fn open(pid: u32, access: u32) -> Result<Handle, u32> {
+pub(crate) fn open(pid: u32, access: u32) -> Result<Handle, u32> {
     // SAFETY: plain values.
     let h = unsafe { OpenProcess(access, 0, pid) };
     if h.is_null() {
@@ -220,11 +220,11 @@ fn created(h: &Handle) -> Option<u64> {
     (ok != 0).then(|| (u64::from(t[0].dwHighDateTime) << 32) | u64::from(t[0].dwLowDateTime))
 }
 
-fn wide(s: &str) -> Vec<u16> {
+pub(crate) fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn image_path(h: &Handle) -> Option<String> {
+pub(crate) fn image_path(h: &Handle) -> Option<String> {
     let mut buf = vec![0u16; 4096];
     let mut len = buf.len() as u32;
     // SAFETY: a buffer and its length in characters.
@@ -560,6 +560,7 @@ fn act_one(action: &Action, t: &Target) -> Outcome {
         Action::End => PROCESS_TERMINATE,
         Action::Suspend | Action::Resume => PROCESS_SUSPEND_RESUME,
         Action::Priority(_) | Action::Affinity(_) => PROCESS_SET_INFORMATION,
+        Action::Close => PROCESS_QUERY_LIMITED_INFORMATION,
         _ => return Outcome::new(t.pid, "failed", ""),
     };
     // the handle holds on to the process: its number cannot go to another one while it is open
@@ -569,6 +570,9 @@ fn act_one(action: &Action, t: &Target) -> Outcome {
     };
     if created(&h).map(|c| c.to_string()).as_deref() != Some(t.start.as_str()) {
         return Outcome::new(t.pid, "changed", "");
+    }
+    if *action == Action::Close {
+        return close_windows(t.pid);
     }
     // SAFETY: an open handle with the rights asked for; plain values.
     let ok = unsafe {
@@ -597,6 +601,71 @@ fn act_one(action: &Action, t: &Target) -> Outcome {
         // SAFETY: no arguments.
         failed(t.pid, unsafe { GetLastError() })
     }
+}
+
+/// Ask a program to close, as a click on the cross of its windows does; it may ask to save first.
+fn close_windows(pid: u32) -> Outcome {
+    unsafe extern "system" fn each(window: HWND, data: LPARAM) -> i32 {
+        // SAFETY: `data` is the address of the pair below, which lives while the windows are listed.
+        unsafe {
+            let want = &mut *(data as *mut (u32, Vec<HWND>));
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(window, &mut pid);
+            if pid == want.0 && IsWindowVisible(window) != 0 {
+                want.1.push(window);
+            }
+        }
+        1
+    }
+    let mut want: (u32, Vec<HWND>) = (pid, Vec::new());
+    // SAFETY: the callback gets the address of `want`, which outlives the call.
+    unsafe { EnumWindows(Some(each), (&raw mut want) as LPARAM) };
+    if want.1.is_empty() {
+        return Outcome::new(pid, "nowindow", "");
+    }
+    for window in want.1 {
+        // SAFETY: a message without parameters; a window that is gone by now is refused by the system.
+        if unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } == 0 {
+            // SAFETY: no arguments.
+            return failed(pid, unsafe { GetLastError() });
+        }
+    }
+    Outcome::new(pid, "ok", "")
+}
+
+/// The parent of every process.
+pub(crate) fn parents() -> HashMap<u32, u32> {
+    list().iter().map(|p| (p.raw.pid, p.raw.ppid)).collect()
+}
+
+/// What "who uses it" shows of a process.
+pub(crate) struct Known {
+    pub pid: u32,
+    pub start: u64,
+    pub name: String,
+    pub user: String,
+    pub critical: bool,
+    pub window: bool,
+}
+
+pub(crate) fn describe(pids: &HashSet<u32>) -> Vec<Known> {
+    let titles = windows();
+    let mut tasks = WinTasks::default();
+    list()
+        .iter()
+        .filter(|p| pids.contains(&p.raw.pid))
+        .map(|p| {
+            let f = tasks.facts(p, false);
+            Known {
+                pid: p.raw.pid,
+                start: p.raw.start,
+                name: f.name,
+                user: f.user,
+                critical: f.critical,
+                window: titles.contains_key(&p.raw.pid),
+            }
+        })
+        .collect()
 }
 
 pub fn act(action: &Action, targets: &[Target]) -> Vec<Outcome> {
@@ -831,6 +900,8 @@ mod tests {
             start: "1".into(),
         }];
         assert_eq!(act(&Action::End, &other)[0].code, "changed");
+        // it has no window: it cannot be asked to close, and it stays
+        assert_eq!(act(&Action::Close, &t)[0].code, "nowindow");
         assert_eq!(act(&Action::Suspend, &t)[0].code, "ok");
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert_eq!(found(&mut tasks, pid).1.state, "stop");

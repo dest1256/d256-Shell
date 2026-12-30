@@ -5,13 +5,14 @@ import { chmodDialog, ownerDialog, propertiesDialog } from './explorer-extra';
 import { native } from './native';
 import { startTransfer, TransferPanel } from './transfers';
 import { clear, confirmDialog, h, modal, promptDialog, toast } from './dom';
+import { mayBeBusy, openWhoUses, toastBusy } from './holders';
 import { icon } from './icons';
 import { errText, pref } from './util';
 import { t, tm, locale, decimal } from './i18n';
 
 const ROW = 26;
 
-interface BatchResult {
+export interface BatchResult {
   done: string[];
   errors: { path: string; message: string }[];
 }
@@ -740,11 +741,23 @@ export class Explorer {
     return this.local ? api.lfs<T>(op, params) : api.fs<T>(this.sessionId, op, params);
   }
 
-  private async run<T>(fn: () => Promise<T>): Promise<T | null> {
+  /** Whom "who uses it" asks: the session of the server, or null for this computer. */
+  private get whoSession(): string | null {
+    return this.local ? null : this.sessionId;
+  }
+
+  /** The processes that hold the selection, or anything in the selected folders. */
+  whoUses(): void {
+    const paths = this.usable(this.selectedEntries()).map((e) => this.join(e.name));
+    if (paths.length) void openWhoUses({ session: this.whoSession, paths }).then(() => this.body.focus());
+  }
+
+  private async run<T>(fn: () => Promise<T>, busy?: { paths: string[]; retry: () => void }): Promise<T | null> {
     try {
       return await this.retrying(fn);
     } catch (e) {
       if (e instanceof ApiError && (e.code === 'connection_lost' || e.code === 'no_session')) this.showLost();
+      else if (busy) toastBusy(e instanceof ApiError ? e.message : String(e), e instanceof ApiError ? e.code : undefined, { session: this.whoSession, ...busy });
       else toast(e instanceof ApiError ? e.message : String(e), e instanceof ApiError ? e.code : undefined);
       return null;
     } finally {
@@ -752,10 +765,13 @@ export class Explorer {
     }
   }
 
-  private report(verb: string, r: BatchResult): void {
+  private report(verb: string, r: BatchResult, retry?: () => void): void {
     if (!r.errors.length) return;
     const first = r.errors[0];
-    toast(t('{0}: errors {1} of {2}. “{3}”: {4}', verb, r.errors.length, r.done.length + r.errors.length, first.path.split('/').pop(), first.message), r.errors.map((e) => `${e.path}: ${e.message}`).join('\n'));
+    const text = t('{0}: errors {1} of {2}. “{3}”: {4}', verb, r.errors.length, r.done.length + r.errors.length, first.path.split('/').pop(), first.message);
+    const detail = r.errors.map((e) => `${e.path}: ${e.message}`).join('\n');
+    if (retry && mayBeBusy(first.message)) toast(text, detail, { label: t('Who uses it'), run: () => void openWhoUses({ session: this.whoSession, paths: [first.path], failed: first.message, retry }) });
+    else toast(text, detail);
   }
 
   async newFolder(): Promise<void> {
@@ -780,7 +796,11 @@ export class Explorer {
     const dot = e.kind === 'file' ? e.name.lastIndexOf('.') : -1;
     const name = await promptDialog(t('Rename'), t('New name'), e.name, t('Rename'), [0, dot > 0 ? dot : e.name.length]);
     if (!name || name === e.name) return;
-    const r = await this.run(() => this.fsx<{ path: string }>('rename', { path: this.join(e.name), name: name.trim() }));
+    await this.renameTo(this.join(e.name), name.trim());
+  }
+
+  private async renameTo(path: string, name: string): Promise<void> {
+    const r = await this.run(() => this.fsx<{ path: string }>('rename', { path, name }), { paths: [path], retry: () => void this.renameTo(path, name) });
     if (r) await this.reloadSelect(r.path);
   }
 
@@ -795,9 +815,14 @@ export class Explorer {
     const stat = `${c.files} ${c.files === 1 ? 'file' : 'files'}${c.dirs ? `, ${c.dirs} ${c.dirs === 1 ? 'folder' : 'folders'}` : ''}`;
     const text = this.local ? t('Moved to the trash: {0}.\n\n{1}', stat, examples) : t('Permanently deleted on the server: {0}.\n\n{1}', stat, examples);
     if (!(await confirmDialog(t('Delete?'), text, t('Delete'), true))) return;
+    await this.remove(paths);
+  }
+
+  /** Delete what the user has confirmed; again from "who uses it" for what was left. */
+  private async remove(paths: string[]): Promise<void> {
     const r = await this.run(() => this.fsx<BatchResult>(this.local ? 'trash' : 'delete', { paths }));
     if (r) {
-      this.report(t('Deleting'), r);
+      this.report(t('Deleting'), r, () => void this.remove(paths.filter((p) => !r.done.includes(p))));
       if (r.done.length) this.hooks.onLog?.(this.local ? t('Moved to the trash: {0} objects', r.done.length) : t('Deleted on the server: {0} objects', r.done.length));
       await this.load(this.path);
     }
@@ -820,7 +845,7 @@ export class Explorer {
     const paths = c.names.map((n) => (c.dir === '/' ? `/${n}` : `${c.dir}/${n}`));
     const r = await this.run(() => this.fsx<BatchResult>(c.cut ? 'move' : 'copy', { paths, dest }));
     if (!r) return;
-    this.report(c.cut ? t('Moving') : t('Copying'), r);
+    this.report(c.cut ? t('Moving') : t('Copying'), r, () => void this.paste(dest));
     if (c.cut && !r.errors.length) Explorer.clipboard = null;
     await this.load(this.path);
     const last = r.done[r.done.length - 1];
@@ -924,6 +949,7 @@ export class Explorer {
       if (!this.local) items.push([t('Permissions…'), '', 'key', one, () => void this.chmodSelected()]);
       if (!this.local) items.push([t('Owner and group…'), '', 'user', true, () => void this.ownerSelected()]);
       items.push([t('Copy path'), '', 'link', one, () => void this.copyPath()]);
+      items.push([t('Who uses it'), '', 'search', sel.length > 0, () => this.whoUses()]);
       items.push([t('Properties'), '', 'info', sel.length > 0, () => this.properties(sel)]);
       items.push(null);
       items.push([t('Delete'), 'Del', 'trash', true, () => void this.deleteSelected()]);

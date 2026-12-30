@@ -14,3 +14,10 @@ running commands on the server without a user action (the one documented excepti
 - **Actions** (end, suspend, resume, signal, `nice`, cores) run only on your confirmation, with the rights of the user who logged in: no `sudo`, no password asked. Only digits reach the command line, and a process whose start time differs from the listed one is left alone.
 - **Windows.** Direct system calls; no driver, no DLL injection, no writing into other processes. When Windows refuses an action, you may repeat it through the UAC prompt: a second copy of the program does that one described action and exits. It accepts it only when its parent is the program itself, and it has no access to passwords.
 - Command lines that look as if they hold a password are hidden until you press “Show”.
+
+## Who uses it
+
+- Looking changes nothing: no handle of another process is closed, no file is opened for writing. It runs only when you ask.
+- **Server.** Two shell commands read `/proc` (and `lsattr`, `stat`, `/proc/mounts` for the reason of a refusal); the paths are quoted. Where no commands can be run, `/proc` is read over SFTP. No `sudo`.
+- **Windows.** The Restart Manager for files; for folders the handles (looked at through duplicates of our own, which are closed), working folders (read from the memory of the process, nothing written) and loaded modules.
+- Closing and ending a program are the actions of the task manager, each with a confirmation.
