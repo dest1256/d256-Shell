@@ -83,11 +83,26 @@ export interface PanelHooks {
   currentSession: () => string;
 }
 
-/** A download that could not replace a file of this computer: who holds it. */
+/** A path of this computer as the file panels write it: `/C:/dir/file` on Windows. */
+const uiPath = (p: string): string => (p.startsWith('/') ? p : '/' + p.replace(/\\/g, '/'));
+
+/** What a failed transfer may be waiting for: a file of this computer or of the server. */
+export function busyPlace(j: TransferView): { session: string | null; path: string } | null {
+  if (j.state !== 'error' || !j.error || !mayBeBusy(j.error)) return null;
+  const inside = (dir: string, path: string) => `${dir.replace(/[\/\\]$/, '')}/${path.split(/[\/\\]/).pop()}`;
+  // one item: the thing itself at the destination; several: the destination folder and all in it
+  const target = j.item_paths.length === 1 ? inside(j.dest, j.item_paths[0]) : j.dest;
+  if (j.kind === 'download') return { session: null, path: uiPath(target) };
+  // "path: what the system of this computer said (os error 32)": the file to send could not be read
+  const local = /^(.+?): [^:]*\(os error \d+\)/.exec(j.error);
+  return local ? { session: null, path: uiPath(local[1]) } : { session: j.session_id, path: target };
+}
+
+/** The button of a transfer that failed. */
 export function whoButton(j: TransferView): HTMLElement | null {
-  if (j.state !== 'error' || j.kind !== 'download' || !j.error || !mayBeBusy(j.error)) return null;
-  const path = j.files === 1 ? `${j.dest.replace(/\/$/, '')}/${j.label}` : j.dest;
-  return h('button', { class: 'link', 'data-testid': 'xfer-who', onclick: () => void openWhoUses({ session: null, paths: [path], failed: tm(j.error!) }) }, t('Who uses it'));
+  const at = busyPlace(j);
+  if (!at) return null;
+  return h('button', { class: 'link', 'data-testid': 'xfer-who', onclick: () => void openWhoUses({ session: at.session, paths: [at.path], failed: tm(j.error!) }) }, t('Who uses it'));
 }
 
 export class TransferPanel {

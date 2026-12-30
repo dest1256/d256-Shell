@@ -1,4 +1,7 @@
 import { test, expect, Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Bridge, startBridge } from '../fixtures';
 import { acceptHostKey, addServer, connectFirst, createVault, PASS } from '../helpers';
 
@@ -87,4 +90,28 @@ test('who uses a folder of a server: the tab, another program, a confirmed end; 
 
   await page.getByTestId('terminal').click();
   await page.keyboard.type(`cd; chmod 755 ${DIR}-ro; rm -rf ${DIR} ${DIR}-ro\n`);
+});
+
+test('a failed upload offers "who uses it" and tells why the server refused', async ({ page }) => {
+  await connect(page);
+  await page.getByTestId('sftp-open').click();
+  await expect(page.getByTestId('sftp-manager')).toBeVisible({ timeout: 20_000 });
+  const local = join(tmpdir(), `d256shell-who-${Date.now()}`);
+  mkdirSync(local, { recursive: true });
+  writeFileSync(join(local, 'up.txt'), 'x');
+  const go = async (side: 'local' | 'remote', dir: string) => {
+    const input = page.getByTestId(`pane-${side}`).getByTestId('path-input');
+    await input.fill(dir);
+    await input.press('Enter');
+    await expect(input).toHaveValue(dir);
+  };
+  await go('local', local);
+  await go('remote', '/etc');
+  await page.getByTestId('pane-local').locator('[data-testid="explorer-row"][data-name="up.txt"]').click();
+  await page.keyboard.press('F5');
+  await page.getByTestId('sm-qtab-failed').click();
+  await expect(page.locator('[data-testid="sm-job"][data-state="error"]')).toBeVisible({ timeout: 20_000 });
+  await page.getByTestId('xfer-who').click();
+  await expect(page.getByTestId('who')).toContainText('/etc/up.txt');
+  await expect(page.getByTestId('who-notes')).toContainText('No right to change the folder /etc.', { timeout: 15_000 });
 });
