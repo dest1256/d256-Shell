@@ -1,6 +1,7 @@
 //! The task manager against the docker test servers: the reading command, the SFTP fallback and the actions.
 mod common;
 use common::*;
+use d256shell_core::procinfo::Section;
 use d256shell_core::sftp::conn::SftpConnection;
 use d256shell_core::tasks::{Action, Snapshot, Target};
 use std::time::Duration;
@@ -194,6 +195,130 @@ async fn a_server_that_runs_no_commands_is_only_looked_at() {
     assert!(c.tasks_act(&Action::End, &[t]).await.is_none());
 }
 
+/// Everything the lower panel and the properties ask of one process, and the connections.
+async fn one_process(host: &str, user: &str, seconds: u32) {
+    let c = connect(host, user).await;
+    let out = format!("/tmp/d256-out-{seconds}");
+    let shell = c.link().unwrap().open_shell(80, 24, None).await.unwrap();
+    shell
+        .data(format!("cd /tmp; D256_SECRET=xy sleep {seconds} > {out}\n").as_bytes())
+        .await
+        .unwrap();
+    let (_, t) = find_sleep(&c, seconds).await;
+    let of = |what: &'static str| {
+        let (c, t) = (&c, &t);
+        async move {
+            c.tasks_details(t.pid, &t.start, Section::parse(what).unwrap())
+                .await
+                .expect("an answer")
+        }
+    };
+    let gen = of("gen").await;
+    assert_eq!(gen.cwd.as_deref(), Some("/tmp"), "{gen:?}");
+    let thr = of("thr").await;
+    assert_eq!(thr.threads.len(), 1, "{thr:?}");
+    assert_eq!(thr.threads[0].tid, t.pid);
+    let modules = of("mod").await;
+    assert!(
+        modules.modules.iter().any(|m| m.size > 0),
+        "{:?}",
+        modules.denied
+    );
+    let files = of("files").await;
+    assert!(
+        files
+            .files
+            .iter()
+            .any(|f| f.fd == "1" && f.path == out && f.kind == "file"),
+        "{files:?}"
+    );
+    let mem = of("mem").await;
+    assert!(
+        mem.memory.iter().any(|(k, v)| *k == "resident" && *v > 0),
+        "{mem:?}"
+    );
+    let env = of("env").await;
+    assert!(
+        env.env.contains(&("D256_SECRET".into(), "xy".into())),
+        "{env:?}"
+    );
+    let perm = of("perm").await;
+    assert!(
+        perm.perm
+            .iter()
+            .any(|f| f.code == "user" && f.value.starts_with(user)),
+        "{perm:?}"
+    );
+    assert!(
+        c.tasks_details(t.pid, "1", Section::Memory)
+            .await
+            .unwrap()
+            .gone
+    );
+    // a process of root does not tell its environment
+    let s = c.tasks_sample(true).await.unwrap();
+    let root = s.facts.iter().find(|f| f.pid == 1).unwrap();
+    let denied = c
+        .tasks_details(1, &root.start, Section::Environment)
+        .await
+        .unwrap();
+    assert!(denied.denied && denied.env.is_empty(), "{denied:?}");
+
+    let net = c.tasks_connections().await.expect("connections");
+    assert!(
+        net.list
+            .iter()
+            .any(|x| x.port == 22 && x.state == "LISTEN" && x.proto == "TCP"),
+        "{net:?}"
+    );
+    let writing = c.tasks_writing(&[t.pid]).await.expect("files");
+    assert_eq!(writing.get(&t.pid).map(String::as_str), Some(out.as_str()));
+    // the list goes on over the same command
+    assert!(!c.tasks_sample(false).await.unwrap().full);
+    c.tasks_act(&Action::End, std::slice::from_ref(&t))
+        .await
+        .unwrap();
+    assert!(of("files").await.gone);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_process_and_the_connections_are_read() {
+    if !enabled() {
+        return;
+    }
+    one_process("sshd-password", USER, 5111).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_process_is_read_with_busybox() {
+    if !enabled() {
+        return;
+    }
+    one_process("sshd-password", "busybox", 5112).await;
+}
+
+/// The same from files over SFTP: no environment of others, the same parsers.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_process_is_read_over_sftp() {
+    if !enabled() {
+        return;
+    }
+    let c = connect("sshd-sftponly", USER).await;
+    let s = c.tasks_sample(true).await.expect("sample over SFTP");
+    let own = s
+        .facts
+        .iter()
+        .find(|f| f.user == USER && f.cmd.is_some())
+        .unwrap();
+    let mem = c
+        .tasks_details(own.pid, &own.start, Section::Memory)
+        .await
+        .unwrap();
+    assert!(!mem.gone && !mem.memory.is_empty(), "{mem:?}");
+    let net = c.tasks_connections().await.unwrap();
+    assert!(net.list.iter().any(|x| x.port == 22 && x.state == "LISTEN"));
+}
+
 /// Processor time of a process and of its collected children, seconds (a tick is 1/100 s here).
 async fn cpu_of(c: &SftpConnection, pid: u32) -> f64 {
     let stat = c
@@ -276,6 +401,38 @@ async fn measure_a_thousand_processes() {
         share(me1 - me0),
         spent / SECONDS as u32
     );
+    // the pages that ask more, each every two seconds beside the list: the connections of all, the files written
+    for page in ["network", "disk", "panel"] {
+        let (script0, sshd0) = (cpu_of(&c, script).await, cpu_of(&c, sshd).await);
+        let pids: Vec<u32> = s.procs.iter().rev().take(100).map(|p| p.pid).collect();
+        let began = std::time::Instant::now();
+        let mut spent = Duration::ZERO;
+        for i in 0..SECONDS {
+            every.tick().await;
+            c.tasks_sample(false).await.unwrap();
+            if i % 2 == 0 {
+                let at = std::time::Instant::now();
+                match page {
+                    "network" => drop(c.tasks_connections().await.unwrap()),
+                    "disk" => drop(c.tasks_writing(&pids).await.unwrap()),
+                    _ => {
+                        let f = s.facts.iter().find(|f| f.pid == script).unwrap();
+                        c.tasks_details(script, &f.start, Section::Files)
+                            .await
+                            .unwrap();
+                    }
+                }
+                spent += at.elapsed();
+            }
+        }
+        let secs = began.elapsed().as_secs_f64();
+        println!(
+            "{page}: command {:.1} %, sshd {:.1} % of one core; a question takes {:?}",
+            100.0 * (cpu_of(&c, script).await - script0) / secs,
+            100.0 * (cpu_of(&c, sshd).await - sshd0) / secs,
+            spent / (SECONDS as u32 / 2)
+        );
+    }
     shell.data(&b"for p in /proc/[0-9]*; do [ \"$(tr '\\0' ' ' <$p/cmdline)\" = 'sleep 900 ' ] && kill ${p#/proc/}; done 2>/dev/null\n"[..]).await.unwrap();
     tokio::time::sleep(Duration::from_secs(2)).await;
 }

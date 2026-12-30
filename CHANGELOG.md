@@ -8,6 +8,9 @@
 
 - **Who uses it:** in the menu of a file or folder (the file panel of a session and both panes of the SFTP manager), as a button on the message when a delete, rename or overwrite did not work, and on a failed transfer (upload or download). It shows the processes, their users, what they hold and how (open, working folder, running from there, loaded), for a folder with everything inside. From there: show in the task manager, close the program, end it by force, try again. What d256 Shell itself holds is named with its tab. On a Linux server it also says why a removal is refused: rights, `chattr +i`, a mount point, a read-only file system.
 - The task manager shows when a process was started on Linux too.
+- **Properties of a process** and a **panel under the list** (advanced view; a double click opens a window of its own, several may be open): general facts with the working folder and the service, graphs, threads, modules, open files, network connections, memory, environment variables (what looks like a secret is hidden until you ask) and permissions.
+- **Network** and **Disk** (“I/O” on Windows) tabs: who listens and who is connected, who reads and writes now (on Linux, with the file).
+- **Who uses a port** and **Who holds a file**: buttons of the advanced view.
 
 **Changed**
 - The command the task manager runs on a server says in `ps` that it belongs to d256 Shell.

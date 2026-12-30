@@ -1502,6 +1502,36 @@ impl Hub {
         }
     }
 
+    /// One section of a process of a session's server, over the login of the monitor. `None`: the list is not being
+    /// read just now.
+    pub fn tasks_details(
+        &self,
+        session_id: &str,
+        pid: u32,
+        start: &str,
+        what: crate::procinfo::Section,
+    ) -> Result<Option<crate::procinfo::Details>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_details(pid, start, what)))
+    }
+
+    pub fn tasks_connections(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::procinfo::Connections>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_connections()))
+    }
+
+    pub fn tasks_writing(
+        &self,
+        session_id: &str,
+        pids: &[u32],
+    ) -> Result<Option<std::collections::BTreeMap<u32, String>>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_writing(pids)))
+    }
+
     /// The task manager of a session is on no screen any more: its reading command ends. Opens nothing.
     pub fn tasks_stop(&self, session_id: &str) {
         if let Some(c) = self.open_monitor_conn(session_id) {

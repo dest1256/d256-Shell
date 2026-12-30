@@ -345,3 +345,11 @@ Author: dest1256.
 - Windows: a file is asked of the Restart Manager; a folder by the handle list (a worker that hangs on a handle is left behind after 400 ms), the working folder from the PEB, modules. The whole search has 20 s.
 - The tab of a holder: its parents include the shell that `term_context` finds for a terminal of the same server, or the child of a local terminal.
 - Measured: server with 1000 processes, under 1 s (200 holders); Windows host, a folder or a file about 1.2 s.
+
+## 1.11.0, stage 3: properties, network, disks
+
+- `procinfo.rs`: one parser for the three sources of Linux (script ops `d`, `c`, `w` of the reading command; SFTP; this computer). `procinfo_win.rs`: direct calls. Window: `procdetail.ts`, tabs and windows in `taskview.ts`.
+- A page is asked for only while on screen, every 2 s. No file column on Windows: it would take a search through all handles.
+- Measured (1012 processes, 32 cores, list every 1 s): reading command 2.0 % of one core; with Network 2.6 %, Disk 2.4 %, Files of the panel 2.4 %; program 1.9 %.
+- Not done from the demo: the crosshair (“find the process of a window”) is in no stage.
+

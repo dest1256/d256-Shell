@@ -1,8 +1,12 @@
 // The task manager inside the "Monitor" tab of a session: the simple view (applications, background and system
 // processes; details) and the advanced one (tree or table, columns, actions). Nothing is done to a process without
 // the user's word, and every action names the process by its number AND the time it started.
+import { api } from './api';
+import type { TaskConn } from './api';
+import { openWhoUses } from './holders';
+import { DetailHost, Page, ProcDetail } from './procdetail';
 import { askProcess, actOnProcesses } from './taskask';
-import { clear, h, modal, popupMenu, MenuItem, setText, toast } from './dom';
+import { clear, h, modal, popupMenu, promptDialog, MenuItem, setText, toast } from './dom';
 import { icon } from './icons';
 import { t, locale } from './i18n';
 import { COLORS, drawChart, fmtBytes, fmtRate, windowOf } from './monitor';
@@ -37,10 +41,15 @@ interface Saved {
   cols: string[];
   sort: Record<string, [string, number]>;
   tab: 'processes' | 'details';
+  /** The advanced view: its tab, and the panel under the list of processes. */
+  atab: 'proc' | 'net' | 'disk';
+  lower: boolean;
+  lowerH: number;
+  page: Page;
 }
 
 function load(): Saved {
-  const d: Saved = { tree: true, set: 'main', cols: SETS.main.slice(), sort: { simple: ['cpu', -1], details: ['name', 1], table: ['cpu', -1], tree: ['pid', 1] }, tab: 'processes' };
+  const d: Saved = { tree: true, set: 'main', cols: SETS.main.slice(), sort: { simple: ['cpu', -1], details: ['name', 1], table: ['cpu', -1], tree: ['pid', 1], net: ['name', 1], disk: ['w', -1] }, tab: 'processes', atab: 'proc', lower: true, lowerH: 230, page: 'gen' };
   try {
     const s = JSON.parse(pref.get('tasks') ?? '{}') as Partial<Saved>;
     return { ...d, ...s, sort: { ...d.sort, ...s.sort }, cols: Array.isArray(s.cols) && s.cols.includes('name') ? s.cols : d.cols };
@@ -96,6 +105,13 @@ export class TaskView {
   private raf = 0;
   private off: (() => void)[];
   private grid: Grid<Proc> | null = null;
+  private panel: ProcDetail | null = null;
+  private windows: { el: HTMLElement; key: string; detail: ProcDetail }[] = [];
+  private conns: TaskConn[] | null = null;
+  private connsIncomplete = false;
+  private writing: Record<string, string> = {};
+  private asked = 0;
+  private asking = false;
   private search = h('input', { type: 'search', class: 'tk-search', 'data-testid': 'tk-search', placeholder: t('Search: name, PID, user'), spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   private pause = h('button', { type: 'button', class: 'tool-sm', 'data-testid': 'tk-pause' }, t('Pause'));
   private bar = h('div', { class: 'tk-bar' });
@@ -129,6 +145,8 @@ export class TaskView {
   dispose(): void {
     this.off.forEach((f) => f());
     cancelAnimationFrame(this.raf);
+    for (const w of this.windows) w.el.remove();
+    this.windows = [];
   }
 
   setMode(mode: Mode): void {
@@ -293,6 +311,7 @@ export class TaskView {
   show(pid: number, start: string): void {
     this.wanted = `${pid}:${start}`;
     this.q = this.search.value = '';
+    this.saved.atab = 'proc';
     // the list by number holds every process
     if (this.mode === 'simple') this.saved.tab = 'details';
     this.render();
@@ -305,7 +324,7 @@ export class TaskView {
       this.reveal = true;
     }
     const windows = this.win();
-    const shape = `${this.mode} ${this.saved.tab} ${this.saved.tree} ${this.src.ready} ${windows}`;
+    const shape = `${this.mode} ${this.saved.tab} ${this.saved.atab} ${this.saved.lower} ${this.saved.tree} ${this.src.ready} ${windows}`;
     if (shape !== this.shape) this.build(shape);
     this.pause.classList.toggle('on', this.src.monitor.paused);
     setText(this.pause, this.src.monitor.paused ? t('Resume') : t('Pause'));
@@ -314,6 +333,7 @@ export class TaskView {
     this.banner.hidden = !notes;
     this.banner.classList.toggle('error', !!this.src.error);
     this.redraw();
+    for (const w of this.windows) w.detail.show(w.key, this.proc(w.key));
     this.reveal = false;
   }
 
@@ -321,6 +341,7 @@ export class TaskView {
   private build(shape: string): void {
     this.shape = shape;
     this.grid = null;
+    this.panel = null;
     for (const part of [this.bar, this.sub, this.body, this.foot]) clear(part);
     this.foot.hidden = true;
     this.sub.hidden = true;
@@ -379,6 +400,7 @@ export class TaskView {
           this.render();
         },
         menu: (r, x, y) => this.shortMenu(this.proc(key(r.p!)), x, y),
+        open: (r) => this.properties(this.proc(key(r.p!))),
         sort: (c) => this.cycle(table, c),
       },
       'tk-grid',
@@ -471,8 +493,22 @@ export class TaskView {
 
   // ---------------------------------------------------------------- advanced view
 
+  private button(testid: string, label: string, run: (e: MouseEvent) => void): HTMLButtonElement {
+    return h('button', { type: 'button', class: 'tool-sm', 'data-testid': testid, onclick: (e) => run(e as MouseEvent) }, label) as HTMLButtonElement;
+  }
+
   private buildAdvanced(): () => void {
-    const button = (testid: string, label: string, run: (e: MouseEvent) => void) => h('button', { type: 'button', class: 'tool-sm', 'data-testid': testid, onclick: (e) => run(e as MouseEvent) }, label) as HTMLButtonElement;
+    const tab = (id: Saved['atab'], label: string) =>
+      h('button', { type: 'button', class: id === this.saved.atab ? 'on' : '', 'data-testid': `tk-atab-${id}`, onclick: () => ((this.saved.atab = id), this.save(), (this.asked = 0), this.render()) }, label);
+    this.sub.append(h('div', { class: 'tk-tabs' }, tab('proc', t('Processes')), tab('net', t('Network')), tab('disk', this.win() ? t('I/O') : t('Disk'))));
+    this.sub.hidden = false;
+    const find = [this.button('tk-whofile', t('Who holds a file'), () => void this.whoHolds()), this.button('tk-port', t('Who uses a port'), () => this.portDialog())];
+    this.asked = 0;
+    if (this.saved.atab !== 'proc') {
+      this.bar.append(...find);
+      return this.saved.atab === 'net' ? this.buildNet() : this.buildDisk();
+    }
+    const button = (testid: string, label: string, run: (e: MouseEvent) => void) => this.button(testid, label, run);
     const end = button('tk-end', t('End'), () => this.end(false));
     const tree = button('tk-tree', this.saved.tree ? t('Tree') : t('Table'), () => {
       this.saved.tree = !this.saved.tree;
@@ -488,7 +524,12 @@ export class TaskView {
       this.save();
       this.render();
     });
-    this.bar.prepend(end, tree, button('tk-columns', t('Columns'), (e) => this.columnsMenu(e.clientX, e.clientY)), set);
+    const lower = button('tk-lower', this.saved.lower ? t('Hide panel') : t('Panel'), () => {
+      this.saved.lower = !this.saved.lower;
+      this.save();
+      this.render();
+    });
+    this.bar.prepend(end, tree, button('tk-columns', t('Columns'), (e) => this.columnsMenu(e.clientX, e.clientY)), set, lower, ...find);
     const minis = h('div', { class: 'tk-minis' });
     const charts = this.minis(minis);
     const table = this.saved.tree ? 'tree' : 'table';
@@ -501,6 +542,7 @@ export class TaskView {
           this.render();
         },
         menu: (r, x, y) => this.fullMenu(this.proc(key(r.p!)), x, y),
+        open: (r) => this.properties(this.proc(key(r.p!))),
         head: (x, y) => this.columnsMenu(x, y),
         sort: (c) => this.cycle(table, c),
         reorder: (a, b) => {
@@ -519,7 +561,15 @@ export class TaskView {
     grid.anchored = this.saved.tree;
     this.grid = grid;
     const legend = h('div', { class: 'tk-legend' });
-    this.body.append(minis, grid.el, legend);
+    this.body.append(minis, grid.el);
+    if (this.saved.lower) {
+      const panel = new ProcDetail(this.detailHost(), this.saved.page, (page) => ((this.saved.page = page), this.save()));
+      this.panel = panel;
+      panel.el.classList.add('tk-lower');
+      panel.el.style.height = `${this.saved.lowerH}px`;
+      this.body.append(this.splitter(panel.el), panel.el);
+    }
+    this.body.append(legend);
     let legendSig = '';
     return () => {
       charts();
@@ -531,6 +581,7 @@ export class TaskView {
       else rows = this.sorted(this.src.procs.filter(this.found), cols, sort).map((p) => ({ key: key(p), p, cls: this.cls(p, true) }));
       grid.set(cols, rows, this.sel, sort);
       if (this.reveal) grid.reveal(this.sel);
+      this.panel?.show(this.sel, this.proc());
       const ctr = this.has('ctr');
       const sig = String(ctr);
       if (sig === legendSig) return;
@@ -538,6 +589,248 @@ export class TaskView {
       const mark = (cls: string, label: string) => h('span', {}, h('i', { class: cls }), label);
       legend.replaceChildren(mark('k-own', t('mine')), mark('k-svc', t('services')), mark('k-sys', t('system')), mark('k-gpu', 'GPU'), ...(ctr ? [mark('k-ctr', t('containers'))] : []), mark('k-d256', 'd256 Shell'), mark('new', t('new')), mark('dead', t('exited')), h('span', {}, `🔒 ${t('no rights')}`));
     };
+  }
+
+  // ---------------------------------------------------------------- properties and the panel
+
+  private detailHost(): DetailHost {
+    return {
+      src: this.src,
+      priority: (p) => this.column('prio').text(p),
+      started: (p) => this.started(p),
+      shown: (p) => this.shown.has(key(p)),
+      toggleShown: (p) => (this.shown.delete(key(p)) || this.shown.add(key(p)), this.render()),
+      redraw: () => this.schedule(),
+    };
+  }
+
+  /** The line between the list and the panel: dragged to change the height of the panel. */
+  private splitter(panel: HTMLElement): HTMLElement {
+    const bar = h('div', { class: 'tk-split', 'data-testid': 'tk-split', role: 'separator' });
+    bar.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const from = e.clientY;
+      const height = panel.offsetHeight;
+      const move = (ev: PointerEvent) => {
+        this.saved.lowerH = Math.round(Math.max(90, Math.min(this.el.clientHeight - 160, height + from - ev.clientY)));
+        panel.style.height = `${this.saved.lowerH}px`;
+        this.grid?.paint();
+      };
+      const up = () => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+        this.save();
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+    });
+    return bar;
+  }
+
+  /** A window of its own with everything of one process; several may be open. */
+  private properties(p: Proc | undefined): void {
+    if (!p) return;
+    const k = key(p);
+    const open = this.windows.find((w) => w.key === k);
+    if (open) return void this.el.append(open.el);
+    const detail = new ProcDetail(this.detailHost(), 'gen', () => undefined);
+    const close = () => {
+      el.remove();
+      this.windows = this.windows.filter((w) => w.el !== el);
+    };
+    const head = h('div', { class: 'tk-phead' }, h('span', {}, `${short(p)} — PID ${p.pid}`), h('button', { type: 'button', class: 'tool-sm', 'data-testid': 'tk-props-close', title: t('Close'), onclick: close }, '✕'));
+    const el = h('div', { class: 'tk-props', role: 'dialog', tabindex: '-1', 'data-testid': 'tk-props' }, head, detail.el);
+    const step = (this.windows.length % 5) * 28;
+    // to the right: the names in the list stay in sight
+    el.style.left = `${Math.max(8, this.el.clientWidth - Math.min(640, this.el.clientWidth * 0.92) - 24 - step)}px`;
+    el.style.top = `${50 + step}px`;
+    el.addEventListener('keydown', (e) => (e.stopPropagation(), e.key === 'Escape' && close()));
+    head.addEventListener('pointerdown', (e) => {
+      if ((e.target as Element).closest('button')) return;
+      this.el.append(el);
+      const x = e.clientX - el.offsetLeft;
+      const y = e.clientY - el.offsetTop;
+      const move = (ev: PointerEvent) => {
+        el.style.left = `${Math.max(0, Math.min(this.el.clientWidth - 80, ev.clientX - x))}px`;
+        el.style.top = `${Math.max(0, Math.min(this.el.clientHeight - 40, ev.clientY - y))}px`;
+      };
+      const up = () => {
+        removeEventListener('pointermove', move);
+        removeEventListener('pointerup', up);
+      };
+      addEventListener('pointermove', move);
+      addEventListener('pointerup', up);
+    });
+    this.windows.push({ el, key: k, detail });
+    this.el.append(el);
+    el.focus();
+    this.render();
+  }
+
+  // ---------------------------------------------------------------- the network and the disks
+
+  /** Ask again when the page on screen is older than two seconds. */
+  private again(ask: () => Promise<boolean>): void {
+    if (this.asking || (this.src.monitor.paused && this.asked) || performance.now() - this.asked < 1900) return;
+    this.asking = true;
+    this.asked = performance.now();
+    void ask()
+      .catch(() => false)
+      .then((got) => {
+        this.asking = false;
+        if (got) this.schedule();
+        // nothing to ask with just now: soon again
+        else this.asked -= 1500;
+      });
+  }
+
+  private async askConnections(): Promise<boolean> {
+    const got = (await api.tasksConnections(this.src.target)).connections;
+    if (!got) return false;
+    this.conns = got.list;
+    this.connsIncomplete = got.incomplete;
+    return true;
+  }
+
+  private processGrid<R extends { pid: number | null }>(table: string, proc: (r: R) => Proc | undefined): Grid<R> {
+    const pick = (r: GridRow<R>) => proc(r.p!);
+    return new Grid<R>(
+      {
+        select: (r) => {
+          const p = pick(r);
+          this.sel = p ? key(p) : '';
+          this.render();
+        },
+        menu: (r, x, y) => this.fullMenu(pick(r), x, y),
+        open: (r) => this.properties(pick(r)),
+        sort: (c) => this.cycle(table, c),
+      },
+      `tk-${table}`,
+    );
+  }
+
+  private order<R>(rows: { r: R; k: string }[], cols: Col<R>[], [id, dir]: [string, number]): { r: R; k: string }[] {
+    const c = cols.find((x) => x.id === id) ?? cols[0];
+    return rows.sort((a, b) => (c.v(a.r) < c.v(b.r) ? -dir : c.v(a.r) > c.v(b.r) ? dir : a.k.localeCompare(b.k)));
+  }
+
+  private buildNet(): () => void {
+    const byPid = () => new Map(this.src.procs.filter((p) => !p.dead).map((p) => [p.pid, p]));
+    let procs = byPid();
+    const name = (c: TaskConn) => (c.pid === null ? '—' : (procs.get(c.pid)?.name ?? String(c.pid)));
+    const text = (id: string, title: string, w: number, f: (c: TaskConn) => string, flex = false): Col<TaskConn> => ({ id, title, w, flex, v: (c) => f(c).toLowerCase(), text: f, tip: f });
+    const cols: Col<TaskConn>[] = [
+      text('name', t('Process'), 180, name, true),
+      { id: 'pid', title: 'PID', w: 70, num: true, v: (c) => c.pid ?? -1, text: (c) => (c.pid === null ? '—' : String(c.pid)) },
+      text('proto', t('Protocol'), 70, (c) => c.proto),
+      { id: 'local', title: t('Local address'), w: 210, v: (c) => c.port, text: (c) => c.local, tip: (c) => c.local },
+      text('remote', t('Remote address'), 210, (c) => c.remote),
+      text('state', t('State'), 120, (c) => c.state),
+    ];
+    const grid = this.processGrid<TaskConn>('net', (c) => (c.pid === null ? undefined : byPid().get(c.pid)));
+    const note = h('div', { class: 'tk-legend', 'data-testid': 'tk-netnote' });
+    this.body.append(grid.el, note);
+    return () => {
+      this.again(() => this.askConnections());
+      procs = byPid();
+      const q = this.q.trim().toLowerCase();
+      const seen = new Map<string, number>();
+      const list = (this.conns ?? [])
+        .filter((c) => !q || `${name(c)} ${c.pid ?? ''} ${c.proto} ${c.local} ${c.remote} ${c.state}`.toLowerCase().includes(q))
+        .map((r) => {
+          const base = `${r.proto} ${r.local} ${r.remote} ${r.pid}`;
+          const n = seen.get(base) ?? 0;
+          seen.set(base, n + 1);
+          return { r, k: `${base} ${n}` };
+        });
+      const sort = this.saved.sort.net;
+      const rows = this.order(list, cols, sort);
+      const chosen = this.proc();
+      const sel = rows.find((x) => x.r.pid === chosen?.pid)?.k ?? '';
+      grid.set(cols, rows.map((x) => ({ key: x.k, p: x.r })), sel, sort);
+      setText(note, !this.conns ? t('Reading…') : this.connsIncomplete ? `🔒 ${t('Whose some of the connections are is not shown without root.')}` : '');
+      note.hidden = !note.textContent;
+    };
+  }
+
+  private buildDisk(): () => void {
+    type Row = { pid: number; name: string; r: number; w: number; k: string };
+    const windows = this.win();
+    const rate = (v: number) => (v < 1024 ? '' : fmtRate(v));
+    const cols: Col<Row>[] = [
+      { id: 'name', title: t('Process'), w: 180, v: (p) => p.name.toLowerCase(), text: (p) => p.name, tip: (p) => p.name, flex: windows },
+      { id: 'pid', title: 'PID', w: 70, num: true, v: (p) => p.pid, text: (p) => String(p.pid) },
+      { id: 'r', title: t('Read'), w: 100, num: true, v: (p) => p.r, text: (p) => rate(p.r) },
+      { id: 'w', title: t('Write'), w: 100, num: true, v: (p) => p.w, text: (p) => rate(p.w) },
+    ];
+    // Windows tells the open files of a process only by a long search through all of them
+    if (!windows) cols.push({ id: 'file', title: t('File'), w: 320, flex: true, v: (p) => this.writing[p.pid] ?? '', text: (p) => this.writing[p.pid] ?? '', tip: (p) => this.writing[p.pid] ?? '' });
+    const grid = this.processGrid<Row>('disk', (r) => this.src.procs.find((p) => !p.dead && p.pid === r.pid));
+    const note = h('div', { class: 'tk-legend', 'data-testid': 'tk-disknote' });
+    this.body.append(grid.el, note);
+    return () => {
+      const busy = this.src.procs.filter((p) => !p.dead && (p.r ?? 0) + (p.w ?? 0) > 1024);
+      if (!windows && busy.length)
+        this.again(async () => {
+          const most = busy.sort((a, b) => (b.r ?? 0) + (b.w ?? 0) - (a.r ?? 0) - (a.w ?? 0)).slice(0, 100);
+          const got = (await api.tasksWriting(this.src.target, most.map((p) => p.pid))).files;
+          if (got) this.writing = got;
+          return !!got;
+        });
+      const sort = this.saved.sort.disk;
+      const list = busy.filter(this.found).map((p) => ({ k: key(p), r: { pid: p.pid, name: p.name, r: p.r ?? 0, w: p.w ?? 0, k: key(p) } }));
+      const rows = this.order(list, cols, sort);
+      grid.set(cols, rows.map((x) => ({ key: x.k, p: x.r })), this.sel, sort);
+      const known = this.src.procs.some((p) => p.r !== null || p.w !== null);
+      setText(note, !known ? t('This system does not tell how much processes read and write.') : rows.length ? '' : t('No process is reading or writing now.'));
+      note.hidden = !note.textContent;
+    };
+  }
+
+  private async whoHolds(): Promise<void> {
+    const path = await promptDialog(t('Who holds a file'), t('Full path of a file or folder'), '', t('Search'));
+    if (path?.trim()) openWhoUses({ session: this.src.target, paths: [path.trim()] });
+  }
+
+  private portDialog(): void {
+    void modal<Proc>((close) => {
+      const input = h('input', { type: 'number', min: '1', max: '65535', 'data-testid': 'tk-port-number' }) as HTMLInputElement;
+      const list = h('div', { class: 'wh-list', 'data-testid': 'tk-port-list' });
+      const note = (text: string) => list.replaceChildren(h('p', { class: 'muted' }, text));
+      const search = async () => {
+        const port = Number(input.value);
+        if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+        note(t('Searching…'));
+        try {
+          let got = (await api.tasksConnections(this.src.target)).connections;
+          // the list of processes may be starting just now
+          if (!got) got = (await new Promise<void>((done) => setTimeout(done, 1500)), await api.tasksConnections(this.src.target)).connections;
+          const found = (got?.list ?? []).filter((c) => c.port === port).sort((a, b) => Number(b.state === 'LISTEN') - Number(a.state === 'LISTEN'));
+          if (!found.length) return note(t('Nobody uses port {0}.', port));
+          list.replaceChildren(
+            h(
+              'table',
+              { class: 'wh-table' },
+              ...found.map((c) => {
+                const p = c.pid === null ? undefined : this.src.procs.find((x) => !x.dead && x.pid === c.pid);
+                const who = p ? `${p.name} (${p.pid})` : c.pid === null ? `🔒 ${t('no rights')}` : String(c.pid);
+                return h('tr', {}, h('td', {}, who), h('td', {}, c.proto), h('td', {}, c.local), h('td', {}, c.remote), h('td', {}, c.state), h('td', { class: 'wh-act' }, p ? h('button', { type: 'button', 'data-testid': 'tk-port-show', onclick: () => close(p) }, t('Show')) : null));
+              }),
+            ),
+          );
+        } catch (e) {
+          note((e as Error).message);
+        }
+      };
+      return h(
+        'div',
+        { role: 'dialog', class: 'wh', 'data-testid': 'tk-port-dialog' },
+        h('h3', {}, t('Who uses a port')),
+        h('form', { class: 'row', onsubmit: (e) => (e.preventDefault(), void search()) }, h('label', {}, t('Port'), input), h('button', { type: 'submit', class: 'primary', 'data-testid': 'tk-port-ok' }, t('Search'))),
+        list,
+        h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(null) }, t('Close'))),
+      );
+    }).then((p) => (p ? this.show(p.pid, p.start) : undefined));
   }
 
   private tree(cols: Col<Proc>[], sort: [string, number]): GridRow<Proc>[] {
@@ -655,6 +948,7 @@ export class TaskView {
     popupMenu(x, y, [
       { label: t('End task'), hint: 'Del', disabled: !this.src.actions, testid: 'tk-m-end', run: () => this.end(false) },
       this.openItem(p),
+      this.propsItem(p),
       {
         label: t('Go to details'),
         testid: 'tk-m-details',
@@ -667,6 +961,10 @@ export class TaskView {
       },
       this.secretItem(p),
     ]);
+  }
+
+  private propsItem(p: Proc): MenuItem {
+    return { label: t('Properties'), testid: 'tk-m-props', run: () => this.properties(p) };
   }
 
   private openItem(p: Proc): MenuItem {
@@ -707,6 +1005,7 @@ export class TaskView {
       this.win() ? null : { label: `${t('Signal')} ▸`, disabled: no, testid: 'tk-m-signal', run: sub(SIGNALS.map((s) => ({ label: `SIG${s}`, testid: `tk-m-sig-${s}`, run: () => this.signal(p, s) }))) },
       { label: t('Affinity…'), disabled: no, testid: 'tk-m-affinity', run: () => void this.affinityDialog(p) },
       null,
+      this.propsItem(p),
       this.openItem(p),
       {
         label: `${t('Copy')} ▸`,

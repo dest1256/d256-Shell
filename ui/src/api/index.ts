@@ -287,6 +287,31 @@ export interface TaskOutcome {
   message: string;
 }
 
+export interface TaskDetails {
+  /** The process has ended. */
+  gone: boolean;
+  /** The rights of this user do not give this page. */
+  denied: boolean;
+  cwd?: string;
+  service?: string;
+  threads: { tid: number; time_ms: number; state: string; name: string }[];
+  modules: { name: string; size: number; path: string }[];
+  files: { fd: string; kind: string; path: string }[];
+  memory: [string, number][];
+  env: [string, string][];
+  perm: { code: string; value: string }[];
+}
+
+export interface TaskConn {
+  proto: 'TCP' | 'UDP';
+  local: string;
+  port: number;
+  remote: string;
+  state: string;
+  /** Null: the rights of this user do not tell whose it is. */
+  pid: number | null;
+}
+
 export interface DiskIo {
   /** The start of the computer; `null`: it does not say. */
   boot: string | null;
@@ -431,6 +456,9 @@ export const api = {
   tasksSample: (session_id: string | null, full: boolean) => call<TaskSnapshot>('tasks_sample', session_id ? { session_id, full } : { full }),
   /** The task manager is on no screen any more: the reading command on the server ends. */
   tasksStop: (session_id: string) => call<unknown>('tasks_stop', { session_id }),
+  tasksDetails: (session_id: string | null, pid: number, start: string, section: string) => call<{ details: TaskDetails | null }>('tasks_details', { ...(session_id ? { session_id } : {}), pid, start, section }),
+  tasksConnections: (session_id: string | null) => call<{ connections: { list: TaskConn[]; incomplete: boolean } | null }>('tasks_connections', session_id ? { session_id } : {}),
+  tasksWriting: (session_id: string | null, pids: number[]) => call<{ files: Record<string, string> | null }>('tasks_writing', { ...(session_id ? { session_id } : {}), pids }),
   tasksAct: (session_id: string | null, action: string, value: string, targets: TaskTarget[], elevated = false) => call<{ results: TaskOutcome[] }>('tasks_act', { ...(session_id ? { session_id } : {}), action, value, targets, elevated }),
   holdersFind: (session_id: string | null, paths: string[], token: string) => call<HoldersFound>('holders_find', { ...(session_id ? { session_id } : {}), paths, token }),
   holdersCancel: (token: string) => call<unknown>('holders_cancel', { token }),

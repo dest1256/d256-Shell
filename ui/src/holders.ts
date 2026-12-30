@@ -59,7 +59,7 @@ function reasonText(r: NonNullable<HoldersFound['reason']>): string {
 }
 
 export function openWhoUses(o: WhoOptions): Promise<unknown> {
-  const names = o.paths.map((p) => p.slice(p.lastIndexOf('/') + 1) || p);
+  const names = o.paths.map((p) => p.split(/[\\/]/).filter(Boolean).pop() ?? p);
   const title = o.paths.length === 1 ? t('Who uses “{0}”', names[0]) : t('Who uses {0} objects', o.paths.length);
   return modal((close) => {
     const list = h('div', { class: 'wh-list', 'data-testid': 'who-list' });

@@ -16,6 +16,13 @@ async function connect(page: Page, host: string) {
   await acceptHostKey(page);
 }
 
+// the terminal is drawn on a canvas: its text is read from the buffer
+const termText = (page: Page) =>
+  page.evaluate(() => {
+    const b = (document.querySelector('[data-testid="terminal"]') as unknown as { __term: { buffer: { active: { length: number; getLine: (i: number) => { translateToString: (trim: boolean) => string } | undefined } } } }).__term.buffer.active;
+    return Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? '').join('\n');
+  });
+
 async function openManager(page: Page) {
   await page.getByTestId('monitor-bar').click({ position: { x: 20, y: 5 } });
   await expect(page.getByTestId('mp-monitor')).toHaveClass(/on/);
@@ -29,13 +36,7 @@ test('processes of a server: search, views, a confirmed end, a second consent fo
   await connect(page, 'sshd-password');
   await expect(page.getByTestId('terminal')).toBeVisible();
   await page.getByTestId('terminal').click();
-  // the terminal is drawn on a canvas: its text is read from the buffer
-  const text = () =>
-    page.evaluate(() => {
-      const b = (document.querySelector('[data-testid="terminal"]') as unknown as { __term: { buffer: { active: { length: number; getLine: (i: number) => { translateToString: (trim: boolean) => string } | undefined } } } }).__term.buffer.active;
-      return Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? '').join('\n');
-    });
-  await expect.poll(text, { timeout: 15_000 }).toContain('$');
+  await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('$');
   await page.keyboard.type("sh -c 'sleep 7781; true' x --password=hunter2 &\n");
   await page.keyboard.type('sleep 7780\n');
 
@@ -178,4 +179,96 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
   await page.getByTestId('tk-elevate-ok').click();
   await expect.poll(() => asked.length).toBe(2);
   expect(asked[1]).toEqual(expect.objectContaining({ action: 'priority', value: '1', elevated: true, targets: [{ pid: 30, start: '133000000000000000' }] }));
+});
+
+test('the panel, the properties, the network, the disks and the search by a port', async ({ page }) => {
+  // a dozen pages, each read from the server
+  test.setTimeout(150_000);
+  await connect(page, 'sshd-password');
+  await page.getByTestId('terminal').click();
+  await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('$');
+  await page.keyboard.type('busybox nc -l -p 5999 >/tmp/d256-nc.log &\n');
+  await page.keyboard.type('cd /tmp; D256_TOKEN=hunter3 D256_PLAIN=visible sleep 7790 > /tmp/d256-held\n');
+  await openManager(page);
+  await page.getByTestId('mp-advanced').click();
+  await page.getByTestId('tk-tree').click();
+  await page.getByTestId('tk-search').fill('sleep');
+
+  // the panel under the list shows the chosen process
+  await expect(page.getByTestId('tk-detail')).toContainText('Select a process.');
+  const sleep = row(page, 'sleep 7790');
+  await sleep.click();
+  const detail = page.getByTestId('tk-detail');
+  await expect(detail).toContainText('/tmp', { timeout: 10_000 });
+  await expect(detail).toContainText('sleep 7790');
+  await page.screenshot({ path: 'screenshots/153-tasks-panel.png' });
+  await page.getByTestId('tk-page-files').click();
+  await expect(detail).toContainText('/tmp/d256-held', { timeout: 10_000 });
+  await page.getByTestId('tk-page-thr').click();
+  await expect(detail).toContainText('Sleeping', { timeout: 10_000 });
+  await page.getByTestId('tk-page-mod').click();
+  await expect(detail.locator('tbody tr').first()).toContainText('/', { timeout: 10_000 });
+  await page.getByTestId('tk-page-mem').click();
+  await expect(detail).toContainText('Resident', { timeout: 10_000 });
+  await page.getByTestId('tk-page-perm').click();
+  await expect(detail).toContainText('tester (', { timeout: 10_000 });
+  await page.getByTestId('tk-page-graph').click();
+  await expect(page.getByTestId('tk-graph-mem')).toContainText('B', { timeout: 10_000 });
+  // variables: what looks like a secret is hidden until asked for
+  await page.getByTestId('tk-page-env').click();
+  await expect(detail).toContainText('visible', { timeout: 10_000 });
+  await expect(detail).not.toContainText('hunter3');
+  await page.getByTestId('tk-reveal').click();
+  await expect(detail).toContainText('hunter3');
+  await page.getByTestId('tk-reveal').click();
+  await expect(detail).not.toContainText('hunter3');
+
+  // the panel can be hidden and comes back
+  await page.getByTestId('tk-lower').click();
+  await expect(page.getByTestId('tk-detail')).toHaveCount(0);
+  await page.getByTestId('tk-lower').click();
+  await expect(page.getByTestId('tk-detail')).toBeVisible();
+
+  // a window of its own, by a double click; it says when the process has ended
+  await sleep.dblclick();
+  const props = page.getByTestId('tk-props');
+  await expect(props).toContainText('sleep — PID');
+  await expect(props).toContainText('/tmp', { timeout: 10_000 });
+  await page.screenshot({ path: 'screenshots/154-tasks-properties.png' });
+  await sleep.click({ button: 'right', position: { x: 40, y: 12 } });
+  await page.getByTestId('tk-m-end').click();
+  await page.getByTestId('tk-confirm-ok').click();
+  await expect(props.getByTestId('tk-exited')).toBeVisible({ timeout: 10_000 });
+  await expect(props).toContainText('sleep 7790');
+  await page.getByTestId('tk-props-close').click();
+  await expect(props).toHaveCount(0);
+
+  // the network: listening ports, whose they are, and what is not told without root
+  await page.getByTestId('tk-search').fill('');
+  await page.getByTestId('tk-atab-net').click();
+  const net = page.getByTestId('tk-net').locator('.tk-gr');
+  await expect(net.filter({ hasText: ':5999' })).toContainText('LISTEN', { timeout: 10_000 });
+  await expect(net.filter({ hasText: ':5999' })).toContainText('busybox');
+  await expect(page.getByTestId('tk-netnote')).toContainText('without root');
+  await page.getByTestId('tk-search').fill('5999');
+  await expect(net).toHaveCount(1);
+  await page.screenshot({ path: 'screenshots/155-tasks-network.png' });
+  await page.getByTestId('tk-search').fill('');
+
+  // Docker's kernel counts no input and output: the page says so instead of showing nothing
+  await page.getByTestId('tk-atab-disk').click();
+  await expect(page.getByTestId('tk-disknote')).toBeVisible();
+
+  // who uses a port: found, shown in the list
+  await page.getByTestId('tk-port').click();
+  await page.getByTestId('tk-port-number').fill('1');
+  await page.getByTestId('tk-port-ok').click();
+  await expect(page.getByTestId('tk-port-list')).toContainText('Nobody uses port 1.', { timeout: 10_000 });
+  await page.getByTestId('tk-port-number').fill('5999');
+  await page.getByTestId('tk-port-ok').click();
+  await expect(page.getByTestId('tk-port-list')).toContainText('busybox', { timeout: 10_000 });
+  await page.screenshot({ path: 'screenshots/156-tasks-port.png' });
+  await page.getByTestId('tk-port-show').first().click();
+  await expect(page.getByTestId('tk-atab-proc')).toHaveClass(/on/);
+  await expect(row(page, 'nc -l -p 5999').and(page.locator('.sel'))).toHaveCount(1);
 });

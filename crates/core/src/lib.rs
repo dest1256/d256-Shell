@@ -20,6 +20,9 @@ pub mod logging;
 pub mod monitor;
 pub mod netinfo;
 pub mod paths;
+pub mod procinfo;
+#[cfg(windows)]
+mod procinfo_win;
 pub mod proctree;
 pub mod prompt;
 pub mod registry;

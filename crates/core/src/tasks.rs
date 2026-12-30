@@ -387,6 +387,17 @@ echo @@S; cat /proc/[0-9]*/stat 2>/dev/null; echo; echo @@I; grep -E '^(read|wri
 f) s=; g=; x=; for p in $a; do s=\"$s /proc/$p/status\"; g=\"$g /proc/$p/cgroup\"; x=\"$x /proc/$p/exe\"; done; \
 grep '^Uid:' $s /dev/null 2>/dev/null; echo @@G; grep . $g /dev/null 2>/dev/null; echo @@X; ls -ld $x 2>/dev/null; echo @@C; \
 for p in $a; do printf '\\002%s ' \"$p\"; head -c 2048 /proc/$p/cmdline 2>/dev/null | tr '\\000\\n\\002' '\\001  '; done; echo; echo \"@@E $n\";; \
+d) set -- $a; p=$1; cat /proc/$p/stat 2>/dev/null; echo; echo @@B; case $2 in \
+gen) ls -ld /proc/$p/cwd || echo @@DENIED; cat /proc/$p/cgroup;; \
+thr) cat /proc/$p/task/[0-9]*/stat;; \
+mod) head -c 1 /proc/$p/maps >/dev/null || echo @@DENIED; cat /proc/$p/maps;; \
+files) ls -l /proc/$p/fd || echo @@DENIED;; \
+mem) cat /proc/$p/status;; \
+env) head -c 1 /proc/$p/environ >/dev/null || echo @@DENIED; head -c 65536 /proc/$p/environ | tr '\\000\\n' '\\n ';; \
+perm) cat /proc/$p/status; echo @@N; ls -l /proc/$p/ns /proc/self/ns; echo @@R; cat /etc/group;; \
+esac 2>/dev/null; echo; echo \"@@E $n\";; \
+c) for f in tcp tcp6 udp udp6; do echo \"@@P $f\"; cat /proc/net/$f 2>/dev/null; done; echo @@F; ls -l /proc/[0-9]*/fd 2>/dev/null | grep -E '/fd:|socket:'; echo \"@@E $n\";; \
+w) d=/dev/null; for p in $a; do d=\"$d /proc/$p/fd\"; done; ls -l $d 2>/dev/null; echo \"@@E $n\";; \
 esac; done";
 
 pub fn command() -> String {

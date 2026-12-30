@@ -37,6 +37,17 @@ export interface Proc {
   dead: boolean;
 }
 
+export interface History {
+  cpu: (number | null)[];
+  mem: number[];
+  io: (number | null)[];
+}
+
+const push = <T>(list: T[], v: T) => {
+  list.push(v);
+  if (list.length > 60) list.shift();
+};
+
 /** A second of the view-only mode (no commands): over SFTP every process is a file of its own. */
 const VIEW_ONLY_MS = 5000;
 /** How long a new process stays marked. */
@@ -52,6 +63,8 @@ export class TaskSource {
   error: string | null = null;
   /** A list has arrived. */
   ready = false;
+  /** The figures of the processes whose graphs were looked at, from then on. */
+  private tracked = new Map<string, History>();
   private facts = new Map<string, TaskFacts>();
   private born = new Map<string, number>();
   private timer = 0;
@@ -174,6 +187,24 @@ export class TaskSource {
     if (!first) for (const p of was.values()) list.push({ ...p, dead: true, fresh: false, cpu: 0, r: 0, w: 0 });
     this.procs = list;
     this.ready = true;
+    for (const [key, hist] of this.tracked) {
+      const p = list.find((x) => !x.dead && `${x.pid}:${x.start}` === key);
+      if (!p) continue;
+      push(hist.cpu, p.cpu);
+      push(hist.mem, p.mem);
+      push(hist.io, p.r === null && p.w === null ? null : (p.r ?? 0) + (p.w ?? 0));
+    }
+  }
+
+  track(key: string): History {
+    let hist = this.tracked.get(key);
+    if (!hist) {
+      hist = { cpu: [], mem: [], io: [] };
+      this.tracked.set(key, hist);
+      // only the last ones looked at are followed
+      if (this.tracked.size > 16) this.tracked.delete(this.tracked.keys().next().value!);
+    }
+    return hist;
   }
 
   /** Where actions go: the session of the server, or null for this computer. */

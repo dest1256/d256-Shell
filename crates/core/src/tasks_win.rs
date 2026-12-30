@@ -107,11 +107,19 @@ struct Listed {
     raw: Raw,
     session: u32,
     handles: u32,
+    virtual_size: u64,
+    /// Where its entry starts in the buffer.
+    at: usize,
 }
 
 fn list() -> Vec<Listed> {
+    list_into(&mut Vec::new())
+}
+
+/// The list and the buffer it was read into, where the threads of each entry are.
+fn list_into(buf: &mut Vec<u64>) -> Vec<Listed> {
     // u64 elements keep the buffer aligned for the entries
-    let mut buf: Vec<u64> = vec![0; 128 * 1024];
+    *buf = vec![0; 128 * 1024];
     let mut got = 0u32;
     let mut tries = 0;
     loop {
@@ -132,7 +140,7 @@ fn list() -> Vec<Listed> {
             return Vec::new();
         }
         // processes may be started meanwhile: some room to spare
-        buf = vec![0; (got as usize) / 8 + 16 * 1024];
+        *buf = vec![0; (got as usize) / 8 + 16 * 1024];
     }
     let mut out = Vec::new();
     let mut at = 0usize;
@@ -182,6 +190,8 @@ fn list() -> Vec<Listed> {
                 },
                 session: e.session,
                 handles: e.handles,
+                virtual_size: e.virtual_size as u64,
+                at,
             });
         }
         if e.next == 0 {
@@ -190,6 +200,61 @@ fn list() -> Vec<Listed> {
         at += e.next as usize;
     }
     out
+}
+
+/// What the system list says of one process, for its properties.
+pub(crate) struct One {
+    pub start: u64,
+    /// Private working set.
+    pub private: u64,
+    pub virtual_size: u64,
+    pub threads: Vec<OneThread>,
+}
+
+pub(crate) struct OneThread {
+    pub tid: u32,
+    /// 100 ns.
+    pub time: u64,
+    pub state: &'static str,
+    pub start: usize,
+}
+
+pub(crate) fn one(pid: u32) -> Option<One> {
+    let mut buf = Vec::new();
+    let p = list_into(&mut buf).into_iter().find(|p| p.raw.pid == pid)?;
+    let base = buf.as_ptr().cast::<u8>();
+    let (head, size) = (
+        std::mem::size_of::<ProcessEntry>(),
+        std::mem::size_of::<ThreadEntry>(),
+    );
+    let room = (buf.len() * 8 - p.at - head) / size;
+    let threads = (0..(p.raw.threads as usize).min(room))
+        .map(|i| {
+            // SAFETY: inside the buffer (the count is limited to what fits).
+            let t = unsafe {
+                base.add(p.at + head + i * size)
+                    .cast::<ThreadEntry>()
+                    .read_unaligned()
+            };
+            OneThread {
+                tid: t.ids[1] as u32,
+                time: (t.user.max(0) + t.kernel.max(0)) as u64,
+                state: match (t.state, t.wait_reason) {
+                    (1 | 2 | 3 | 7, _) => "run",
+                    (4, _) => "zombie",
+                    (WAITING, SUSPENDED) => "stop",
+                    _ => "sleep",
+                },
+                start: t.start,
+            }
+        })
+        .collect();
+    Some(One {
+        start: p.raw.start,
+        private: p.raw.mem,
+        virtual_size: p.virtual_size,
+        threads,
+    })
 }
 
 pub(crate) struct Handle(pub(crate) HANDLE);
@@ -262,7 +327,7 @@ fn command_line(h: &Handle) -> Option<String> {
 }
 
 /// "DOMAIN\name" of the account a process runs as.
-fn account(h: &Handle) -> Option<String> {
+pub(crate) fn account(h: &Handle) -> Option<String> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: an open handle and a place for the token.
     if unsafe { OpenProcessToken(h.0, TOKEN_QUERY, &mut token) } == 0 {

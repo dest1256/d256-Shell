@@ -715,3 +715,34 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .wh-act button { margin-left: 4px; }
 .wh-own { font-weight: 600; font-size: 12px; }
 .toast .toast-act { margin-left: 10px; }
+
+/* the panel under the list of processes, and the properties windows */
+.tk-split { flex: none; height: 5px; cursor: ns-resize; border-top: 1px solid var(--line); background: var(--press); }
+.tk-split:hover { background: var(--accent-soft); }
+.tk-detail { display: flex; flex-direction: column; min-height: 0; }
+.tk-lower { flex: none; }
+.tk-dtabs { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 2px 8px; border-bottom: 1px solid var(--line); background: var(--press); }
+.tk-dtabs button { background: transparent; border: 0; color: var(--muted); padding: 3px 9px; font-size: 12px; }
+.tk-dtabs button.on { color: var(--fg); box-shadow: inset 0 -2px 0 var(--accent); }
+.tk-dname { font-size: 12px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-dbody { flex: 1; min-height: 0; overflow: auto; font-size: 12px; user-select: text; }
+.tk-dextra { padding: 4px 10px 0; }
+.tk-dextra:empty { display: none; }
+.tk-pairs, .tk-table { width: 100%; border-collapse: collapse; }
+.tk-pairs th, .tk-pairs td, .tk-table th, .tk-table td { text-align: left; vertical-align: top; padding: 2px 10px; }
+.tk-pairs th { width: 1%; white-space: nowrap; color: var(--muted); font-weight: 400; }
+.tk-pairs td { word-break: break-all; white-space: pre-wrap; }
+.tk-table th { position: sticky; top: 0; background: var(--term-bg); color: var(--muted); font-weight: 400; border-bottom: 1px solid var(--line); }
+.tk-table td { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk-graphs { display: flex; gap: 8px; padding: 8px; height: 100%; min-height: 90px; box-sizing: border-box; }
+.tk-graph { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tk-graph small { display: flex; justify-content: space-between; color: var(--muted); }
+.tk-graph small b { color: var(--fg); }
+.tk-graph canvas { flex: 1; min-height: 0; width: 100%; display: block; }
+/* a stacking context of its own: the properties windows stay under dialogs and menus */
+.tk { position: relative; isolation: isolate; }
+.tk-props { position: absolute; z-index: 20; width: min(640px, 92%); height: min(380px, 80%); display: flex; flex-direction: column; background: var(--term-bg); border: 1px solid var(--border); border-radius: var(--r-s); box-shadow: 0 10px 34px rgba(0, 0, 0, .35); resize: both; overflow: hidden; }
+.tk-props .tk-detail { flex: 1; }
+.tk-props .tk-dname { display: none; }
+.tk-phead { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; background: var(--press); border-bottom: 1px solid var(--line); cursor: move; font-weight: 600; font-size: 12px; }
+.tk-phead span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

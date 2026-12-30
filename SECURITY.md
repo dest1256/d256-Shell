@@ -14,6 +14,7 @@ running commands on the server without a user action (the one documented excepti
 - **Actions** (end, suspend, resume, signal, `nice`, cores) run only on your confirmation, with the rights of the user who logged in: no `sudo`, no password asked. Only digits reach the command line, and a process whose start time differs from the listed one is left alone.
 - **Windows.** Direct system calls; no driver, no DLL injection, no writing into other processes. When Windows refuses an action, you may repeat it through the UAC prompt: a second copy of the program does that one described action and exits. It accepts it only when its parent is the program itself, and it has no access to passwords.
 - Command lines that look as if they hold a password are hidden until you press “Show”.
+- **Properties, network, disks.** Read only while on screen. On a server the same reading command answers: `/proc/<pid>` (including `environ`), `/etc/group`, `/proc/net`; nothing beyond the rights of the user. Variables are sent to the window as they are and hidden there; they are never written to disk or to a log. On Windows the environment and the working folder are read from the memory of the process (nothing written).
 
 ## Who uses it
 

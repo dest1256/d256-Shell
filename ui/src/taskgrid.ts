@@ -39,6 +39,8 @@ export interface GridRow<T> {
 export interface GridOptions<T> {
   select: (r: GridRow<T>) => void;
   toggle?: (r: GridRow<T>) => void;
+  /** A double click on a row. */
+  open?: (r: GridRow<T>) => void;
   menu?: (r: GridRow<T>, x: number, y: number) => void;
   head?: (x: number, y: number) => void;
   sort?: (col: string) => void;
@@ -73,6 +75,10 @@ export class Grid<T> {
       if ((e.target as Element).classList.contains('tk-tw') && r.expandable) return this.o.toggle?.(r);
       if (r.p) this.o.select(r);
       else if (r.group) this.o.toggle?.(r);
+    });
+    this.body.addEventListener('dblclick', (e) => {
+      const r = this.rowOf(e);
+      if (r?.p && !(e.target as Element).classList.contains('tk-tw')) this.o.open?.(r);
     });
     this.body.addEventListener('contextmenu', (e) => {
       e.preventDefault();

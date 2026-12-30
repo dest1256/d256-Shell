@@ -55,6 +55,10 @@ fn plain(path: &str) -> String {
 impl Aims {
     /// Is `path` one of the files, or inside one of the folders.
     fn holds(&self, path: &str) -> bool {
+        // nothing asked about: everything (the open files of one process)
+        if self.0.is_empty() {
+            return true;
+        }
         let p = plain(path);
         self.0.iter().any(|a| {
             p.strip_prefix(&a.low)
@@ -224,6 +228,7 @@ fn path_of(process: &Handle, handle: usize) -> Option<String> {
 /// on after that handle. False: the time was over before the end of the list.
 fn scan(
     aims: &Arc<Aims>,
+    only: Option<u32>,
     hits: &mut Hits,
     cancel: &AtomicBool,
     until: Instant,
@@ -246,7 +251,7 @@ fn scan(
     drop(own);
     let list: Arc<Vec<HandleEntry>> = Arc::new(
         list.into_iter()
-            .filter(|h| h.kind == file && h.pid > 4)
+            .filter(|h| h.kind == file && h.pid > 4 && only.is_none_or(|p| h.pid == p as usize))
             .collect(),
     );
     let mut from = 0;
@@ -373,7 +378,7 @@ fn text_at(process: &Handle, len: u16, at: usize) -> Option<String> {
 }
 
 /// The working folder, from the parameters the system keeps in the process.
-fn working_folder(process: &Handle) -> Option<String> {
+pub(crate) fn working_folder(process: &Handle) -> Option<String> {
     // a 32-bit process on a 64-bit system keeps its own copy, and that is the current one
     let mut wow = 0usize;
     if cfg!(target_pointer_width = "64") && query(process, WOW64_INFORMATION, &mut wow) && wow != 0
@@ -395,6 +400,73 @@ fn working_folder(process: &Handle) -> Option<String> {
     let len = read::<u16>(process, parameters + 0x38)?;
     let at = read::<usize>(process, parameters + 0x40)?;
     text_at(process, len, at)
+}
+
+/// The variables a process was started with, "name=value" each.
+pub(crate) fn environment(process: &Handle) -> Option<Vec<String>> {
+    let mut wow = 0usize;
+    let (at, size) = if cfg!(target_pointer_width = "64")
+        && query(process, WOW64_INFORMATION, &mut wow)
+        && wow != 0
+    {
+        let parameters = read::<u32>(process, wow + 0x10)? as usize;
+        (
+            read::<u32>(process, parameters + 0x48)? as usize,
+            read::<u32>(process, parameters + 0x290)? as usize,
+        )
+    } else {
+        let mut basic = Basic {
+            status: 0,
+            peb: 0,
+            rest: [0; 4],
+        };
+        if !query(process, BASIC_INFORMATION, &mut basic) || basic.peb == 0 {
+            return None;
+        }
+        let parameters = read::<usize>(process, basic.peb + 0x20)?;
+        (
+            read::<usize>(process, parameters + 0x80)?,
+            read::<usize>(process, parameters + 0x3f0)?,
+        )
+    };
+    let mut buf = vec![0u16; size.min(128 * 1024) / 2];
+    let mut got = 0usize;
+    if buf.is_empty() || at == 0 {
+        return None;
+    }
+    // SAFETY: reading only; `buf` has the size that is passed.
+    let ok = unsafe {
+        ReadProcessMemory(
+            process.0,
+            at as *const c_void,
+            buf.as_mut_ptr().cast(),
+            buf.len() * 2,
+            &mut got,
+        )
+    };
+    (ok != 0).then(|| {
+        buf.split(|&c| c == 0)
+            .take_while(|v| !v.is_empty())
+            .map(String::from_utf16_lossy)
+            .collect()
+    })
+}
+
+/// The files and folders a process holds open. `None`: the rights of this user do not give them.
+pub(crate) fn open_files(pid: u32) -> Option<Vec<String>> {
+    tasks_win::open(pid, PROCESS_DUP_HANDLE).ok()?;
+    let mut hits = Hits::default();
+    let mut denied = HashSet::new();
+    scan(
+        &Arc::new(Aims(Vec::new())),
+        Some(pid),
+        &mut hits,
+        &AtomicBool::new(false),
+        Instant::now() + LIMIT,
+        &mut denied,
+    );
+    let list = hits.0.remove(&pid).unwrap_or_default();
+    Some(list.into_iter().map(|h| h.path).collect())
 }
 
 fn modules(process: &Handle) -> Vec<String> {
@@ -508,7 +580,7 @@ pub fn find(paths: &[String], cancel: &AtomicBool) -> Found {
     let pids: Vec<u32> = all.keys().copied().collect();
     let mut whole = processes(&aims, &pids, &mut hits, cancel, until, &mut denied);
     if whole && folders {
-        whole = scan(&aims, &mut hits, cancel, until, &mut denied);
+        whole = scan(&aims, None, &mut hits, cancel, until, &mut denied);
     }
     let cancelled = cancel.load(Ordering::Relaxed);
     let found_pids: HashSet<u32> = hits.0.keys().copied().collect();

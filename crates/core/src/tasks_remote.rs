@@ -1,9 +1,10 @@
 //! The task manager of a server (see [`crate::tasks`]): the reading command, the SFTP fallback and the actions.
+use crate::procinfo::{self, Connections, Context, Details, Section};
 use crate::sftp::conn::SftpConnection;
 use crate::tasks::{self, Action, Linux, Outcome, Read, Snapshot, Target, Tick};
 use russh::client::Msg;
 use russh::{ChannelMsg, ChannelReadHalf, ChannelWriteHalf};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
 use std::io::{Read as _, Write as _};
@@ -352,6 +353,154 @@ impl SftpConnection {
             }
         }
         Some(st.linux.snapshot(tick, &read, false))
+    }
+
+    /// One section of a process. `None`: nothing to ask with just now.
+    pub async fn tasks_details(&self, pid: u32, start: &str, what: Section) -> Option<Details> {
+        let mut st = self.tasks.lock().await;
+        let ctx = Context {
+            ticks: st.linux.viewer.ticks,
+            users: st.linux.viewer.users.clone(),
+        };
+        let text = if st.view_only {
+            self.section_over_sftp(pid, what).await
+        } else {
+            let answer = st
+                .watch
+                .as_mut()?
+                .ask("d", &format!("{pid} {}", what.word()))
+                .await;
+            if answer.is_none() {
+                st.watch = None;
+            }
+            answer?
+        };
+        Some(procinfo::parse_details(what, &text, start, &ctx))
+    }
+
+    pub async fn tasks_connections(&self) -> Option<Connections> {
+        let mut st = self.tasks.lock().await;
+        let root = st.linux.viewer.uid == Some(0);
+        let text = if st.view_only {
+            self.connections_over_sftp().await
+        } else {
+            let answer = st.watch.as_mut()?.ask("c", "").await;
+            if answer.is_none() {
+                st.watch = None;
+            }
+            answer?
+        };
+        Some(procinfo::parse_connections(&text, root))
+    }
+
+    /// The file each of these processes writes to (the "Disk" page).
+    pub async fn tasks_writing(&self, pids: &[u32]) -> Option<BTreeMap<u32, String>> {
+        let mut st = self.tasks.lock().await;
+        let text = if st.view_only {
+            let mut out = String::new();
+            for &pid in pids {
+                out.push_str(&format!("/proc/{pid}/fd:\n"));
+                out.push_str(&self.fd_lines(pid).await.unwrap_or_default());
+            }
+            out
+        } else {
+            let words: Vec<String> = pids.iter().map(u32::to_string).collect();
+            let answer = st.watch.as_mut()?.ask("w", &words.join(" ")).await;
+            if answer.is_none() {
+                st.watch = None;
+            }
+            answer?
+        };
+        Some(procinfo::parse_writing(&text))
+    }
+
+    /// The links of the descriptors as `ls -l` writes them (SFTP does not say how a file was opened).
+    async fn fd_lines(&self, pid: u32) -> Option<String> {
+        let sftp = self.light().await;
+        let mut out = String::new();
+        for fd in sftp
+            .read_dir(format!("/proc/{pid}/fd"))
+            .await
+            .ok()?
+            .take(500)
+        {
+            let path = format!("/proc/{pid}/fd/{}", fd.file_name());
+            if let Ok(target) = sftp.read_link(path.clone()).await {
+                out.push_str(&format!("l--- {path} -> {target}\n"));
+            }
+        }
+        Some(out)
+    }
+
+    async fn section_over_sftp(&self, pid: u32, what: Section) -> String {
+        const DENIED: &str = "@@DENIED\n";
+        let p = format!("/proc/{pid}");
+        let mut out = self
+            .read_small(&format!("{p}/stat"), 4096)
+            .await
+            .unwrap_or_default();
+        out.push_str("\n@@B\n");
+        let body = match what {
+            Section::General => {
+                let mut body = match self.light().await.read_link(format!("{p}/cwd")).await {
+                    Ok(t) => format!("l--- {p}/cwd -> {t}\n"),
+                    Err(_) => DENIED.to_string(),
+                };
+                body.push_str(
+                    &self
+                        .read_small(&format!("{p}/cgroup"), 8192)
+                        .await
+                        .unwrap_or_default(),
+                );
+                Some(body)
+            }
+            Section::Threads => {
+                let mut body = String::new();
+                if let Ok(tasks) = self.light().await.read_dir(format!("{p}/task")).await {
+                    for t in tasks.take(200) {
+                        let path = format!("{p}/task/{}/stat", t.file_name());
+                        body.push_str(&self.read_small(&path, 4096).await.unwrap_or_default());
+                    }
+                }
+                Some(body)
+            }
+            Section::Modules => self.read_small(&format!("{p}/maps"), 4 << 20).await,
+            Section::Files => self.fd_lines(pid).await,
+            Section::Memory => self.read_small(&format!("{p}/status"), 16384).await,
+            Section::Environment => self
+                .read_small(&format!("{p}/environ"), 65536)
+                .await
+                .map(|e| e.replace('\n', " ").replace('\0', "\n")),
+            Section::Permissions => {
+                let status = self.read_small(&format!("{p}/status"), 16384).await;
+                let groups = self.read_small("/etc/group", 1 << 20).await;
+                status.map(|s| format!("{s}@@N\n@@R\n{}", groups.unwrap_or_default()))
+            }
+        };
+        out.push_str(&body.unwrap_or_else(|| DENIED.to_string()));
+        out
+    }
+
+    async fn connections_over_sftp(&self) -> String {
+        let mut text = String::new();
+        for table in ["tcp", "tcp6", "udp", "udp6"] {
+            text.push_str(&format!("@@P {table}\n"));
+            let read = self
+                .read_small(&format!("/proc/net/{table}"), 2 << 20)
+                .await;
+            text.push_str(&read.unwrap_or_default());
+        }
+        text.push_str("@@F\n");
+        let pids: Vec<u32> = match self.light().await.read_dir("/proc").await {
+            Ok(list) => list.filter_map(|e| e.file_name().parse().ok()).collect(),
+            Err(_) => Vec::new(),
+        };
+        for pid in pids {
+            if let Some(lines) = self.fd_lines(pid).await {
+                text.push_str(&format!("/proc/{pid}/fd:\n{lines}"));
+            }
+        }
+        text
     }
 
     /// The manager is on no screen any more: the reading command ends.

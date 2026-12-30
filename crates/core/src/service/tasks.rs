@@ -1,5 +1,6 @@
 //! Calls of the task manager: of this computer without `session_id`, of a session's server with it.
 use super::{ApiError, Service};
+use crate::procinfo::Section;
 use crate::tasks::{Action, Target};
 use serde_json::{json, Value};
 
@@ -47,6 +48,42 @@ impl Service {
                 };
                 Ok(json!({ "results": results }))
             }
+            "tasks_details" => {
+                let pid = params
+                    .get("pid")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .ok_or_else(|| invalid("Missing parameter pid"))?;
+                let text = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or_default();
+                let what = Section::parse(text("section")).ok_or_else(|| {
+                    let name = text("section");
+                    ApiError::new("invalid", format!("Unknown operation: {name}"))
+                })?;
+                let found = match session {
+                    Some(id) => self.hub.tasks_details(id, pid, text("start"), what)?,
+                    None => Some(local_details(pid, text("start"), what)),
+                };
+                Ok(json!({ "details": found }))
+            }
+            "tasks_connections" => {
+                let found = match session {
+                    Some(id) => self.hub.tasks_connections(id)?,
+                    None => Some(local_connections()),
+                };
+                Ok(json!({ "connections": found }))
+            }
+            "tasks_writing" => {
+                let pids: Vec<u32> = params
+                    .get("pids")
+                    .and_then(|p| serde_json::from_value(p.clone()).ok())
+                    .filter(|p: &Vec<u32>| p.len() <= 100)
+                    .ok_or_else(|| invalid("Missing parameter pid"))?;
+                let found = match session {
+                    Some(id) => self.hub.tasks_writing(id, &pids)?,
+                    None => Some(local_writing(&pids)),
+                };
+                Ok(json!({ "files": found }))
+            }
             "tasks_affinity" => {
                 let pid = params
                     .get("pid")
@@ -63,3 +100,17 @@ impl Service {
         }
     }
 }
+
+#[cfg(windows)]
+use crate::procinfo_win::{connections as local_connections, details as local_details};
+
+/// Which file a process writes to is not asked on Windows: it takes a search through all handles.
+#[cfg(windows)]
+fn local_writing(_: &[u32]) -> std::collections::BTreeMap<u32, String> {
+    Default::default()
+}
+
+#[cfg(not(windows))]
+use crate::procinfo::local::{
+    connections as local_connections, details as local_details, writing as local_writing,
+};
