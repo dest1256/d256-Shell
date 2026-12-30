@@ -29,6 +29,9 @@ pub mod registry;
 pub mod remote_path;
 pub mod servergpu;
 pub mod service;
+pub mod services;
+#[cfg(windows)]
+mod services_win;
 pub mod settings;
 pub mod sftp;
 pub mod space;

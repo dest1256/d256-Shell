@@ -11,6 +11,9 @@
 - **Properties of a process** and a **panel under the list** (advanced view; a double click opens a window of its own, several may be open): general facts with the working folder and the service, graphs, threads, modules, open files, network connections, memory, environment variables (what looks like a secret is hidden until you ask) and permissions.
 - **Network** and **Disk** (“I/O” on Windows) tabs: who listens and who is connected, who reads and writes now (on Linux, with the file).
 - **Who uses a port** and **Who holds a file**: buttons of the advanced view.
+- **Services** (Windows, systemd, `/etc/init.d` with procd on OpenWrt): start, stop, restart; on Windows also the startup type. Each is confirmed; the login, the network and the firewall ask for a tick as well. On Linux this needs root: no `sudo`.
+- **Startup:** what starts with the system is switched off and on again, never removed. On Windows the same way Task Manager does it, so both show the same. Lines of `crontab` are only shown.
+- **Users:** processor, memory and processes of each. **Fewer details:** only the applications (on a server, your processes).
 
 **Changed**
 - The command the task manager runs on a server says in `ps` that it belongs to d256 Shell.

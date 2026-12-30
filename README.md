@@ -90,9 +90,19 @@ In the “Monitor” tab of a session, switch “Monitor | Task Manager”: the 
 
 In the advanced view a panel under the list, and a window of its own on a double click, show everything of one process: general facts, graphs, threads, modules, open files, connections, memory, environment variables (secrets hidden until asked for) and permissions. The **Network** and **Disk** tabs show who listens or is connected and who reads and writes, and two buttons answer “Who uses a port” and “Who holds a file”.
 
+![Task manager, simple view](docs/screenshots/tasks-simple.png)
+
+![Advanced view with the panel of one process](docs/screenshots/tasks-panel.png)
+
+**Services** (Windows, systemd, `/etc/init.d` scripts and procd on OpenWrt) can be started, stopped and restarted, on Windows also switched between automatic, manual and disabled. **Startup** entries are switched off and on again, never removed, on Windows the same way Task Manager does it. **Users** shows what each takes, and **Fewer details** leaves only the applications. Every change asks first; for what the login, the network or the firewall depends on, a box has to be ticked as well. On a Linux server changes need root.
+
+![Services of a server](docs/screenshots/tasks-services.png)
+
 ### Who uses it
 
 Right-click a file or folder in the file panel or the SFTP manager, or press the button on the message of a delete or rename that failed: the processes that hold it (for a folder, anything inside), their users and how (open, working folder, running from there, loaded). Show a process in the task manager, close its program, end it by force, and try again. What d256 Shell itself holds is named with its tab. On a Linux server the reason of a refusal is told too: rights, `chattr +i`, a mount point, a read-only file system. Without root or administrator rights the list can be incomplete, and the window says so.
+
+![Who uses a folder](docs/screenshots/who-uses.png)
 
 ### Languages
 

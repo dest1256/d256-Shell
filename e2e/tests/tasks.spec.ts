@@ -272,3 +272,67 @@ test('the panel, the properties, the network, the disks and the search by a port
   await expect(page.getByTestId('tk-atab-proc')).toHaveClass(/on/);
   await expect(row(page, 'nc -l -p 5999').and(page.locator('.sel'))).toHaveCount(1);
 });
+
+test('services, startup, users and "fewer details": nothing changes without a word, the way in asks twice', async ({ page }) => {
+  await connect(page, 'sshd-password');
+  await page.getByTestId('terminal').click();
+  await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('$');
+  await openManager(page);
+
+  // users: what each takes, and their processes when opened
+  await page.getByTestId('tk-tab-users').click();
+  const users = page.getByTestId('tk-users').locator('.tk-gr');
+  await expect(users.filter({ hasText: 'tester' })).toBeVisible({ timeout: 15_000 });
+  await users.filter({ hasText: 'tester' }).locator('.tk-tw').click();
+  await expect(users.filter({ hasText: 'bash' }).first()).toBeVisible();
+  await expect(page.getByTestId('tk-note')).toContainText('Users:');
+
+  // only the processes of the user and one button
+  await page.getByTestId('tk-tab-processes').click();
+  await page.getByTestId('tk-less').click();
+  await expect(page.getByTestId('tk-tab-users')).toHaveCount(0);
+  await expect(row(page, 'bash').first()).toBeVisible();
+  await expect(page.getByTestId('tk-end')).toBeVisible();
+  await page.screenshot({ path: 'screenshots/157-tasks-less.png' });
+  await page.getByTestId('tk-less').click();
+  await expect(page.getByTestId('tk-tab-users')).toBeVisible();
+
+  // the test server has init scripts and no systemd; the user is not root
+  await page.getByTestId('tk-tab-svc').click();
+  await expect(page.getByTestId('tk-note')).toContainText('/etc/init.d', { timeout: 15_000 });
+  const ssh = page.getByTestId('tk-svc').locator('.tk-gr').filter({ hasText: 'ssh' }).first();
+  await ssh.click();
+  await expect(page.getByTestId('tk-svc-type')).toBeHidden();
+  await page.screenshot({ path: 'screenshots/158-tasks-services.png' });
+  // the way to the server: a box has to be ticked first
+  await ssh.click({ button: 'right' });
+  await page.getByTestId('tk-m-svc-stop').click();
+  await expect(page.getByTestId('tk-confirm')).toContainText('you may lose the connection');
+  await expect(page.getByTestId('tk-confirm-ok')).toBeDisabled();
+  await page.screenshot({ path: 'screenshots/159-tasks-service-warning.png' });
+  await page.getByTestId('tk-confirm-check').check();
+  await expect(page.getByTestId('tk-confirm-ok')).toBeEnabled();
+  await page.getByTestId('tk-confirm-cancel').click();
+
+  // what starts with the system, and Delete on these pages ends no process
+  await page.getByTestId('tk-tab-start').click();
+  const entry = page.getByTestId('tk-start').locator('.tk-gr').first();
+  await expect(entry).toContainText('init.d', { timeout: 15_000 });
+  await entry.click();
+  await expect(page.getByTestId('tk-start-toggle')).toBeEnabled();
+  await page.keyboard.press('Delete');
+  await expect(page.getByTestId('tk-confirm')).toHaveCount(0);
+  await page.screenshot({ path: 'screenshots/160-tasks-startup.png' });
+
+  // the advanced view has the services too
+  await page.getByTestId('mp-advanced').click();
+  await page.getByTestId('tk-atab-svc').click();
+  await expect(page.getByTestId('tk-svc').locator('.tk-gr').first()).toBeVisible({ timeout: 15_000 });
+});
+
+test('a server that runs no commands has no list of services', async ({ page }) => {
+  await connect(page, 'sshd-sftponly');
+  await openManager(page);
+  await page.getByTestId('tk-tab-svc').click();
+  await expect(page.getByTestId('tk-note')).toContainText('Commands cannot be run', { timeout: 15_000 });
+});

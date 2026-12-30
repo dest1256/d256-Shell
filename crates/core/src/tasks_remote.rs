@@ -1,5 +1,6 @@
 //! The task manager of a server (see [`crate::tasks`]): the reading command, the SFTP fallback and the actions.
 use crate::procinfo::{self, Connections, Context, Details, Section};
+use crate::services::{self, Done, Op, Services};
 use crate::sftp::conn::SftpConnection;
 use crate::tasks::{self, Action, Linux, Outcome, Read, Snapshot, Target, Tick};
 use russh::client::Msg;
@@ -170,6 +171,17 @@ async fn together<T>(mut jobs: Vec<Pin<Box<dyn Future<Output = T> + Send + '_>>>
     })
     .await;
     done.into_iter().flatten().collect()
+}
+
+/// A service may take its time to stop.
+const LIST_LIMIT: Duration = Duration::from_secs(30);
+
+/// The script as one command that says in `ps` whose it is. A script with a quote of its own is not run.
+fn service_command(script: &str) -> Option<String> {
+    (!script.contains("\'\\")).then(|| {
+        let quoted = script.replace('\'', "'\\''");
+        format!("sh -c ': d256 Shell services; {quoted}' d256-svc")
+    })
 }
 
 impl SftpConnection {
@@ -532,6 +544,43 @@ impl SftpConnection {
         };
         let _ = tokio::time::timeout(limit, read).await;
         Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Services and what starts with the system. `None`: no command can be run over this login.
+    pub async fn tasks_services(&self) -> Option<Services> {
+        self.tasks_services_in("", "").await
+    }
+
+    /// `root` and `before` are empty; a test puts a tree of its own in front of the paths and commands of its own in
+    /// front of those of the system.
+    #[doc(hidden)]
+    pub async fn tasks_services_in(&self, root: &str, before: &str) -> Option<Services> {
+        let command = service_command(&format!("{before}{}", services::list_script(root)))?;
+        let text = self.run_one(command, LIST_LIMIT).await?;
+        services::parse_list(&text)
+    }
+
+    /// Change one service, as the user has confirmed.
+    pub async fn tasks_service_act(&self, op: Op, name: &str) -> Option<Done> {
+        self.tasks_service_act_in("", "", op, name).await
+    }
+
+    #[doc(hidden)]
+    pub async fn tasks_service_act_in(
+        &self,
+        root: &str,
+        before: &str,
+        op: Op,
+        name: &str,
+    ) -> Option<Done> {
+        let system = self.tasks_services_in(root, before).await?.system;
+        let Some(script) = services::act_script(system, root, op, name) else {
+            return Some(Done::new("failed", ""));
+        };
+        let command = service_command(&format!("{before}{script}"))?;
+        let text = self.run_one(command, LIST_LIMIT).await?;
+        text.contains("d256-svc")
+            .then(|| services::parse_done(&text))
     }
 
     /// Do what the user confirmed. `None`: no command can be run over this login.

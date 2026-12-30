@@ -353,3 +353,10 @@ Author: dest1256.
 - Measured (1012 processes, 32 cores, list every 1 s): reading command 2.0 % of one core; with Network 2.6 %, Disk 2.4 %, Files of the panel 2.4 %; program 1.9 %.
 - Not done from the demo: the crosshair (“find the process of a window”) is in no stage.
 
+## 1.11.0, stage 4: services, startup, users, "fewer details"
+
+- `services.rs` (one script and its parsers for systemd and init.d, on a server and here), `services_win.rs` (service manager, Run keys, Startup folders, `StartupApproved`), helper jobs in `tasks_win.rs`. Window: `tasklists.ts`.
+- Not done: "Disconnect session" of the demo (needs administrator rights and a second kind of helper action), "Startup impact" (Windows has no simple source), startup tasks of Store apps, desktop autostart of a local Linux, the Publisher of an entry (its place is shown instead).
+- Test servers have neither systemd nor procd: the integration tests put a `systemctl`, a `ubus` and a tree of their own in front.
+- A temporary Windows service needs administrator rights: the test for it is `#[ignore]` and run by hand.
+

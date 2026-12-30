@@ -746,3 +746,4 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .tk-props .tk-dname { display: none; }
 .tk-phead { flex: none; display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 6px 3px 10px; background: var(--press); border-bottom: 1px solid var(--line); cursor: move; font-weight: 600; font-size: 12px; }
 .tk-phead span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk button[hidden] { display: none; }

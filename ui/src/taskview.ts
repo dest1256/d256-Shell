@@ -5,6 +5,7 @@ import { api } from './api';
 import type { TaskConn } from './api';
 import { openWhoUses } from './holders';
 import { DetailHost, Page, ProcDetail } from './procdetail';
+import { TaskLists } from './tasklists';
 import { askProcess, actOnProcesses } from './taskask';
 import { clear, h, modal, popupMenu, promptDialog, MenuItem, setText, toast } from './dom';
 import { icon } from './icons';
@@ -40,16 +41,18 @@ interface Saved {
   set: string;
   cols: string[];
   sort: Record<string, [string, number]>;
-  tab: 'processes' | 'details';
+  tab: 'processes' | 'details' | 'start' | 'users' | 'svc';
+  /** "Fewer details": only the applications. */
+  less: boolean;
   /** The advanced view: its tab, and the panel under the list of processes. */
-  atab: 'proc' | 'net' | 'disk';
+  atab: 'proc' | 'svc' | 'net' | 'disk';
   lower: boolean;
   lowerH: number;
   page: Page;
 }
 
 function load(): Saved {
-  const d: Saved = { tree: true, set: 'main', cols: SETS.main.slice(), sort: { simple: ['cpu', -1], details: ['name', 1], table: ['cpu', -1], tree: ['pid', 1], net: ['name', 1], disk: ['w', -1] }, tab: 'processes', atab: 'proc', lower: true, lowerH: 230, page: 'gen' };
+  const d: Saved = { tree: true, set: 'main', cols: SETS.main.slice(), sort: { simple: ['cpu', -1], details: ['name', 1], table: ['cpu', -1], tree: ['pid', 1], net: ['name', 1], disk: ['w', -1] }, tab: 'processes', less: false, atab: 'proc', lower: true, lowerH: 230, page: 'gen' };
   try {
     const s = JSON.parse(pref.get('tasks') ?? '{}') as Partial<Saved>;
     return { ...d, ...s, sort: { ...d.sort, ...s.sort }, cols: Array.isArray(s.cols) && s.cols.includes('name') ? s.cols : d.cols };
@@ -106,6 +109,7 @@ export class TaskView {
   private off: (() => void)[];
   private grid: Grid<Proc> | null = null;
   private panel: ProcDetail | null = null;
+  private lists!: TaskLists;
   private windows: { el: HTMLElement; key: string; detail: ProcDetail }[] = [];
   private conns: TaskConn[] | null = null;
   private connsIncomplete = false;
@@ -126,6 +130,7 @@ export class TaskView {
     private src: TaskSource,
     private o: TaskViewOptions,
   ) {
+    this.lists = new TaskLists({ src, q: () => this.q, redraw: () => this.schedule(), properties: (p) => this.properties(p), menu: (p, x, y) => this.fullMenu(p, x, y) });
     this.search.addEventListener('input', () => {
       this.q = this.search.value;
       // what was selected is brought back into view when the search is cleared
@@ -314,6 +319,7 @@ export class TaskView {
     this.saved.atab = 'proc';
     // the list by number holds every process
     if (this.mode === 'simple') this.saved.tab = 'details';
+    this.saved.less = false;
     this.render();
   }
 
@@ -324,7 +330,7 @@ export class TaskView {
       this.reveal = true;
     }
     const windows = this.win();
-    const shape = `${this.mode} ${this.saved.tab} ${this.saved.atab} ${this.saved.lower} ${this.saved.tree} ${this.src.ready} ${windows}`;
+    const shape = `${this.mode} ${this.saved.tab} ${this.saved.atab} ${this.saved.lower} ${this.saved.tree} ${this.saved.less} ${this.src.ready} ${windows}`;
     if (shape !== this.shape) this.build(shape);
     this.pause.classList.toggle('on', this.src.monitor.paused);
     setText(this.pause, this.src.monitor.paused ? t('Resume') : t('Pause'));
@@ -366,9 +372,9 @@ export class TaskView {
   }
 
   private tabs(): HTMLElement {
-    const tab = (id: 'processes' | 'details' | 'perf', label: string) =>
+    const tab = (id: Saved['tab'] | 'perf', label: string) =>
       h('button', { type: 'button', class: id === this.saved.tab ? 'on' : '', 'data-testid': `tk-tab-${id}`, onclick: () => (id === 'perf' ? this.o.performance() : ((this.saved.tab = id), this.save(), (this.reveal = true), this.render())) }, label);
-    return h('div', { class: 'tk-tabs' }, tab('processes', t('Processes')), tab('perf', t('Performance')), tab('details', t('Details')));
+    return h('div', { class: 'tk-tabs' }, tab('processes', t('Processes')), tab('perf', t('Performance')), tab('start', t('Startup')), tab('users', t('Users')), tab('details', t('Details')), tab('svc', t('Services')));
   }
 
   /** The number of processes and the button that ends the selected one. */
@@ -385,9 +391,42 @@ export class TaskView {
 
   // ---------------------------------------------------------------- simple view
 
+  /** "Fewer details": the applications (on a server, the processes of the user) and one button. */
+  private buildLess(): () => void {
+    const windows = this.win();
+    const grid = new Grid<Proc>({ select: (r) => this.select(key(r.p!)), menu: (r, x, y) => this.shortMenu(this.proc(key(r.p!)), x, y), open: (r) => this.properties(this.proc(key(r.p!))) }, 'tk-grid');
+    this.grid = grid;
+    this.body.append(grid.el);
+    const foot = this.footer();
+    this.foot.prepend(this.lessButton());
+    return () => {
+      const list = this.src.procs.filter((p) => (windows ? p.window !== null && p.kind !== 'd256' : p.kind === 'own') && this.found(p));
+      const name = this.column('name');
+      name.title = windows ? t('Application') : t('Process');
+      if (windows) name.text = (p) => p.desc || p.name;
+      grid.set([name], list.sort((a, b) => name.text(a).localeCompare(name.text(b))).map((p) => ({ key: key(p), p, cls: this.cls(p, false) })), this.sel);
+      foot();
+    };
+  }
+
+  private lessButton(): HTMLElement {
+    return this.button('tk-less', this.saved.less ? `▾ ${t('More details')}` : `▴ ${t('Fewer details')}`, () => {
+      this.saved.less = !this.saved.less;
+      this.saved.tab = 'processes';
+      this.save();
+      this.reveal = true;
+      this.render();
+    });
+  }
+
   private buildSimple(): () => void {
+    if (this.saved.less) return this.buildLess();
     this.sub.append(this.tabs());
     this.sub.hidden = false;
+    if (this.saved.tab === 'start' || this.saved.tab === 'users' || this.saved.tab === 'svc') {
+      this.lists.fresh();
+      return this.saved.tab === 'svc' ? this.lists.services(this.body, this.foot) : this.saved.tab === 'users' ? this.lists.users(this.body, this.foot) : this.lists.startup(this.body, this.foot);
+    }
     const details = this.saved.tab === 'details';
     const table = details ? 'details' : 'simple';
     const grid = new Grid<Proc>(
@@ -409,6 +448,7 @@ export class TaskView {
     this.grid = grid;
     this.body.append(grid.el);
     const foot = this.footer();
+    if (!details) this.foot.prepend(this.lessButton());
     return () => {
       if (details) this.fillDetails(grid);
       else this.fillGroups(grid);
@@ -500,12 +540,16 @@ export class TaskView {
   private buildAdvanced(): () => void {
     const tab = (id: Saved['atab'], label: string) =>
       h('button', { type: 'button', class: id === this.saved.atab ? 'on' : '', 'data-testid': `tk-atab-${id}`, onclick: () => ((this.saved.atab = id), this.save(), (this.asked = 0), this.render()) }, label);
-    this.sub.append(h('div', { class: 'tk-tabs' }, tab('proc', t('Processes')), tab('net', t('Network')), tab('disk', this.win() ? t('I/O') : t('Disk'))));
+    this.sub.append(h('div', { class: 'tk-tabs' }, tab('proc', t('Processes')), tab('svc', t('Services')), tab('net', t('Network')), tab('disk', this.win() ? t('I/O') : t('Disk'))));
     this.sub.hidden = false;
     const find = [this.button('tk-whofile', t('Who holds a file'), () => void this.whoHolds()), this.button('tk-port', t('Who uses a port'), () => this.portDialog())];
     this.asked = 0;
     if (this.saved.atab !== 'proc') {
       this.bar.append(...find);
+      if (this.saved.atab === 'svc') {
+        this.lists.fresh();
+        return this.lists.services(this.body, this.foot);
+      }
       return this.saved.atab === 'net' ? this.buildNet() : this.buildDisk();
     }
     const button = (testid: string, label: string, run: (e: MouseEvent) => void) => this.button(testid, label, run);
@@ -1032,7 +1076,7 @@ export class TaskView {
       return;
     }
     if (field) return;
-    if (e.key === 'Delete' && this.src.actions && this.proc()) {
+    if (e.key === 'Delete' && this.grid && this.src.actions && this.proc()) {
       e.preventDefault();
       this.end(e.shiftKey);
       return;

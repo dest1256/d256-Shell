@@ -4,6 +4,8 @@
 //! An action Windows refuses can be repeated with administrator rights: the program starts ITSELF through the UAC
 //! question with one described action ([`helper`]), which does that and ends. The program is not restarted, and no
 //! password passes through it.
+use crate::services::{Done, Op};
+use crate::services_win;
 use crate::tasks::{Action, Facts, Outcome, Raw, Row, Snapshot, Target, Tracker};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
@@ -800,6 +802,20 @@ fn from_ourselves(parent: u32) -> bool {
 
 /// The program started with [`HELPER_ARG`]: `args` are what follows it. Returns the exit code.
 pub fn helper(args: &[String]) -> i32 {
+    if let Some((parent, job)) = helper_job(args) {
+        if !from_ourselves(parent) {
+            return REFUSED as i32;
+        }
+        let done = match job {
+            Job::Service(op, name) => services_win::act(op, &name),
+            Job::Startup(on, id) => services_win::set_startup(&id, on),
+        };
+        return match done.code {
+            "ok" => DONE,
+            "denied" => DENIED,
+            _ => FAILED,
+        } as i32;
+    }
     let Some((parent, action, targets)) = helper_words(args) else {
         return REFUSED as i32;
     };
@@ -821,6 +837,69 @@ pub fn helper(args: &[String]) -> i32 {
     }) as i32
 }
 
+/// The other actions of the helper: one service or one startup entry.
+#[derive(Debug, PartialEq)]
+enum Job {
+    Service(Op, String),
+    Startup(bool, String),
+}
+
+/// Names may hold spaces: they cross the command line as hexadecimal digits.
+fn hex(text: &str) -> String {
+    text.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(digits: &str) -> Option<String> {
+    let bytes = (0..digits.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(digits.get(i..i + 2)?, 16).ok())
+        .collect::<Option<Vec<_>>>()?;
+    String::from_utf8(bytes).ok().filter(|s| !s.is_empty())
+}
+
+/// `--task-helper <parent> service <start|stop|restart|auto|manual|disabled> <name>`, or
+/// `--task-helper <parent> startup <on|off> <id>`; name and id as [`hex`].
+fn helper_job(args: &[String]) -> Option<(u32, Job)> {
+    let [parent, what, how, name] = args else {
+        return None;
+    };
+    let name = unhex(name)?;
+    let job = match (what.as_str(), how.as_str()) {
+        ("service", op) => Job::Service(Op::parse(op)?, name),
+        ("startup", "on") => Job::Startup(true, name),
+        ("startup", "off") => Job::Startup(false, name),
+        _ => return None,
+    };
+    Some((parent.parse().ok()?, job))
+}
+
+fn helper_done(parameters: &str) -> Done {
+    match run_helper(parameters) {
+        Ok(DONE) => Done::new("ok", ""),
+        Ok(DENIED) => Done::new("denied", ""),
+        Ok(_) => Done::new("failed", ""),
+        Err(code) => Done::new(code, ""),
+    }
+}
+
+pub fn elevated_service(op: Op, name: &str) -> Done {
+    helper_done(&format!(
+        "{HELPER_ARG} {} service {} {}",
+        std::process::id(),
+        op.word(),
+        hex(name)
+    ))
+}
+
+pub fn elevated_startup(id: &str, on: bool) -> Done {
+    helper_done(&format!(
+        "{HELPER_ARG} {} startup {} {}",
+        std::process::id(),
+        if on { "on" } else { "off" },
+        hex(id)
+    ))
+}
+
 /// Ask Windows for administrator rights for this one action. "cancelled": the user said no.
 pub fn elevated(action: &Action, targets: &[Target]) -> Vec<Outcome> {
     let all = |code: &'static str| {
@@ -829,12 +908,27 @@ pub fn elevated(action: &Action, targets: &[Target]) -> Vec<Outcome> {
             .map(|t| Outcome::new(t.pid, code, ""))
             .collect::<Vec<_>>()
     };
+    let code = match run_helper(&helper_arguments(std::process::id(), action, targets)) {
+        Ok(code) => code,
+        Err(word) => return all(word),
+    };
+    all(match code {
+        DONE => "ok",
+        CHANGED => "changed",
+        GONE => "gone",
+        DENIED => "denied",
+        _ => "failed",
+    })
+}
+
+/// Start ourselves through the permission question of Windows and wait for the exit code.
+fn run_helper(arguments: &str) -> Result<u32, &'static str> {
     let Ok(own) = std::env::current_exe() else {
-        return all("failed");
+        return Err("failed");
     };
     let file = wide(&own.to_string_lossy());
     let verb = wide("runas");
-    let parameters = wide(&helper_arguments(std::process::id(), action, targets));
+    let parameters = wide(arguments);
     // SAFETY: a zeroed structure, filled below; the strings outlive the call.
     let mut info: SHELLEXECUTEINFOW = unsafe { std::mem::zeroed() };
     info.cbSize = std::mem::size_of::<SHELLEXECUTEINFOW>() as u32;
@@ -845,14 +939,14 @@ pub fn elevated(action: &Action, targets: &[Target]) -> Vec<Outcome> {
     // SAFETY: as above.
     if unsafe { ShellExecuteExW(&mut info) } == 0 {
         // SAFETY: no arguments.
-        return all(if unsafe { GetLastError() } == ERROR_CANCELLED {
+        return Err(if unsafe { GetLastError() } == ERROR_CANCELLED {
             "cancelled"
         } else {
             "failed"
         });
     }
     if info.hProcess.is_null() {
-        return all("failed");
+        return Err("failed");
     }
     let process = Handle(info.hProcess);
     let mut code = FAILED;
@@ -862,13 +956,7 @@ pub fn elevated(action: &Action, targets: &[Target]) -> Vec<Outcome> {
             GetExitCodeProcess(process.0, &mut code);
         }
     }
-    all(match code {
-        DONE => "ok",
-        CHANGED => "changed",
-        GONE => "gone",
-        DENIED => "denied",
-        _ => "failed",
-    })
+    Ok(code)
 }
 
 #[cfg(test)]
@@ -978,6 +1066,27 @@ mod tests {
         assert_eq!(found(&mut tasks, pid).1.prio, 6);
         assert_eq!(act(&Action::End, &t)[0].code, "ok");
         assert_eq!(child.wait().unwrap().code(), Some(1));
+    }
+
+    #[test]
+    fn the_helper_knows_one_service_and_one_startup_entry() {
+        let words =
+            |line: &str| -> Vec<String> { line.split(' ').map(String::from).collect::<Vec<_>>() };
+        let line = format!("42 startup off {}", hex("u:run:My Программа"));
+        assert_eq!(
+            helper_job(&words(&line)),
+            Some((42, Job::Startup(false, "u:run:My Программа".into())))
+        );
+        let line = format!("42 service restart {}", hex("Spooler"));
+        assert_eq!(
+            helper_job(&words(&line)),
+            Some((42, Job::Service(Op::Restart, "Spooler".into())))
+        );
+        for bad in ["42 service delete 41", "42 service stop zz", "42 run on 41"] {
+            assert!(helper_job(&words(bad)).is_none(), "{bad}");
+        }
+        // not started by the program itself
+        assert_eq!(helper(&words("4 service stop 41")), REFUSED as i32);
     }
 
     #[test]

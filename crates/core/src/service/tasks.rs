@@ -1,6 +1,7 @@
 //! Calls of the task manager: of this computer without `session_id`, of a session's server with it.
 use super::{ApiError, Service};
 use crate::procinfo::Section;
+use crate::services::Op;
 use crate::tasks::{Action, Target};
 use serde_json::{json, Value};
 
@@ -84,6 +85,37 @@ impl Service {
                 };
                 Ok(json!({ "files": found }))
             }
+            "tasks_services" => {
+                let found = match session {
+                    Some(id) => self.hub.tasks_services(id)?,
+                    None => Some(local_services::list()),
+                };
+                Ok(json!({ "services": found }))
+            }
+            "tasks_service" => {
+                let text = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or_default();
+                let op = Op::parse(text("op")).ok_or_else(|| invalid("Unknown action."))?;
+                let name = text("name");
+                let done = match session {
+                    Some(id) => self.hub.tasks_service_act(id, op, name)?,
+                    None if flag("elevated") => Some(local_elevated_service(op, name)),
+                    None => Some(local_services::act(op, name)),
+                };
+                Ok(json!({ "done": done }))
+            }
+            "tasks_startup" => {
+                let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+                let on = flag("on");
+                let done = match session {
+                    Some(s) => {
+                        let op = if on { Op::Auto } else { Op::Disabled };
+                        self.hub.tasks_service_act(s, op, id)?
+                    }
+                    None if flag("elevated") => Some(local_elevated_startup(id, on)),
+                    None => Some(local_services::set_startup(id, on)),
+                };
+                Ok(json!({ "done": done }))
+            }
             "tasks_affinity" => {
                 let pid = params
                     .get("pid")
@@ -114,3 +146,24 @@ fn local_writing(_: &[u32]) -> std::collections::BTreeMap<u32, String> {
 use crate::procinfo::local::{
     connections as local_connections, details as local_details, writing as local_writing,
 };
+
+#[cfg(windows)]
+use crate::services_win as local_services;
+#[cfg(windows)]
+use crate::tasks_win::{
+    elevated_service as local_elevated_service, elevated_startup as local_elevated_startup,
+};
+
+#[cfg(not(windows))]
+use crate::services::local as local_services;
+
+/// Only Windows asks for administrator rights for one action.
+#[cfg(not(windows))]
+fn local_elevated_service(op: Op, name: &str) -> crate::services::Done {
+    local_services::act(op, name)
+}
+
+#[cfg(not(windows))]
+fn local_elevated_startup(id: &str, on: bool) -> crate::services::Done {
+    local_services::set_startup(id, on)
+}

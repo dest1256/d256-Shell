@@ -312,6 +312,38 @@ export interface TaskConn {
   pid: number | null;
 }
 
+export interface TaskService {
+  name: string;
+  desc: string;
+  /** Empty: the system does not tell. */
+  state: 'running' | 'stopped' | 'failed' | '';
+  pid: number | null;
+  startup: 'auto' | 'manual' | 'disabled' | '';
+  /** Stopping it may cut the user off. */
+  critical: boolean;
+}
+
+export interface TaskStartup {
+  id: string;
+  name: string;
+  source: string;
+  command: string;
+  enabled: boolean;
+  changeable: boolean;
+  critical: boolean;
+}
+
+export interface TaskServices {
+  system: 'systemd' | 'initd' | 'windows' | '';
+  services: TaskService[];
+  startup: TaskStartup[];
+}
+
+export interface TaskDone {
+  code: 'ok' | 'denied' | 'failed' | 'cancelled';
+  message: string;
+}
+
 export interface DiskIo {
   /** The start of the computer; `null`: it does not say. */
   boot: string | null;
@@ -459,6 +491,9 @@ export const api = {
   tasksDetails: (session_id: string | null, pid: number, start: string, section: string) => call<{ details: TaskDetails | null }>('tasks_details', { ...(session_id ? { session_id } : {}), pid, start, section }),
   tasksConnections: (session_id: string | null) => call<{ connections: { list: TaskConn[]; incomplete: boolean } | null }>('tasks_connections', session_id ? { session_id } : {}),
   tasksWriting: (session_id: string | null, pids: number[]) => call<{ files: Record<string, string> | null }>('tasks_writing', { ...(session_id ? { session_id } : {}), pids }),
+  tasksServices: (session_id: string | null) => call<{ services: TaskServices | null }>('tasks_services', session_id ? { session_id } : {}),
+  tasksService: (session_id: string | null, op: string, name: string, elevated = false) => call<{ done: TaskDone | null }>('tasks_service', { ...(session_id ? { session_id } : {}), op, name, elevated }),
+  tasksStartup: (session_id: string | null, id: string, on: boolean, elevated = false) => call<{ done: TaskDone | null }>('tasks_startup', { ...(session_id ? { session_id } : {}), id, on, elevated }),
   tasksAct: (session_id: string | null, action: string, value: string, targets: TaskTarget[], elevated = false) => call<{ results: TaskOutcome[] }>('tasks_act', { ...(session_id ? { session_id } : {}), action, value, targets, elevated }),
   holdersFind: (session_id: string | null, paths: string[], token: string) => call<HoldersFound>('holders_find', { ...(session_id ? { session_id } : {}), paths, token }),
   holdersCancel: (token: string) => call<unknown>('holders_cancel', { token }),

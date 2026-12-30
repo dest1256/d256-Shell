@@ -1532,6 +1532,24 @@ impl Hub {
         Ok(self.rt.block_on(conn.tasks_writing(pids)))
     }
 
+    pub fn tasks_services(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<crate::services::Services>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_services()))
+    }
+
+    pub fn tasks_service_act(
+        &self,
+        session_id: &str,
+        op: crate::services::Op,
+        name: &str,
+    ) -> Result<Option<crate::services::Done>, ApiError> {
+        let conn = self.monitor_conn(session_id)?;
+        Ok(self.rt.block_on(conn.tasks_service_act(op, name)))
+    }
+
     /// The task manager of a session is on no screen any more: its reading command ends. Opens nothing.
     pub fn tasks_stop(&self, session_id: &str) {
         if let Some(c) = self.open_monitor_conn(session_id) {
