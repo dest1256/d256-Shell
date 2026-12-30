@@ -272,8 +272,11 @@ mod linux {
             assert!(!s.full && !s.facts.iter().any(|f| f.pid == pid));
             assert_eq!(act(&Action::Resume, &t)[0].code, "ok");
             assert_eq!(act(&Action::Nice(5), &t)[0].code, "ok");
-            assert_eq!(act(&Action::Affinity(1), &t)[0].code, "ok");
-            assert_eq!(affinity(pid).as_deref(), Some("0"));
+            // one of the processors it may run on: the first of the computer need not be one of them
+            let allowed = affinity(pid).expect("processors");
+            let one: u32 = allowed.split([',', '-']).next().unwrap().parse().unwrap();
+            assert_eq!(act(&Action::Affinity(1 << one), &t)[0].code, "ok");
+            assert_eq!(affinity(pid), Some(one.to_string()));
             assert_eq!(act(&Action::End, &t)[0].code, "ok");
             child.wait().unwrap();
             assert_eq!(act(&Action::End, &t)[0].code, "gone");

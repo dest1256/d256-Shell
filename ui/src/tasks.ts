@@ -65,6 +65,8 @@ export class TaskSource {
   error: string | null = null;
   /** A list has arrived. */
   ready = false;
+  /** Two samples have been taken: shares and rates, which are differences, are there where the system tells them. */
+  measured = false;
   /** The figures of the processes whose graphs were looked at, from then on. */
   private tracked = new Map<string, History>();
   private facts = new Map<string, TaskFacts>();
@@ -133,6 +135,7 @@ export class TaskSource {
     try {
       const s = await api.tasksSample(this.sessionId ? session : null, full);
       this.asked = true;
+      this.measured = !full;
       this.error = null;
       this.take(s);
       // the second sample follows soon: only it has shares of the processor

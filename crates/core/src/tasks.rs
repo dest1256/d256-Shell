@@ -812,6 +812,61 @@ mod tests {
         );
     }
 
+    /// Two samples of two processes, ours (1234) and another user's (99), with what the command read of their "io".
+    fn two_samples(first: &str, second: &str) -> Vec<Row> {
+        let foreign = STAT.replacen("1234", "99", 1);
+        let tick = |uptime: u32, io: &str| {
+            let text = format!(
+                "U {uptime}.00 0\ncpu  {uptime}0 0 0 0 0 0 0 0\ncpu0 1 1 1 1\nMemTotal: 2048 kB\n@@S\n{STAT}\n{foreign}\n\n@@I\n{io}"
+            );
+            parse_tick(&text, 4096).unwrap()
+        };
+        let mut tracker = Tracker::default();
+        let mut rows = Vec::new();
+        for t in [tick(100, first), tick(102, second)] {
+            rows = tracker.rows(&t.list, t.total, t.uptime);
+        }
+        rows.sort_by_key(|r| r.pid);
+        rows.reverse();
+        rows
+    }
+
+    fn io_lines(pid: u32, read: u64, write: u64) -> String {
+        format!("/proc/{pid}/io:read_bytes: {read}\n/proc/{pid}/io:write_bytes: {write}\n")
+    }
+
+    #[test]
+    fn a_system_that_counts_input_and_output_gives_rates_and_zero_is_a_figure() {
+        let rows = two_samples(&io_lines(1234, 1000, 50), &io_lines(1234, 5000, 50));
+        assert_eq!((rows[0].r, rows[0].w), (Some(2000.0), Some(0.0)));
+    }
+
+    #[test]
+    fn a_system_that_counts_no_input_and_output_gives_nothing_not_zero() {
+        let rows = two_samples("", "");
+        assert!(
+            rows.iter().all(|r| r.r.is_none() && r.w.is_none()),
+            "{rows:?}"
+        );
+        // and nothing is what the window is told
+        let sent = serde_json::to_value(&rows[0]).unwrap();
+        assert!(sent["r"].is_null() && sent["w"].is_null(), "{sent}");
+    }
+
+    #[test]
+    fn a_process_one_has_no_right_to_read_has_nothing_beside_one_that_has() {
+        // `grep` over all of them leaves out the file it may not open
+        let rows = two_samples(&io_lines(1234, 0, 0), &io_lines(1234, 0, 8192));
+        assert_eq!(
+            (rows[0].pid, rows[0].r, rows[0].w),
+            (1234, Some(0.0), Some(4096.0))
+        );
+        assert_eq!((rows[1].pid, rows[1].r, rows[1].w), (99, None, None));
+        // rights that appear between two samples give nothing to compare with yet
+        let rows = two_samples("", &io_lines(1234, 700, 700));
+        assert_eq!((rows[0].r, rows[0].w), (None, None));
+    }
+
     #[test]
     fn facts_of_new_processes_are_read() {
         let read = parse_facts(

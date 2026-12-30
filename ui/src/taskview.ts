@@ -909,7 +909,8 @@ export class TaskView {
       const rows = this.order(list, cols, sort);
       grid.set(cols, rows.map((x) => ({ key: x.k, p: x.r })), this.sel, sort);
       const known = this.src.procs.some((p) => p.r !== null || p.w !== null);
-      setText(note, !known ? t('This system does not tell how much processes read and write.') : rows.length ? '' : t('No process is reading or writing now.'));
+      // until the second sample nothing is known of anybody: no reason is to be given yet
+      setText(note, !this.src.measured ? '' : !known ? t('This system does not tell how much processes read and write.') : rows.length ? '' : t('No process is reading or writing now.'));
       note.hidden = !note.textContent;
     };
   }

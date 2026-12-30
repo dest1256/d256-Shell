@@ -92,13 +92,22 @@ async fn whole_round(host: &str, user: &str, seconds: u32) {
         row.cpu.is_some() && row.mem > 0 && row.threads == 1,
         "{row:?}"
     );
-    // a kernel may be built without I/O accounting (the one of Docker here is): then there are no rates, not zeros
-    let accounted = c.read_small("/proc/self/io", 4096).await.is_some();
-    assert_eq!(
-        (row.r.is_some(), row.w.is_some()),
-        (accounted, accounted),
-        "{row:?}"
-    );
+    // Input and output: what this very server lets this login read about this very process. A kernel may be built
+    // without the accounting, then there are no rates, not zeros. (The "io" of `/proc/self` is no measure: the SFTP
+    // server shuts its own files off from reading.)
+    let told = c
+        .read_small(&format!("/proc/{}/io", t.pid), 4096)
+        .await
+        .is_some_and(|io| io.contains("read_bytes:") && io.contains("write_bytes:"));
+    assert_eq!((row.r.is_some(), row.w.is_some()), (told, told), "{row:?}");
+    // another user's process tells nothing, whatever the kernel counts
+    let foreign = first
+        .facts
+        .iter()
+        .filter(|f| f.user == "root")
+        .find_map(|f| next.procs.iter().find(|p| p.pid == f.pid))
+        .expect("a process of root");
+    assert_eq!((foreign.r, foreign.w), (None, None), "{foreign:?}");
 
     let targets = std::slice::from_ref(&t);
     let older = vec![Target {
@@ -121,8 +130,11 @@ async fn whole_round(host: &str, user: &str, seconds: u32) {
     tokio::time::sleep(Duration::from_millis(200)).await;
     let s = c.tasks_sample(false).await.unwrap();
     assert_eq!(s.procs.iter().find(|p| p.pid == t.pid).unwrap().nice, 7);
-    ok(c.tasks_act(&Action::Affinity(1), targets).await);
-    assert_eq!(c.tasks_affinity(t.pid).await.as_deref(), Some("0"));
+    // one of the processors it may run on: the first of the computer need not be one of them
+    let allowed = c.tasks_affinity(t.pid).await.expect("processors");
+    let one: u32 = allowed.split([',', '-']).next().unwrap().parse().unwrap();
+    ok(c.tasks_act(&Action::Affinity(1 << one), targets).await);
+    assert_eq!(c.tasks_affinity(t.pid).await, Some(one.to_string()));
     ok(c.tasks_act(&Action::Signal("KILL"), targets).await);
     // a shell that collects its jobs only at the next prompt (BusyBox) keeps it as a zombie until then
     let left = state_of(&c, &t).await;

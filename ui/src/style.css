@@ -649,7 +649,7 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 .tk-bar input[type=search] { flex: none; padding: 3px 8px; }
 .tk-banner { flex: none; padding: 5px 12px; background: var(--accent-soft); border-bottom: 1px solid var(--line); font-size: 12px; }
 .tk-banner.error { background: var(--danger-soft, var(--accent-soft)); color: var(--danger); }
-.tk-banner[hidden], .tk-sub[hidden], .tk-foot[hidden] { display: none; }
+.tk-banner[hidden], .tk-sub[hidden], .tk-foot[hidden], .tk-legend[hidden] { display: none; }
 .tk-stage { flex: 1; min-height: 0; position: relative; }
 .tk-page, .tk-perf { position: absolute; inset: 0; display: flex; flex-direction: column; }
 .tk-page.off, .tk-perf.off { visibility: hidden; }

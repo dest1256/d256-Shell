@@ -372,6 +372,12 @@ Author: dest1256.
 - Short names can be off for a disk (they are on `E:` of the development computer and on for `C:`): a `TEMP` there does not show this. The tests take the short name themselves and say when there is none.
 - A working folder reached through a junction is still found as “open” (by its handle), not as “working folder”.
 
+## 1.11.0: input and output where the kernel counts them, and where it does not
+
+- `/proc/<pid>/io` is there only with I/O accounting (the kernel of Docker/WSL2 has none), and a login reads it only for its own processes. No figure is `None`, never 0: "—" in the table, a gap in a graph, hidden columns when nobody has a figure.
+- A test must not take this from the machine it was written on: the integration test asks the server under test about the very process it checks. `/proc/self/io` over SFTP is no measure: the SFTP server is not dumpable, so its own `/proc` files of mode 0400 are closed to it.
+- Rates are differences, so the first sample has none for anybody. The "Disk" page gives no reason for empty figures until the second one (`TaskSource.measured`).
+
 ## 1.11.0: what of the demo is not done (accepted, left as it is)
 
 - Simple view, Processes: no “Network” column (no system tells the traffic of a process without administrator rights).

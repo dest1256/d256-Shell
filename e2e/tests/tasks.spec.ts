@@ -232,7 +232,7 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
       cores: 4,
       ram: 2 ** 33,
       full: true,
-      procs: [row(10, { window: 'Notes' }), row(11, { ppid: 10 }), row(20, { prio: 13 }), row(30, {})],
+      procs: [row(10, { window: 'Notes' }), row(11, { ppid: 10 }), row(20, { prio: 13, r: 0, w: 0 }), row(30, { r: null, w: null })],
       facts: [fact(10, 'notes.exe', { desc: 'Notes' }), fact(11, 'notes.exe', { desc: 'Notes' }), fact(20, 'svchost.exe', { kind: 'svc', user: '' }), fact(30, 'tool.exe', { user: 'CORP\\boris', local: false })],
     });
   });
@@ -255,6 +255,11 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
   await expect(user('notes.exe').first()).toHaveText('anna');
   await expect(user('notes.exe').first()).toHaveAttribute('title', 'PC\\anna');
   await expect(user('tool.exe')).toHaveText('CORP\\boris');
+  // no data is a dash; nothing read and written is an empty cell
+  const io = (text: string) => row(page, text).locator('[data-col="io"]');
+  await expect(io('tool.exe')).toHaveText('—');
+  await expect(io('svchost.exe')).toHaveText('');
+  await expect(io('notes.exe').first()).toContainText('KB');
   await row(page, 'tool.exe').click({ button: 'right' });
   await expect(page.getByTestId('tk-m-signal')).toHaveCount(0);
   await page.getByTestId('tk-m-priority').click();
@@ -266,12 +271,53 @@ test('Windows: applications, "I/O", the priority menu, a refused action offered 
   expect(asked[1]).toEqual(expect.objectContaining({ action: 'priority', value: '1', elevated: true, targets: [{ pid: 30, start: '133000000000000000' }] }));
 });
 
+test('the disks say "not told" only after the second sample: the first has no rates for anybody', async ({ page }) => {
+  bridge = await startBridge();
+  let release = () => {};
+  const second = new Promise<void>((r) => (release = r));
+  await page.route('**/rpc', async (route) => {
+    const body = route.request().postData() ?? '';
+    if (!body.includes('"tasks_sample"')) return route.fallback();
+    if (!JSON.parse(body).params.full) await second;
+    const start = '133000000000000000';
+    return route.fulfill({
+      json: {
+        ok: true,
+        result: {
+          os: 'windows',
+          actions: true,
+          cores: 4,
+          ram: 2 ** 33,
+          full: true,
+          procs: [{ pid: 30, ppid: 4, start, state: 'run', cpu: null, mem: 5e7, threads: 3, prio: 8, nice: 0, r: null, w: null }],
+          facts: [{ pid: 30, start, began: 1_655_000_000_000, name: 'tool.exe', user: 'PC\\anna', cmd: 'tool.exe', exe: null, ctr: null, kind: 'own', desc: null, critical: false, noaccess: false, local: true }],
+        },
+      },
+    });
+  });
+  await page.goto(bridge.url);
+  await createVault(page);
+  await page.getByTestId('rail-terminals').click();
+  await page.getByTestId('profile-item').first().dblclick();
+  await openManager(page);
+  await page.getByTestId('mp-advanced').click();
+  await expect(row(page, 'tool.exe')).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('tk-atab-disk').click();
+  await expect(page.getByTestId('tk-disknote')).toBeHidden();
+  release();
+  await expect(page.getByTestId('tk-disknote')).toContainText('does not tell');
+});
+
 test('the panel, the properties, the network, the disks and the search by a port', async ({ page }) => {
   // a dozen pages, each read from the server
   test.setTimeout(150_000);
   await connect(page, 'sshd-password');
   await page.getByTestId('terminal').click();
   await expect.poll(() => termText(page), { timeout: 15_000 }).toContain('$');
+  // whether this server counts the input and output of processes is for its kernel to say, not for the test
+  await page.keyboard.type('head -c 1 /proc/self/io >/dev/null 2>&1; echo "io=$?"\n');
+  await expect.poll(() => termText(page)).toMatch(/io=\d/);
+  const counted = /io=0/.test(await termText(page));
   await page.keyboard.type('busybox nc -l -p 5999 >/tmp/d256-nc.log &\n');
   await page.keyboard.type('cd /tmp; D256_TOKEN=hunter3 D256_PLAIN=visible sleep 7790 > /tmp/d256-held\n');
   await openManager(page);
@@ -340,9 +386,11 @@ test('the panel, the properties, the network, the disks and the search by a port
   await page.screenshot({ path: 'screenshots/155-tasks-network.png' });
   await page.getByTestId('tk-search').fill('');
 
-  // Docker's kernel counts no input and output: the page says so instead of showing nothing
+  // a system that counts no input and output says so instead of showing nothing
   await page.getByTestId('tk-atab-disk').click();
-  await expect(page.getByTestId('tk-disknote')).toBeVisible();
+  const note = page.getByTestId('tk-disknote');
+  if (counted) await expect(note).not.toContainText('does not tell');
+  else await expect(note).toContainText('does not tell');
 
   // who uses a port: found, shown in the list
   await page.getByTestId('tk-port').click();
