@@ -114,6 +114,12 @@
   .m-keys { grid-template-columns: repeat(12, 1fr); }
 }
 
+/* on its side with the phone keyboard up: what is left belongs to the terminal and its keys */
+@media (max-width: 899px) and (orientation: landscape) and (max-height: 260px) {
+  .m-app.in-session .m-main > .m-head, .m-app.in-session .m-nav { display: none; }
+  .m-app.in-session { grid-template: minmax(0, 1fr) / minmax(0, 1fr); grid-template-areas: 'main'; }
+}
+
 /* ---------- a tablet or a wide screen: as on the computer ---------- */
 @media (min-width: 900px) {
   .m-app { grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr); grid-template-areas: 'bar bar' 'list main'; }

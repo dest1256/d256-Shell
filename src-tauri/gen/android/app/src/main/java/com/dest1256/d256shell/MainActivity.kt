@@ -14,11 +14,19 @@ import androidx.webkit.WebViewCompat
 private const val MIN_WEBVIEW = 110
 
 class MainActivity : TauriActivity() {
-  private var web: WebView? = null
+  companion object {
+    /** The activity on screen now. Android may replace it while the plugins live on. */
+    var current: MainActivity? = null
+      private set
+  }
+
+  var web: WebView? = null
+    private set
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    current = this
     // the system bars and the phone keyboard take their room from the page: nothing of it hides under them
     val content = findViewById<View>(android.R.id.content)
     ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
@@ -38,6 +46,11 @@ class MainActivity : TauriActivity() {
       }
     })
     checkWebView()
+  }
+
+  override fun onDestroy() {
+    if (current === this) current = null
+    super.onDestroy()
   }
 
   override fun onWebViewCreate(webView: WebView) {

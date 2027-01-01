@@ -221,11 +221,41 @@ const steps = {
     await id('view-term').click();
   },
 
+  /** The same emulator with the screen of a 10" tablet, on its side: list, tabs, files beside the terminal. */
+  async tablet() {
+    await session();
+    sh('wm size 1600x2560');
+    sh('wm density 320');
+    sh('settings put system accelerometer_rotation 0');
+    sh('settings put system user_rotation 1');
+    try {
+      await until('the wide layout', () => page.evaluate(() => window.innerWidth >= 900), 30_000);
+      await attach();
+      await page.getByTestId('m-list').waitFor();
+      await id('wide-term').click();
+      await page.locator('[data-testid="explorer-row"]').first().waitFor();
+      await inTerminal('after-2');
+      shot('10-tablet');
+      await id('wide-tasks').click();
+      await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks').first().innerText()), 30_000);
+      await sleep(6000);
+      shot('11-tablet-tasks');
+      await id('wide-term').click();
+    } finally {
+      sh('settings put system user_rotation 0');
+      sh('wm size reset');
+      sh('wm density reset');
+    }
+    await until('the phone layout', () => page.evaluate(() => window.innerWidth < 900), 30_000);
+    await inTerminal('after-2');
+  },
+
   async upload() {
     await session();
     // an earlier run may have left the files on the test server
     await id('view-term').click();
     await finger(page.locator('.m-session .term-host').first());
+    enter(); // whatever is left on the line goes first
     run('rm -f ~/d256-up.txt ~/d256-down.txt');
     await sleep(1000);
     sh('mkdir -p /sdcard/Download && echo uploaded-from-the-phone > /sdcard/Download/d256-up.txt');
@@ -325,6 +355,30 @@ const steps = {
     shot('09-apps');
     console.log('  apps:', await page.getByTestId('app-row').count(), '|', (await page.getByTestId('app-row').first().innerText()).replaceAll('\n', ' '));
     sh('input keyevent KEYCODE_BACK');
+  },
+
+  /** Android replaces the window (here: another navigation bar overlay): the app must still act on the new one. */
+  async recreate() {
+    await session();
+    const overlay = 'com.android.internal.systemui.navbar.gestural';
+    const relaunches = () => (adb('logcat', '-d', '-b', 'events').match(/wm_(relaunch\w*|on_create)[^\n]*d256shell/g) ?? []).length;
+    const before = relaunches();
+    sh(`cmd overlay enable ${overlay}`);
+    try {
+      await sleep(5000);
+      if (relaunches() === before) throw new Error('Android did not replace the activity');
+      await attach();
+      await page.locator('body').waitFor();
+      await sleep(2000);
+      shot('12-recreated');
+      const light = sh('dumpsys window windows')
+        .split(/\n  Window #/)
+        .some((w) => w.includes(PKG) && /LIGHT_STATUS_BARS/.test(w));
+      if (light) throw new Error('light status bar over the dark program');
+      console.log('  page after the replacement:', await page.evaluate(() => (document.querySelector('[data-testid="master"]') ? 'locked' : 'open')));
+    } finally {
+      sh(`cmd overlay disable ${overlay}`);
+    }
   },
 
   async logcat() {

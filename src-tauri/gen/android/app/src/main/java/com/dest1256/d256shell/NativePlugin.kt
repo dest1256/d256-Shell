@@ -49,18 +49,21 @@ class Args {
 
 /** What the page asks of Android (`ui/src/mobile/native.ts`). */
 @TauriPlugin
-class NativePlugin(private val activity: Activity) : Plugin(activity) {
-  private val files = FileExchange(activity)
-  private val phone = PhoneInfo(activity)
-  private val bio by lazy { FingerprintKey(activity as FragmentActivity) }
-  private var web: WebView? = null
+class NativePlugin(private val first: Activity) : Plugin(first) {
+  // not the activity the plugin was made with: that one may be gone, and its window with it
+  private val activity: Activity get() = MainActivity.current ?: first
+  private val files = FileExchange(first.applicationContext)
+  private val phone = PhoneInfo(first.applicationContext)
+  private val bio: FingerprintKey get() = FingerprintKey(activity as FragmentActivity)
+  private var loaded: WebView? = null
+  private val web: WebView? get() = MainActivity.current?.web ?: loaded
   private val targets = HashMap<String, Uri>()
   private var shared = ArrayList<Uri>()
   private var askedNotifications = false
   private var alive: Intent? = null
 
   override fun load(webView: WebView) {
-    web = webView
+    loaded = webView
     collect(activity.intent)
   }
 

@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 . scripts/docker.sh
 api="${1:-34}"; [ $# -gt 0 ] && shift
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(vault server connect terminal rotate background files upload download network back phone logcat)
+[ ${#steps[@]} -gt 0 ] || steps=(vault server connect terminal rotate background files tablet upload download network back phone recreate logcat)
 [ -f dist/android/d256Shell-debug.apk ] || { echo "no dist/android/d256Shell-debug.apk"; exit 1; }
 [ -d e2e/node_modules/playwright ] || { echo "e2e/node_modules is missing: run scripts/test-e2e.sh once"; exit 1; }
 sum=$(sha256sum .devcontainer/Dockerfile.android | cut -c1-16)
