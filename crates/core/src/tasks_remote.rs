@@ -520,6 +520,20 @@ impl SftpConnection {
         *self.tasks.lock().await = State::default();
     }
 
+    /// SMART of one disk: one short script (see `smart`); its output goes nowhere but into the answer.
+    pub async fn disk_smart(&self, disk: &str) -> crate::smart::Report {
+        let command = format!(
+            "sh -c {}",
+            crate::dirsize::quote(&crate::smart::script(disk))
+        );
+        self.run_one(command, Duration::from_secs(20))
+            .await
+            .and_then(|out| crate::smart::parse_script(disk, &out))
+            .unwrap_or_else(|| {
+                crate::smart::report(crate::smart::Life::default(), "commands", None)
+            })
+    }
+
     /// Run one command to its end and give what it wrote. `None`: no command can be run over this login.
     pub(crate) async fn run_one(&self, command: String, limit: Duration) -> Option<String> {
         let mut watch = if let Some(handle) = self.handle() {

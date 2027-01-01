@@ -448,3 +448,28 @@ async fn measure_a_thousand_processes() {
     shell.data(&b"for p in /proc/[0-9]*; do [ \"$(tr '\\0' ' ' <$p/cmdline)\" = 'sleep 900 ' ] && kill ${p#/proc/}; done 2>/dev/null\n"[..]).await.unwrap();
     tokio::time::sleep(Duration::from_secs(2)).await;
 }
+
+/// The script that asks about the health of a disk, by a real shell of a server (`dash` and BusyBox): the test servers
+/// have no smartmontools and no `udisks2`, so there is nothing but the command that installs the first.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_health_of_a_disk_of_a_server_without_any_source() {
+    if !enabled() {
+        return;
+    }
+    for user in ["tester", "busybox"] {
+        let c = connect("sshd-password", user).await;
+        let r = c.disk_smart("sda").await;
+        assert_eq!(
+            (r.why, r.install),
+            ("tools", Some("apt install smartmontools")),
+            "{user}: {r:?}"
+        );
+        assert_eq!((r.read, r.written, r.hours), (None, None, None));
+    }
+    // and where no commands run
+    let r = connect("sshd-sftponly", "tester")
+        .await
+        .disk_smart("sda")
+        .await;
+    assert_eq!(r.why, "commands", "{r:?}");
+}

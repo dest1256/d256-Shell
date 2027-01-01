@@ -3,7 +3,7 @@
 // executed on the server), so it needs SFTP and a Linux server.
 import { DiskSession, readServerIo } from './diskio';
 import { SPACE_EVERY, SpaceHistory } from './space';
-import { api, ApiError } from './api';
+import { api, ApiError, SmartReport } from './api';
 import { clear, h } from './dom';
 import { icon } from './icons';
 import { getSettings } from './settings';
@@ -256,6 +256,11 @@ export class MonitorSource {
 
   private intervalMs(): number {
     return this.intervalOverride ?? getSettings().monitor_interval_ms;
+  }
+
+  /** SMART of a disk of this target; `null`: this computer has no such disk to ask. */
+  smart(disk: string): Promise<SmartReport | null> {
+    return this.local ? api.localDiskSmart(disk) : api.diskSmart(this.session(), disk);
   }
 
   /** The interval for this server (`undefined`: the general one); applies at once. */

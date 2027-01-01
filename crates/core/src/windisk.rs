@@ -1,5 +1,6 @@
 //! The physical disks of a Windows computer, read with plain device requests. Every handle is opened with no access
 //! rights, which is enough for these requests, so no administrator is needed. Nothing is ever written.
+use crate::smart::{self, Life, Report};
 use std::ffi::c_void;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::Storage::FileSystem::{
@@ -12,6 +13,7 @@ use windows_sys::Win32::System::Ioctl::{
     IOCTL_STORAGE_QUERY_PROPERTY, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
     STORAGE_TEMPERATURE_DATA_DESCRIPTOR, VOLUME_DISK_EXTENTS,
 };
+use windows_sys::Win32::System::Power::GetDevicePowerState;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
 /// Disk numbers may have gaps (a USB disk taken out): all of this range is asked.
@@ -198,6 +200,139 @@ pub fn props(num: u32) -> Option<Props> {
     })
 }
 
+const BUS_ATA: i32 = 3;
+const BUS_SATA: i32 = 11;
+/// `StorageDeviceProtocolSpecificProperty`, with the protocol and data types of `ntddstor.h`.
+const PROTOCOL_PROPERTY: i32 = 50;
+const PROTOCOL_ATA: u32 = 2;
+const PROTOCOL_NVME: u32 = 3;
+const DATA_LOG_PAGE: u32 = 2;
+
+/// `STORAGE_PROPERTY_QUERY` with a `STORAGE_PROTOCOL_SPECIFIC_DATA` behind it, and room for the page.
+#[repr(C)]
+struct ProtocolQuery {
+    property: i32,
+    query: i32,
+    protocol: u32,
+    data: u32,
+    request: u32,
+    sub_request: u32,
+    offset: u32,
+    length: u32,
+    returned: [u32; 4],
+    page: [u8; 512],
+}
+
+impl Device {
+    /// A page of 512 bytes the disk keeps about itself, asked through the storage driver: no access rights needed.
+    fn log_page(&self, protocol: u32, request: u32, sub_request: u32) -> Option<[u8; 512]> {
+        let ask = ProtocolQuery {
+            property: PROTOCOL_PROPERTY,
+            query: PropertyStandardQuery,
+            protocol,
+            data: DATA_LOG_PAGE,
+            request,
+            sub_request,
+            offset: 40,
+            length: 512,
+            returned: [0; 4],
+            page: [0; 512],
+        };
+        let mut buf = [0u64; 70];
+        let got = self.ioctl(IOCTL_STORAGE_QUERY_PROPERTY, Some(&ask), &mut buf)?;
+        // the answer: version and size (8 bytes), the protocol data (40), the page
+        if got < 48 + 512 {
+            return None;
+        }
+        // SAFETY: the buffer seen as bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), 48 + 512) };
+        bytes[48..].try_into().ok()
+    }
+
+    /// Whether the disk is spun down, as far as the power manager knows: nothing is sent to it.
+    fn asleep(&self) -> bool {
+        let mut on = 1;
+        // SAFETY: a valid handle and a number to be filled in.
+        let ok = unsafe { GetDevicePowerState(self.0, &mut on) };
+        ok != 0 && on == 0
+    }
+}
+
+/// The page 2 of the NVMe log ("SMART / Health"): units of 512 000 bytes, numbers of 16 bytes.
+fn nvme_life(page: &[u8; 512]) -> Life {
+    let n = |at: usize| {
+        let v = u128::from_le_bytes(page[at..at + 16].try_into().expect("16 bytes"));
+        u64::try_from(v).ok()
+    };
+    let bytes = |at: usize| n(at).and_then(|v| v.checked_mul(512_000));
+    // a page of zeros is no answer
+    if page.iter().all(|b| *b == 0) {
+        return Life::default();
+    }
+    Life {
+        read: bytes(32),
+        written: bytes(48),
+        hours: n(128),
+    }
+}
+
+/// The page 1 ("General Statistics") of the Device Statistics of a SATA disk: a qword per figure, of which bit 63
+/// says "supported" and bit 62 "valid".
+fn ata_life(page: &[u8; 512], sector: Option<u64>) -> Life {
+    if page[2] != 1 {
+        return Life::default();
+    }
+    let at = |offset: usize| {
+        let q = u64::from_le_bytes(page[offset..offset + 8].try_into().expect("8 bytes"));
+        (q >> 62 == 3).then_some(q & 0xFFFF_FFFF_FFFF)
+    };
+    let bytes = |offset: usize| at(offset).zip(sector).and_then(|(n, s)| n.checked_mul(s));
+    Life {
+        read: bytes(0x28),
+        written: bytes(0x18),
+        hours: at(0x10),
+    }
+}
+
+/// What the disk says about its whole life, without administrator rights. The attributes 241 / 242 of a SATA disk
+/// are not to be had so: only its Device Statistics.
+pub fn life(num: u32) -> Option<Report> {
+    let d = Device::disk(num)?;
+    let mut buf = [0u64; 128];
+    let got = d.ioctl(
+        IOCTL_STORAGE_QUERY_PROPERTY,
+        Some(&query(StorageDeviceProperty)),
+        &mut buf,
+    )?;
+    if got < std::mem::size_of::<STORAGE_DEVICE_DESCRIPTOR>() {
+        return None;
+    }
+    // SAFETY: the descriptor is at the start of the aligned buffer and `got` covers it.
+    let bus = unsafe { buf.as_ptr().cast::<STORAGE_DEVICE_DESCRIPTOR>().read() }.BusType;
+    let found = match bus {
+        BUS_NVME => d
+            .log_page(PROTOCOL_NVME, 2, 0)
+            .map(|p| nvme_life(&p))
+            .unwrap_or_default(),
+        BUS_ATA | BUS_SATA => {
+            if d.asleep() {
+                return Some(smart::report(Life::default(), "asleep", None));
+            }
+            let geometry: Option<DISK_GEOMETRY_EX> =
+                d.answer(IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, None::<&u8>);
+            let sector = geometry
+                .map(|g| u64::from(g.Geometry.BytesPerSector))
+                .filter(|s| *s > 0);
+            // the log 04h, its page 1
+            d.log_page(PROTOCOL_ATA, 4, 1)
+                .map(|p| ata_life(&p, sector))
+                .unwrap_or_default()
+        }
+        _ => Life::default(),
+    };
+    Some(smart::report(found, "silent", None))
+}
+
 /// The numbers of the disks that answer.
 pub fn numbers() -> impl Iterator<Item = u32> {
     (0..MAX_DISKS).filter(|n| Device::disk(*n).is_some())
@@ -225,4 +360,57 @@ pub fn volume_disks(letter: &str) -> Vec<u32> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pages_of_nvme_and_sata_disks_are_read() {
+        let mut page = [0u8; 512];
+        assert_eq!(nvme_life(&page), Life::default());
+        page[32..48].copy_from_slice(&366_276u128.to_le_bytes());
+        page[48..64].copy_from_slice(&407_513u128.to_le_bytes());
+        page[128..144].copy_from_slice(&5u128.to_le_bytes());
+        let l = nvme_life(&page);
+        assert_eq!(
+            (l.read, l.written, l.hours),
+            (Some(187_533_312_000), Some(208_646_656_000), Some(5))
+        );
+
+        let mut page = [0u8; 512];
+        let mut put = |offset: usize, v: u64| {
+            page[offset..offset + 8].copy_from_slice(&(v | 0xC0 << 56).to_le_bytes())
+        };
+        put(0x10, 25_120);
+        put(0x18, 42_550_932_630);
+        put(0x28, 28_463_601_130);
+        page[0] = 1;
+        page[2] = 1;
+        let l = ata_life(&page, Some(512));
+        assert_eq!(
+            (l.read, l.written, l.hours),
+            (
+                Some(28_463_601_130 * 512),
+                Some(42_550_932_630 * 512),
+                Some(25_120)
+            )
+        );
+        // without the size of a sector the sectors are no bytes; a value marked not valid is none
+        assert_eq!(ata_life(&page, None).written, None);
+        page[0x10 + 7] = 0x80;
+        assert_eq!(ata_life(&page, Some(512)).hours, None);
+        page[2] = 0;
+        assert_eq!(ata_life(&page, Some(512)), Life::default());
+    }
+
+    /// Reads only: every disk of the computer the tests run on, without administrator rights.
+    #[test]
+    fn the_disks_of_this_computer_are_asked() {
+        for n in numbers() {
+            let model = props(n).map(|p| p.model).unwrap_or_default();
+            eprintln!("disk {n} {model}: {:?}", life(n));
+        }
+    }
 }

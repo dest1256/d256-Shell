@@ -17,6 +17,13 @@ running commands on the server without a user action (the one documented excepti
 - **Services and startup.** Listed only while their page is open. Changed only on your confirmation; names are checked against a fixed set of characters before they reach a command; no `sudo`. On Windows a refused change can be repeated through the UAC prompt: the helper accepts one of start, stop, restart or startup type of one service, or switching one startup entry off or on, and only from the program itself. Startup entries are never deleted: they are marked under `StartupApproved`, as Task Manager marks them.
 - **Properties, network, disks.** Read only while on screen. On a server the same reading command answers: `/proc/<pid>` (including `environ`), `/etc/group`, `/proc/net`; nothing beyond the rights of the user. Variables are sent to the window as they are and hidden there; they are never written to disk or to a log. On Windows the environment and the working folder are read from the memory of the process (nothing written).
 
+## Disk health (SMART)
+
+- Read only when the page of one disk is opened, and at most once in ten minutes.
+- **Server and local Linux.** One shell command runs what is installed: `smartctl -j -n standby -i -A -l devstat`, `nvme smart-log`, and `busctl` for what `udisks2` already has (it is not started and not asked to update). No `sudo`, no password, nothing installed or uploaded, no command of its own is sent to the disk, a sleeping disk is not woken.
+- **Windows.** Storage requests on a handle opened without access rights; no administrator, no UAC prompt.
+- Serial numbers are dropped where the answer is read; they are not shown and not written to a log.
+
 ## Who uses it
 
 - Looking changes nothing: no handle of another process is closed, no file is opened for writing. It runs only when you ask.

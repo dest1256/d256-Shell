@@ -36,6 +36,7 @@ export function backendStrings() {
   for (const d of dirs) {
     for (const f of walk(d)) {
       if (f.endsWith('tests.rs')) continue; // test files are not shown to users
+      if (f.endsWith('smart.rs')) continue; // what other programs write and what is looked for in it: nothing is shown
       let text = readFileSync(f, 'utf8');
       const cut = text.search(/#\[cfg\(test\)\]/); // unit tests are not shown to users
       if (cut >= 0) text = text.slice(0, cut);

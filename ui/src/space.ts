@@ -4,6 +4,7 @@
 import type { Card, Part } from './api';
 import { cardIoText, DiskSession } from './diskio';
 import { h, patch } from './dom';
+import { fillColor, fillHex, overall, percentFull } from './fill';
 import { t } from './i18n';
 import { fmtBytes } from './monitor';
 
@@ -45,12 +46,7 @@ export class SpaceHistory {
   }
 }
 
-/** Percent full, as `df` says it: of what an ordinary user can have at all, rounded up. */
-export function percentFull(v: Sized): number | null {
-  if (v.used === undefined || v.free === undefined) return null;
-  const all = v.used + v.free;
-  return all > 0 ? Math.min(100, Math.ceil((v.used * 100) / all)) : 100;
-}
+export { percentFull };
 
 const levelOf = (p: number | null): string => (p === null ? '' : p >= 95 ? ' crit-l' : p >= 80 ? ' warn-l' : '');
 const pctText = (p: number | null): string => (p === null ? '—' : `${p}%`);
@@ -72,7 +68,9 @@ export function stateText(c: Card): string | null {
 export const ofText = (v: Sized): string => t('{0} of {1}', fmtBytes(v.used!), fmtBytes(v.total!));
 export const freeText = (v: Sized): string => t('{0} free', fmtBytes(v.free!));
 
-const bar = (p: number | null): HTMLElement => h('div', { class: 'sp-bar' }, h('div', { class: 'sp-fill', style: `width:${p ?? 0}%` }));
+const bar = (p: number | null): HTMLElement => h('div', { class: 'sp-bar' }, h('div', { class: 'sp-fill', style: p === null ? 'width:0' : `width:${p}%;background:${fillColor(p)}` }));
+/** A percentage in the colour of its bar (up to half full it is a figure like the others). */
+const pctSpan = (p: number | null): HTMLElement => h('span', { class: 'sp-pct', style: p !== null && p > 50 ? `color:${fillColor(p)}` : '' }, pctText(p));
 
 const stat = (label: string, value: string, color?: string): HTMLElement => {
   const el = h('div', { class: 'tm-stat' + (color ? ' bar' : '') }, h('div', { class: 'tm-sl' }, label), h('div', { class: 'tm-sv' }, value));
@@ -80,7 +78,8 @@ const stat = (label: string, value: string, color?: string): HTMLElement => {
   return el;
 };
 
-function partRows(c: Card): HTMLElement[] {
+/** `percents`: the page of one disk says none for a partition, its bar and "used of total" say it. */
+function partRows(c: Card, percents = true): HTMLElement[] {
   return c.parts.map((p: Part) => {
     const pct = percentFull(p);
     return h(
@@ -90,7 +89,7 @@ function partRows(c: Card): HTMLElement[] {
       h('span', { class: 'muted' }, p.fs),
       bar(pct),
       h('span', {}, pct === null ? t('No answer') : ofText(p)),
-      h('span', { class: 'sp-pct' }, pctText(pct)),
+      percents ? pctSpan(pct) : null,
     );
   });
 }
@@ -115,7 +114,7 @@ function card(c: Card, history: SpaceHistory, open: ((id: string) => void) | nul
     'div',
     // the click belongs to the element: a card that can be opened and one that cannot are not the same
     { class: 'sp-card' + (off === null ? levelOf(pct) : ' off'), 'data-testid': 'space-card', 'data-id': c.id, 'data-key': `${c.id}|${!!open && off === null}` },
-    h('div', { class: 'sp-top' }, h('span', { class: 'sp-name' }, c.id), c.kind ? h('span', { class: 'sp-kind' }, c.kind) : null, size === null ? null : h('span', { class: 'muted' }, fmtBytes(size)), h('span', { class: 'sp-pct' }, pctText(pct))),
+    h('div', { class: 'sp-top' }, h('span', { class: 'sp-name' }, c.id), c.kind ? h('span', { class: 'sp-kind' }, c.kind) : null, size === null ? null : h('span', { class: 'muted' }, fmtBytes(size)), pctSpan(pct)),
     h('div', { class: 'sp-where sp-one', title: where }, where),
     off === null && c.total !== undefined ? bar(pct) : null,
     ...(c.type === 'zfs' ? partRows(c) : []),
@@ -152,30 +151,33 @@ export function renderSpacePage(box: HTMLElement, history: SpaceHistory, open: (
   ]);
 }
 
-/** The "Space" block of the page of one disk. */
+/** The "Space" block of the page of one disk: how full the disk is as a whole (all file systems on it, each once; a
+ * partition that is not mounted has no part in it), then its partitions. */
 export function renderSpaceBlock(box: HTMLElement, cards: Card[], history: SpaceHistory): void {
   const out: HTMLElement[] = cards.length ? [h('div', { class: 'sp-sec' }, t('Space'))] : [];
+  const sized = cards.filter((c) => stateText(c) === null);
+  const all = overall(sized);
+  if (all) {
+    const pct = all.percent;
+    const total = sized.reduce((a, c) => a + (c.total ?? 0), 0);
+    const rates = sized.map((c) => history.cardRate(c)).filter((r) => r !== undefined);
+    const r = rates.length ? rates.reduce((a, b) => a + b, 0) : undefined;
+    const days = r !== undefined && r > 0 ? Math.round(all.free / (r * 24)) : null;
+    out.push(
+      h('div', { class: 'md-pct', 'data-testid': 'md-space-pct', style: `color:${fillColor(pct)}` }, `${pct}%`),
+      h('div', { class: 'md-all', 'data-testid': 'md-space-bar' }, bar(pct)),
+      h(
+        'div',
+        { class: 'tm-stats' },
+        h('div', { class: 'tm-sgrid' }, stat(t('Used'), fmtBytes(all.used), SPACE_COLOR), stat(t('Free'), fmtBytes(all.free)), stat(t('Total'), fmtBytes(total)), r === undefined ? null : stat(t('Fill rate'), rateText(r))),
+      ),
+    );
+    if (days !== null && days < 365) out.push(h('div', { class: 'muted' }, t('full in about {0} days', String(days))));
+  }
   for (const c of cards) {
     const off = stateText(c);
-    if (off !== null) {
-      out.push(h('div', { class: 'muted' }, off), ...partRows(c));
-      continue;
-    }
-    const pct = percentFull(c);
-    const r = history.cardRate(c);
-    const days = r !== undefined && r > 0 && c.free !== undefined ? Math.round(c.free / (r * 24)) : null;
-    if (c.total !== undefined) {
-      out.push(
-        h('div', { class: levelOf(pct).trim() }, bar(pct)),
-        h(
-          'div',
-          { class: 'tm-stats' },
-          h('div', { class: 'tm-sgrid' }, stat(t('Used'), `${fmtBytes(c.used!)} (${pctText(pct)})`, SPACE_COLOR), stat(t('Free'), fmtBytes(c.free!)), stat(t('Total'), fmtBytes(c.total)), r === undefined ? null : stat(t('Fill rate'), rateText(r))),
-        ),
-      );
-    }
-    if (days !== null && days < 365) out.push(h('div', { class: 'muted' }, t('full in about {0} days', String(days))));
-    out.push(h('div', {}, ...partRows(c)));
+    if (off !== null) out.push(h('div', { class: 'muted' }, off));
+    out.push(h('div', { class: 'md-parts' }, ...partRows(c, false)));
   }
   patch(box, out);
 }
@@ -192,8 +194,9 @@ export function spaceThumb(canvas: HTMLCanvasElement, cards: Card[]): void {
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   const all = cards.map((c) => percentFull(c)).filter((p) => p !== null);
   const bw = (w - 4) / Math.max(1, all.length);
+  const style = getComputedStyle(canvas);
   all.forEach((p, i) => {
-    g.fillStyle = p >= 95 ? '#e5606d' : p >= 80 ? '#c9a400' : SPACE_COLOR;
+    g.fillStyle = fillHex(p, (name) => style.getPropertyValue(`--fill-${name}`).trim());
     const bh = Math.max(2, (hgt - 6) * (p / 100));
     g.fillRect(3 + i * bw, hgt - 3 - bh, Math.max(2, bw - 2), bh);
   });
@@ -215,7 +218,7 @@ export function renderSpace(box: HTMLElement, history: SpaceHistory): void {
       return h(
         'div',
         { class: 'sp-row' + (pct === null ? '' : pct >= 95 ? ' crit' : pct >= 80 ? ' warn' : ''), 'data-testid': 'space-row', 'data-mount': v.mount },
-        h('div', { class: 'sp-head' }, h('span', { class: 'sp-mount', title: v.mount }, v.mount), h('span', { class: 'sp-pct' }, pctText(pct))),
+        h('div', { class: 'sp-head' }, h('span', { class: 'sp-mount', title: v.mount }, v.mount), pctSpan(pct)),
         bar(pct),
         h('div', { class: 'sp-sub' }, h('span', {}, pct === null ? t('No answer') : `${ofText(v.size)} · ${freeText(v.size)}`), v.rate === undefined ? null : h('span', { class: 'sp-rate' }, rateText(v.rate))),
       );

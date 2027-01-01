@@ -1401,6 +1401,15 @@ impl Hub {
         Ok(json!({ "disks": self.rt.block_on(conn.disk_space()) }))
     }
 
+    /// What a disk of the server says about its whole life (see `smart`).
+    pub fn disk_smart(&self, session_id: &str, disk: &str) -> Result<Value, ApiError> {
+        if !crate::smart::is_name(disk) {
+            return Err(api_err("invalid", "No disk counters."));
+        }
+        let conn = self.monitor_conn(session_id)?;
+        Ok(json!(self.rt.block_on(conn.disk_smart(disk))))
+    }
+
     /// The disk counters of the server, over the connection the monitor already has: nothing is opened or started for
     /// them (with the engine OpenSSH: only once its monitor process runs).
     pub fn disk_io(&self, session_id: &str) -> Result<Value, ApiError> {

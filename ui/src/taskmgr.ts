@@ -2,7 +2,7 @@
 // like the "Performance" tab of the Windows 10 task manager (CPU, memory, every disk, every network interface).
 import { fullest, percentFull, renderSpaceBlock, renderSpacePage, spaceThumb, SPACE_COLOR, SpaceHistory } from './space';
 import { clear, h, patch, setText } from './dom';
-import { cardIoText, sessionBlock } from './diskio';
+import { cardIoText, ioTable, sessionBlock } from './diskio';
 import { getSettings, onSettings, updateOrder, updateSettings } from './settings';
 import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSource, Point, Sample, windowOf } from './monitor';
 import { countersDown, whyText } from './winsource';
@@ -237,7 +237,7 @@ function diskView(name: string, history: SpaceHistory, src: MonitorSource): View
   optional(6, false);
   const space = h('div', { class: 'tm-pane', 'data-testid': 'md-disk-space' });
   let drawn = '';
-  const session = sessionBlock('md-disk-session', src.local);
+  const session = ioTable(src.local);
   // the counters name a disk of Windows by its number alone
   const device = windows ? name.split(' ')[0] : name;
   const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el), session.el, space);
@@ -266,7 +266,7 @@ function diskView(name: string, history: SpaceHistory, src: MonitorSource): View
       tb.set(2, dev?.model || '—');
       tb.set(3, shown((x) => `${Math.round(x.ri)} / ${Math.round(x.wi)}`));
       tb.set(4, shown((x) => String(x.queue)));
-      session.update(src.io, src.io.devices([device]));
+      session.update(src.io, src.io.devices([device]), s.uptime, device, () => src.smart(device));
       const cards = cardsOf(history, name);
       const temp = cards.find((c) => c.temp !== null)?.temp ?? null;
       optional(6, temp !== null);

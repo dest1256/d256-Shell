@@ -662,6 +662,8 @@ impl Service {
             }
             "disk_space" => self.hub.disk_space(&need("session_id")?),
             "disk_io" => self.hub.disk_io(&need("session_id")?),
+            "disk_smart" => self.hub.disk_smart(&need("session_id")?, &need("disk")?),
+            "local_disk_smart" => Ok(json!(crate::smart::local(&need("disk")?))),
             "local_disk_io" => Ok(crate::diskio::local().unwrap_or(Value::Null)),
             "dirsize_start" => self.dirsize_start(&params),
             "dirsize_poll" => {

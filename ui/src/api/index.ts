@@ -346,6 +346,20 @@ export interface TaskDone {
   message: string;
 }
 
+export interface SmartReport {
+  /** Bytes over the whole life of the disk. */
+  read: number | null;
+  written: number | null;
+  /** Hours powered on. */
+  hours: number | null;
+  /** The disk says 0 hours beside written data. */
+  bad_hours: boolean;
+  /** "" | "root" | "tools" | "silent" | "asleep" | "commands". */
+  why: string;
+  /** The command that installs smartmontools there. */
+  install: string | null;
+}
+
 export interface DiskIo {
   /** The start of the computer; `null`: it does not say. */
   boot: string | null;
@@ -520,6 +534,9 @@ export const api = {
   /** Raw disk counters; `null`: this computer does not give them. */
   diskIo: (session_id: string) => call<DiskIo>('disk_io', { session_id }),
   localDiskIo: () => call<DiskIo | null>('local_disk_io'),
+  /** SMART of one disk over its whole life, only read. */
+  diskSmart: (session_id: string, disk: string) => call<SmartReport>('disk_smart', { session_id, disk }),
+  localDiskSmart: (disk: string) => call<SmartReport | null>('local_disk_smart', { disk }),
   localDiskSpace: () => call<{ disks: Card[] | null }>('local_disk_space'),
   buildTarget: () => call<BuildTarget>('build_target'),
   localMonitorSample: (info = false) => call<Record<string, unknown>>('local_monitor_sample', { info }),

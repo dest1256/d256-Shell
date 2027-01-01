@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.11.1 — 2027-01-01
+**Added**
+- The page of one disk has a table “Read and written”: this session, since the computer or server started, and **over the life of the disk** (SMART, only read) with the hours it was powered on. On Linux and on a server it asks `smartctl`, then `nvme`, then `udisks2`, whatever is installed; without `sudo`, without waking a sleeping disk. Windows needs no administrator: NVMe disks and SATA disks with Device Statistics answer. A missing figure is “—” with the reason, and with the command that installs smartmontools.
+- “Space” on that page says how full the disk is as a whole, above the bar.
+
+**Changed**
+- The colour of how full a disk is changes smoothly: green up to half, yellow at 75 %, orange at 90 %, red at 100 % — on every bar of disk space.
+- On the page of one disk the partitions have a bar and “used of total”, without a percentage.
+
 ## 1.11.0 — 2026-12-30
 **Added**
 - **Task manager:** the “Monitor” tab of a session is now “Task Manager”, with a switch “Simple | Advanced”. A local session shows this computer, an SSH session its server. It has a **simple** view (Performance, Processes with the groups Applications, Background and System, and Details) and an **advanced** one (Ctrl+E: tree or table, column sets, small graphs), search, colours by load and a menu on a process.

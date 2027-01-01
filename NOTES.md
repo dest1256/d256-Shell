@@ -378,6 +378,16 @@ Author: dest1256.
 - A test must not take this from the machine it was written on: the integration test asks the server under test about the very process it checks. `/proc/self/io` over SFTP is no measure: the SFTP server is not dumpable, so its own `/proc` files of mode 0400 are closed to it.
 - Rates are differences, so the first sample has none for anybody. The "Disk" page gives no reason for empty figures until the second one (`TaskSource.measured`).
 
+## 1.11.1: the page of one disk
+
+- `smart.rs`: figures over the life of a disk from `smartctl`, then `nvme` (NVMe only), then `udisks2`; each missing figure from the next. Windows: `windisk::life`.
+- Units. NVMe: data units of 512 000 bytes. Device Statistics: logical sectors of the disk. Attributes 241/242: only where the name says the unit (`…_32MiB`, `…_GiB`) or it is `Total_LBAs_*` on a Samsung SSD or a Seagate hard disk; anything else gives no number. Attribute 9 counts only as `Power_On_Hours`.
+- `udisks2` gives no raw values: `libatasmart` computes 241/242 as units of 32 MiB, so the bytes of a SATA disk are not taken from it, only its hours. NVMe is whole there (bytes).
+- Windows without administrator: the NVMe log and the Device Statistics of SATA answer (checked on Windows 10 with three NVMe and two SATA disks); the SMART attributes do not (error 5), so a SATA disk without Device Statistics gives "—".
+- A sleeping disk: `smartctl -n standby`; on Windows `GetDevicePowerState` (it knows what the power manager did, not a timer inside the drive).
+- 0 hours beside written data (seen on an ST12000NM0127) is not believed.
+- `fill.ts`: the percentage of a disk and the colour of a bar (four colours of the theme, mixed between 50, 75, 90 and 100 %).
+
 ## 1.11.0: what of the demo is not done (accepted, left as it is)
 
 - Simple view, Processes: no “Network” column (no system tells the traffic of a process without administrator rights).

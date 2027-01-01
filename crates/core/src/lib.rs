@@ -34,6 +34,7 @@ pub mod services;
 mod services_win;
 pub mod settings;
 pub mod sftp;
+pub mod smart;
 pub mod space;
 pub mod tasks;
 mod tasks_local;

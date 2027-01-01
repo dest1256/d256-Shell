@@ -84,6 +84,11 @@ export function themeVars(c: AppTheme['c'], dark: boolean): Record<string, strin
     '--danger': dark ? '#ff99a4' : '#c42b1c',
     '--ok': dark ? '#6ccb5f' : '#1a7f37',
     '--warn': dark ? '#fce100' : '#9a6700',
+    // how full a disk is; darker on a light theme, where the percentage is read on a pale background
+    '--fill-green': dark ? '#5cc258' : '#23833f',
+    '--fill-yellow': dark ? '#e8cf2a' : '#a88200',
+    '--fill-orange': dark ? '#f0922b' : '#c25e00',
+    '--fill-red': dark ? '#ff5f6d' : '#c42b1c',
   };
 }
 

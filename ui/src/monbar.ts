@@ -10,6 +10,7 @@ import { countedText } from './nets';
 import { attachReorder } from './reorder';
 import { getSettings, onSettings, updateSettings } from './settings';
 import { freeText, mountsOf, ofText, percentFull, stateText } from './space';
+import { fillColor } from './fill';
 
 type View = 'num' | 'graph' | 'pct' | 'free' | 'used' | 'bar';
 /** What is kept in the settings; the entry `@order` says that the user arranged the items. */
@@ -243,9 +244,11 @@ export class MonitorBar {
     const label = pct === null ? card.id : mount;
     const value =
       pct === null ? (stateText(card) ?? t('No answer')) : it.view === 'free' ? freeText(size) : it.view === 'used' ? ofText(size) : `${pct}%`;
-    const mini = pct !== null && it.view === 'bar' ? h('span', { class: 'mon-mini' }, h('i', { style: `width:${pct}%` })) : null;
+    const mini = pct !== null && it.view === 'bar' ? h('span', { class: 'mon-mini' }, h('i', { style: `width:${pct}%;background:${fillColor(pct)}` })) : null;
     const el = this.span(label, value, mini, pct === null ? '' : level(pct, 80, 95), 'mon-disk', pct === null ? card.model : `${card.id} ${card.kind} · ${mountsOf(card)} · ${ofText(size)}`);
     el.dataset.id = it.id;
+    // a percentage over a half is said in the colour of its bar
+    if (pct !== null && pct > 50 && (it.view === 'pct' || it.view === 'bar')) el.querySelector<HTMLElement>('.mon-v')!.style.color = fillColor(pct);
     return el;
   }
 

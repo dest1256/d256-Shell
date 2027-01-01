@@ -1,9 +1,9 @@
 // What the disks have read and written since the connection (for this computer: since the program started). The core
 // gives the raw counters; the subtracting happens here, one `DiskSession` per monitored computer. It lives as long as
 // a tab is connected: a broken connection does not reset it, a restart of the server does.
-import { api, DiskIo } from './api';
-import { h } from './dom';
-import { t } from './i18n';
+import { api, DiskIo, SmartReport } from './api';
+import { h, toast } from './dom';
+import { locale, t } from './i18n';
 import { fmtBytes, fmtRate, fmtUptime } from './monitor';
 
 /** A 32-bit kernel counts sectors in 32 bits (some routers). */
@@ -225,4 +225,130 @@ export function sessionBlock(testid: string, local: boolean): { el: HTMLElement;
       set(gone, lines.join('\n'));
     },
   };
+}
+
+// ------------------------------------------------------------------ the page of one disk
+
+/** SMART is read when the page of a disk is opened, and not again for this long. */
+const SMART_EVERY = 600_000;
+/** After a request that failed (no connection just then) it is asked again sooner. */
+const SMART_RETRY = 15_000;
+
+interface Smart {
+  next: number;
+  /** `undefined`: not answered yet. */
+  report?: SmartReport | null;
+}
+/** Per monitored computer (its count of the disks lives as long as the connection), then per disk. */
+const smarts = new WeakMap<DiskSession, Map<string, Smart>>();
+
+function smartOf(session: DiskSession, disk: string, read: () => Promise<SmartReport | null>, changed: () => void): Smart {
+  let disks = smarts.get(session);
+  if (!disks) smarts.set(session, (disks = new Map()));
+  let e = disks.get(disk);
+  if (!e) disks.set(disk, (e = { next: 0 }));
+  const entry = e;
+  if (Date.now() >= entry.next) {
+    entry.next = Date.now() + SMART_EVERY;
+    read().then(
+      (r) => {
+        entry.report = r;
+        changed();
+      },
+      () => {
+        entry.next = Date.now() + SMART_RETRY;
+        entry.report ??= null;
+        changed();
+      },
+    );
+  }
+  return entry;
+}
+
+function whyLine(r: SmartReport): string {
+  switch (r.why) {
+    case 'root':
+      return t('Over the whole life of the disk: root is needed.');
+    case 'tools':
+      return t('Over the whole life of the disk: smartmontools 7.0 or newer is needed.');
+    case 'asleep':
+      return t('The disk is asleep: it is not woken for this.');
+    case 'silent':
+      return t('The disk does not tell all of it.');
+    case 'commands':
+      return t('No commands can be run over this login.');
+    default:
+      return '';
+  }
+}
+
+export interface IoTable {
+  el: HTMLElement;
+  update: (session: DiskSession, figures: IoFigures | null, uptime: number | null, disk: string, read: () => Promise<SmartReport | null>) => void;
+}
+
+/** "Read and written" of the page of one disk: this session, since the computer started, over the life of the disk. */
+export function ioTable(local: boolean): IoTable {
+  const testid = 'md-disk-session';
+  let current: DiskSession | null = null;
+  let again: () => void = () => {};
+  const heads = [t('Data read'), t('Data written'), t('Time'), t('Average')];
+  const row = (id: string, label: string) => {
+    // in a narrow window a row is a block of its own, and each figure says what it is
+    const cells = heads.map((title, i) => h('span', { class: 'io-v', 'data-label': title, 'data-testid': `${testid}-${id}${['read', 'written', 'time', 'avg'][i]}` }, '—'));
+    const name = h('span', { class: 'io-name' }, label);
+    return { el: h('div', { class: 'io-row' }, name, ...cells), cells };
+  };
+  const now = row('', t('This session'));
+  const boot = row('boot-', local ? t('Since this computer started') : t('Since the server started'));
+  const life = row('life-', t('Over the life of the disk'));
+  const head = h('div', { class: 'io-row io-head' }, h('span'), ...heads.map((title) => h('span', {}, title)));
+  const grid = h('div', { class: 'io-grid' }, head, now.el, boot.el, life.el);
+  const why = h('span', { 'data-testid': `${testid}-why` });
+  const command = h('code', { 'data-testid': `${testid}-install` });
+  const copy = h('button', { type: 'button', class: 'sp-reset', onclick: () => void navigator.clipboard.writeText(command.textContent ?? '').then(() => toast(t('Copied'))) }, t('Copy'));
+  const install = h('span', { class: 'io-install' }, command, copy);
+  const note = h('div', { class: 'muted sp-boot io-why' }, why, install);
+  const none = h('div', { class: 'muted', 'data-testid': `${testid}-none` }, t('No data'));
+  const gone = h('div', { class: 'muted sp-boot', 'data-testid': `${testid}-gone` });
+  const reset = h('button', { type: 'button', class: 'sp-reset', 'data-testid': `${testid}-reset`, title: t('Count this session anew, for all disks'), onclick: () => (current?.reset(), again()) }, t('Reset session'));
+  const el = h('div', { class: 'sp-session', 'data-testid': testid }, h('div', { class: 'sp-session-head' }, h('div', { class: 'sp-sec' }, t('Read and written')), reset), h('div', { class: 'io-box' }, grid), note, gone, none);
+  const set = (node: HTMLElement, text: string, title = '') => {
+    if (node.textContent !== text) node.textContent = text;
+    if (node.title !== title) node.title = title;
+  };
+  const speed = (read: number, written: number, seconds: number) => (seconds < 1 ? '—' : `↓ ${fmtRate(read / seconds)}  ↑ ${fmtRate(written / seconds)}`);
+  const bytes = (v: number | null | undefined) => (v === undefined ? '…' : v === null ? '—' : fmtBytes(v));
+  const update: IoTable['update'] = (session, f, uptime, disk, read) => {
+    current = session;
+    again = () => update(session, session.devices([disk]), uptime, disk, read);
+    const s = smartOf(session, disk, read, () => again());
+    const r = s.report;
+    const pending = r === undefined;
+    none.style.display = f ? 'none' : '';
+    reset.style.display = f ? '' : 'none';
+    for (const x of [now.el, boot.el]) x.style.visibility = f ? '' : 'hidden';
+    if (f) {
+      const ms = Math.max(0, Date.now() - f.since);
+      [fmtBytes(f.read), fmtBytes(f.written), duration(ms), speed(f.read, f.written, ms < 1000 ? 0 : ms / 1000)].forEach((v, i) => set(now.cells[i], v));
+      [fmtBytes(f.bootRead), fmtBytes(f.bootWritten), uptime === null ? '—' : fmtUptime(uptime), uptime === null ? '—' : speed(f.bootRead, f.bootWritten, uptime)].forEach((v, i) => set(boot.cells[i], v));
+    }
+    set(life.cells[0], bytes(pending ? undefined : r?.read));
+    set(life.cells[1], bytes(pending ? undefined : r?.written));
+    const hours = r?.hours;
+    set(
+      life.cells[2],
+      pending ? '…' : hours === null || hours === undefined ? '—' : t('{0} h', hours.toLocaleString(locale())),
+      r?.bad_hours ? t('The disk reports 0 hours beside written data: its counter of hours is not to be believed.') : hours === null || hours === undefined ? '' : t('Hours powered on. Some disks do not count the time they sleep.'),
+    );
+    set(life.cells[3], '—');
+    set(why, r ? whyLine(r) : '');
+    set(command, r?.install ?? '');
+    install.style.display = r?.install ? '' : 'none';
+    note.style.display = why.textContent ? '' : 'none';
+    const lines = f?.gone ? [t('The disk is disconnected: the last values are shown.')] : [];
+    gone.style.display = lines.length ? '' : 'none';
+    set(gone, lines.join('\n'));
+  };
+  return { el, update };
 }
