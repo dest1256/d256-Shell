@@ -303,6 +303,80 @@ const steps = {
     await id('view-term').click();
   },
 
+  async editor() {
+    await session();
+    await id('view-term').click();
+    await finger(page.locator('.m-session .term-host').first());
+    enter();
+    run('echo first-line > ~/d256-edit.txt');
+    await sleep(800);
+    await id('view-files').click();
+    await page.getByRole('button', { name: /^Refresh/ }).first().click();
+    const row = page.locator('[data-testid="explorer-row"][data-name="d256-edit.txt"]').first();
+    await sleep(2000);
+    await row.scrollIntoViewIfNeeded();
+    await sleep(500);
+    await finger(row, 900);
+    await page.locator('.ctx-item', { hasText: /^Edit/ }).first().click();
+    await page.locator('[data-testid="editor"] .cm-content').waitFor();
+    await finger(page.locator('[data-testid="editor"] .cm-line').first());
+    await until('the phone keyboard', keyboardShown);
+    sh('input keyevent KEYCODE_MOVE_END');
+    type('-edited');
+    await sleep(800);
+    shot('13-editor');
+    await id('ed-save').click();
+    await until('saved', async () => /Saved/.test(await id('ed-status').innerText()));
+    sh('input keyevent KEYCODE_BACK'); // the keyboard
+    await sleep(500);
+    if (await page.getByTestId('editor').first().isVisible()) sh('input keyevent KEYCODE_BACK');
+    await page.getByTestId('view-term').first().waitFor();
+    await id('view-term').click();
+    await finger(page.locator('.m-session .term-host').first());
+    run('cat ~/d256-edit.txt; rm ~/d256-edit.txt');
+    await inTerminal('first-line-edited');
+  },
+
+  /** Servers out to an encrypted file in a folder of the phone, and back from it. */
+  async exchange() {
+    const password = 'export-file-pw'; // of a file that lives as long as the emulator
+    await attach();
+    if (await page.getByTestId('back').first().isVisible()) await id('back').click();
+    await id('settings').click();
+    await id('set-export').click();
+    await id('ex-pw1').fill(password);
+    await id('ex-pw2').fill(password);
+    sh('rm -rf /sdcard/Download/d256-got; mkdir -p /sdcard/Download/d256-got');
+    shot('14-export');
+    await id('ex-save').click();
+    await until('the system chooser', () => /documentsui/.test(focused()));
+    await sleep(3000);
+    if (!find(/^d256-got$/)) await tap(/^Download$/);
+    await tap(/^d256-got$/);
+    await tap(/use this folder/i);
+    await tap(/^allow$/i);
+    const name = await until('the exported file on the phone', () => sh('ls /sdcard/Download/d256-got').match(/\S+\.d256x/)?.[0], 30_000);
+    await attach();
+    await id('set-import').click();
+    await until('the system chooser', () => /documentsui/.test(focused()));
+    await sleep(3000);
+    const file = new RegExp(`^${name.replaceAll('.', '\\.')}$`); // not the "Preview the file …" button
+    if (!find(file)) await tap(/^d256-got$/);
+    await tap(file);
+    await tapIfThere(/^(Select|Open)$/i);
+    await attach();
+    await id('im-pw').fill(password);
+    await id('im-open').click();
+    await id('dup').waitFor();
+    shot('15-import');
+    await id('im-apply').click();
+    await until('the summary', async () => /skipped: 1/.test(await page.locator('body').innerText()));
+    sh('rm -rf /sdcard/Download/d256-got');
+    sh('input keyevent KEYCODE_BACK');
+    await page.getByTestId('server-item').first().waitFor();
+    if (adb('logcat', '-d').includes(password)) throw new Error('the password of the file is in the system log');
+  },
+
   async network() {
     await session();
     sh('svc wifi disable; svc data disable');
