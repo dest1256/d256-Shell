@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build UI + devbridge, then run Playwright e2e (dev container).
-set -e
+set -eo pipefail # "| tail" must not hide how Playwright ended
 cd "$(dirname "$0")/.."
 . scripts/in-dev.sh
 . scripts/env.sh

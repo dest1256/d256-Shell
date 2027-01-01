@@ -1,0 +1,12 @@
+# The only tests that may be left out of a run, each with the reason. Read by scripts/counted-test.mjs (rust, matched by
+# the name of the test) and e2e/count-reporter.ts (e2e, by the file).
+rust measure_a_thousand_processes | a measurement, not a check: run by hand
+rust measure_a_search_among_a_thousand_processes | a measurement, not a check: run by hand
+rust measure_the_list | a measurement, not a check: run by hand
+rust measure_a_search | a measurement, not a check: run by hand
+rust a_service_of_our_own_is_started_stopped_and_switched | creates a Windows service: needs administrator rights, run by hand
+rust automatic_and_direct_work_without_the_performance_counters | needs the hardware of a real computer: skips itself on a CI runner
+rust counters_that_do_not_answer_give_a_reason_and_no_zeros | needs the hardware of a real computer: skips itself on a CI runner
+rust probe_of_the_adapters | needs the hardware of a real computer: skips itself on a CI runner
+rust compare_the_two_sources | needs the hardware of a real computer: skips itself on a CI runner
+e2e showcase.spec.ts | makes the screenshots for the GitHub page, checks nothing: SHOWCASE=1

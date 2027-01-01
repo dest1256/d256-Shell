@@ -38,3 +38,13 @@ Each is the safer choice; change any of them later.
 21. "Find by window" is a button to hold and drag (as in Spy++), not a mode in which the next click anywhere is taken.
 22. "Disconnect session" takes the screen away and leaves the programs running; signing a user out (which ends them)
     is not offered.
+
+## Second night: the test gate
+
+23. The run of 28 e2e tests instead of 224: **the cause was not found**; its log was overwritten by the next run.
+    What is known: it lasted 5.2 minutes (half the usual), nothing "failed", and the gate read only "passed",
+    "failed", "✘" and "Error" — a run that was interrupted or left tests "did not run" would have passed, and
+    `test-e2e.sh` lost Playwright's exit status behind `| tail`. No out-of-memory message in the kernel log.
+    Both holes are closed: the gate now counts.
+24. Found on the way: the "SKIPPED" search of the gate could never match (Rust hides the output of a passing test), so
+    a test that skipped itself was counted as passed. The counter asks for that output and wants such a test listed.

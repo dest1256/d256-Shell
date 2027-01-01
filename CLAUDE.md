@@ -11,6 +11,8 @@
 - Пределы машины: `D256_CPUS`, `D256_MEMORY`, `D256_JOBS`, `E2E_WORKERS`, переменными или строками в `.devcontainer/.env`.
 - Docker не чистить: образы, тома и кэш не удалять, `prune` не запускать. Dev-контейнер пересоздавать можно.
 - Тесты не пропускать и не ослаблять, падения повторами не лечить: выяснить, случайное оно или нет, и исправить причину.
+- Тесты запускаются через счётчики (`scripts/counted-test.mjs`, `e2e/count-reporter.ts`): найдено должно равняться
+  выполненному. Пропуск — только строкой с причиной в `scripts/test-skips.txt`.
 - Тесты ходят только на тестовые серверы проекта в контейнерах, никогда на настоящие.
 - Android (SDK, NDK, JDK только в образе): `bash scripts/android.sh bash scripts/build-android.sh --debug`, затем на
   эмуляторе с KVM `bash scripts/android-test.sh 34` (снимки в `e2e/screenshots/android/`). Gradle и Rust сразу не собирать.

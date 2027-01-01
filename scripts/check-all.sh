@@ -22,50 +22,48 @@ if grep -rnE "dragstart|draggable: ?'true'" ui/src --include=*.ts; then rc=1; fi
 lap "i18n catalogs"
 node scripts/check-i18n.mjs | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
 
+# Every cargo test goes through counted-test.mjs: the tests found and the tests reported must agree, and what does not
+# run must be named in scripts/test-skips.txt.
+shown='^test result|FAILED|panicked|^count'
+counted() { # log-file name, then the arguments of counted-test.mjs
+  local log="$logs/$1.log"
+  shift
+  node scripts/counted-test.mjs --log "$log" "$@" >/dev/null 2>&1 || rc=1
+  grep -E "$shown" "$log" || { echo "ERROR: no result, see $log"; rc=1; }
+}
+
+lap "the test counter itself"
+node scripts/counted-test.mjs --self-test || rc=1
+
 lap "unit tests"
-cargo test --locked -p d256shell-core --lib 2>&1 | grep -E "^test result|FAILED|panicked" ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+counted unit --locked -p d256shell-core --lib
 
 lap "integration tests (docker sshd, single thread: they count sshd log lines)"
-out=$(cargo test --locked -p d256shell-core --test '*' -- --test-threads=1 2>&1)
-echo "$out" >"$logs/integration.log"
-echo "$out" | grep -E "^test result|FAILED|panicked"
-echo "$out" | grep -q "SKIPPED" && { echo "ERROR: integration tests were skipped"; rc=1; }
-echo "$out" | grep -q "test result: FAILED" && rc=1
+counted integration --locked -p d256shell-core --test '*' -- --test-threads=1
 
 lap "terminal tests (real ssh in a PTY; this package's binary is the askpass helper)"
-tout=$(cargo test --locked -p d256shell-devbridge --test terminal -- --test-threads=1 2>&1)
-echo "$tout" >"$logs/terminal.log"
-echo "$tout" | grep -E "^test result|FAILED|panicked"
-echo "$tout" | grep -q "SKIPPED" && { echo "ERROR: terminal tests were skipped"; rc=1; }
-echo "$tout" | grep -q "test result: FAILED" && rc=1
+counted terminal --locked -p d256shell-devbridge --test terminal -- --test-threads=1
 
 lap "old OpenSSH clients (8.2, 7.9)"
 for n in ubuntu2004 buster; do
   oldssh="$HOME/.cache/oldssh/$n/bin/ssh"
   if [ ! -x "$oldssh" ]; then echo "ERROR: $oldssh is missing: run  bash scripts/oldssh.sh $n  on the host"; rc=1; continue; fi
-  oout=$(D256_OLD_SSH="$oldssh" cargo test --locked -p d256shell-devbridge --test old_clients -- --test-threads=1 2>&1)
-  echo "$n ($("$oldssh" -V 2>&1 | cut -d, -f1)):"; echo "$oout" | grep -E "^test result|FAILED|panicked"
-  echo "$oout" | grep -q "SKIPPED" && { echo "ERROR: old-client tests were skipped"; rc=1; }
-  echo "$oout" | grep -q "test result: FAILED" && rc=1
+  echo "$n ($("$oldssh" -V 2>&1 | cut -d, -f1)):"
+  D256_OLD_SSH="$oldssh" counted "$n" --locked -p d256shell-devbridge --test old_clients -- --test-threads=1
   # jump hosts (generated ssh_config) with this old client
-  jout=$(D256_OLD_SSH="$oldssh" cargo test --locked -p d256shell-devbridge --test jumps -- --test-threads=1 2>&1)
-  echo "$oout" >"$logs/$n.log"; echo "$jout" >"$logs/$n-jumps.log"
-  echo "$n jumps:"; echo "$jout" | grep -E "^test result|FAILED|panicked"
-  echo "$jout" | grep -q "test result: FAILED" && rc=1
+  echo "$n jumps:"
+  D256_OLD_SSH="$oldssh" counted "$n-jumps" --locked -p d256shell-devbridge --test jumps -- --test-threads=1
 done
 # jump hosts with the ssh of the dev container (OpenSSH 9.x)
-jout=$(cargo test --locked -p d256shell-devbridge --test jumps -- --test-threads=1 2>&1)
-echo "$jout" >"$logs/jumps.log"
-echo "OpenSSH 9.x jumps:"; echo "$jout" | grep -E "^test result|FAILED|panicked"
-echo "$jout" | grep -q "SKIPPED" && { echo "ERROR: jump tests were skipped"; rc=1; }
-echo "$jout" | grep -q "test result: FAILED" && rc=1
+echo "OpenSSH 9.x jumps:"
+counted jumps --locked -p d256shell-devbridge --test jumps -- --test-threads=1
 
 lap "e2e"
-eout=$(bash scripts/test-e2e.sh 2>&1)
+eout=$(bash scripts/test-e2e.sh 2>&1) || rc=1
 echo "$eout" >"$logs/e2e.log"
-echo "$eout" | grep -E "passed|failed|✘|Error"
-echo "$eout" | grep -qE "^ +[0-9]+ (failed|flaky)|✘|Error:" && rc=1
-echo "$eout" | grep -qE "^ +[0-9]+ passed" || rc=1
+echo "$eout" | grep -E "passed|failed|flaky|did not run|interrupted|✘|Error|^count|^e2e count"
+# the line of e2e/count-reporter.ts: without it the run did not reach its end
+echo "$eout" | grep -qE "^e2e count: found [0-9]+, passed [0-9]+, listed skips [0-9]+, wrong 0$" || { echo "ERROR: e2e did not run in full"; rc=1; }
 
 lap "audit / supply chain"
 cargo audit 2>&1 | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1

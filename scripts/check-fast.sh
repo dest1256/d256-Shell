@@ -27,7 +27,7 @@ step "TypeScript"
 (npm_deps ui && cd ui && npx --no-install tsc --noEmit) || rc=1
 
 step "unit tests of the core"
-cargo test --locked -p d256shell-core --lib 2>&1 | grep -E "^test result|FAILED|panicked" ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+node scripts/counted-test.mjs --locked -p d256shell-core --lib 2>&1 | grep -E "^test result|FAILED|panicked|^count" ; [ "${PIPESTATUS[0]}" = 0 ] || rc=1
 
 git_unchanged "$git_before" || rc=1
 echo "check-fast rc=$rc in $((SECONDS - T_ALL))s"

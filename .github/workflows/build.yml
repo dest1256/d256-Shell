@@ -45,7 +45,7 @@ jobs:
           cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Unit tests
-        run: cargo test --locked -p d256shell-core --lib
+        run: node scripts/counted-test.mjs --locked -p d256shell-core --lib
 
       # Integration / terminal / e2e tests need the sshd containers: they run in the Docker dev container
       # (scripts/check-all.sh). Windows-specific checks of the built exe: dist/win-tests/run-win-tests.ps1.
