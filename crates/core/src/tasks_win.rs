@@ -10,11 +10,12 @@ use crate::tasks::{Action, Facts, Outcome, Raw, Row, Snapshot, Target, Tracker};
 use std::collections::{HashMap, HashSet};
 use std::ffi::c_void;
 use std::time::Instant;
+use windows_sys::core::BOOL;
 use windows_sys::Wdk::System::SystemInformation::NtQuerySystemInformation;
 use windows_sys::Wdk::System::Threading::NtQueryInformationProcess;
 use windows_sys::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_INVALID_PARAMETER,
-    FILETIME, HANDLE, HWND, LPARAM, UNICODE_STRING, WAIT_OBJECT_0,
+    FILETIME, HANDLE, HWND, LPARAM, POINT, UNICODE_STRING, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows_sys::Win32::Security::{
@@ -23,6 +24,10 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, GetLongPathNameW, VerQueryValueW,
+};
+use windows_sys::Win32::System::RemoteDesktop::{
+    ProcessIdToSessionId, WTSActive, WTSDisconnectSession, WTSDomainName, WTSEnumerateSessionsW,
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSUserName, WTS_CURRENT_SERVER_HANDLE,
 };
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
@@ -33,10 +38,12 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SUSPEND_RESUME,
     PROCESS_TERMINATE, REALTIME_PRIORITY_CLASS,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows_sys::Win32::UI::Shell::{ShellExecuteExW, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindow, GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId,
-    IsWindowVisible, PostMessageW, GWL_EXSTYLE, GW_OWNER, WM_CLOSE, WS_EX_TOOLWINDOW,
+    EnumChildWindows, EnumWindows, GetAncestor, GetCursorPos, GetSystemMetrics, GetWindow,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
+    WindowFromPoint, GA_ROOT, GWL_EXSTYLE, GW_OWNER, SM_SWAPBUTTON, WM_CLOSE, WS_EX_TOOLWINDOW,
 };
 
 #[link(name = "ntdll")]
@@ -441,8 +448,8 @@ fn account_of(h: &Handle) -> Option<(String, bool)> {
     })
 }
 
-/// "FileDescription" of a program file.
-fn description(path: &str) -> Option<String> {
+/// A line of the version information of a program file: "FileDescription", "CompanyName".
+pub(crate) fn version_text(path: &str, line: &str) -> Option<String> {
     let path = wide(path);
     // SAFETY: a terminated string.
     let size = unsafe { GetFileVersionInfoSizeW(path.as_ptr(), std::ptr::null_mut()) };
@@ -473,9 +480,7 @@ fn description(path: &str) -> Option<String> {
             langs.cast::<u16>().add(1).read_unaligned(),
         )
     };
-    let (text, len) = query(&format!(
-        "\\StringFileInfo\\{lang:04x}{page:04x}\\FileDescription"
-    ))?;
+    let (text, len) = query(&format!("\\StringFileInfo\\{lang:04x}{page:04x}\\{line}"))?;
     // SAFETY: `len` characters inside the version data.
     let s = String::from_utf16_lossy(unsafe {
         std::slice::from_raw_parts(text.cast::<u16>(), len as usize)
@@ -586,7 +591,7 @@ impl WinTasks {
         let desc = exe.as_ref().and_then(|path| {
             self.descriptions
                 .entry(path.clone())
-                .or_insert_with(|| description(path))
+                .or_insert_with(|| version_text(path, "FileDescription"))
                 .clone()
         });
         Facts {
@@ -866,6 +871,160 @@ fn from_ourselves(parent: u32) -> bool {
             .is_some_and(|p| p.to_lowercase() == long_path(&own.to_string_lossy()).to_lowercase())
 }
 
+/// A session of a person on this computer.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct UserSession {
+    pub id: u32,
+    /// `DOMAIN\name`.
+    pub user: String,
+    /// The one this program runs in.
+    pub current: bool,
+    /// Somebody is looking at it now (on the screen or over remote desktop).
+    pub connected: bool,
+}
+
+/// What `WTSQuerySessionInformationW` says of a session, as text.
+fn session_text(id: u32, what: i32) -> String {
+    let mut at = std::ptr::null_mut();
+    let mut bytes = 0u32;
+    // SAFETY: on success `at` is a terminated string the caller frees.
+    unsafe {
+        if WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, id, what, &mut at, &mut bytes)
+            == 0
+        {
+            return String::new();
+        }
+        let mut len = 0;
+        while *at.add(len) != 0 {
+            len += 1;
+        }
+        let text = String::from_utf16_lossy(std::slice::from_raw_parts(at, len));
+        WTSFreeMemory(at.cast());
+        text
+    }
+}
+
+pub fn user_sessions() -> Vec<UserSession> {
+    let mut list = std::ptr::null_mut();
+    let mut count = 0u32;
+    // SAFETY: on success `list` holds `count` entries and is freed below.
+    if unsafe { WTSEnumerateSessionsW(WTS_CURRENT_SERVER_HANDLE, 0, 1, &mut list, &mut count) } == 0
+    {
+        return Vec::new();
+    }
+    let mut own = 0u32;
+    // SAFETY: our own process number.
+    unsafe { ProcessIdToSessionId(std::process::id(), &mut own) };
+    // SAFETY: as the call said.
+    let found = unsafe { std::slice::from_raw_parts(list, count as usize) }
+        .iter()
+        .filter_map(|s| {
+            let name = session_text(s.SessionId, WTSUserName);
+            if name.is_empty() {
+                return None;
+            }
+            let domain = session_text(s.SessionId, WTSDomainName);
+            Some(UserSession {
+                id: s.SessionId,
+                user: format!("{domain}\\{name}"),
+                current: s.SessionId == own,
+                connected: s.State == WTSActive,
+            })
+        })
+        .collect();
+    // SAFETY: the memory of the call above.
+    unsafe { WTSFreeMemory(list.cast()) };
+    found
+}
+
+/// The screen of the session is taken away; its programs go on.
+pub fn disconnect_session(id: u32) -> Done {
+    if !user_sessions().iter().any(|s| s.id == id) {
+        return Done::new("failed", "");
+    }
+    // SAFETY: plain values.
+    if unsafe { WTSDisconnectSession(WTS_CURRENT_SERVER_HANDLE, id, 0) } != 0 {
+        return Done::new("ok", "");
+    }
+    // SAFETY: no arguments.
+    match unsafe { GetLastError() } {
+        ERROR_ACCESS_DENIED => Done::new("denied", ""),
+        e => Done::new(
+            "failed",
+            std::io::Error::from_raw_os_error(e as i32).to_string(),
+        ),
+    }
+}
+
+pub fn elevated_disconnect(id: u32) -> Done {
+    helper_done(&format!(
+        "{HELPER_ARG} {} session disconnect {}",
+        std::process::id(),
+        hex(&id.to_string())
+    ))
+}
+
+/// The window the cursor is over once the mouse button, held down now, is let go. `None`: let go over this program, over
+/// nothing, or the button was never let go.
+pub fn window_pick() -> Option<u32> {
+    // SAFETY: no pointers; a swapped mouse has its main button on the right.
+    let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+        VK_RBUTTON
+    } else {
+        VK_LBUTTON
+    };
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    // SAFETY: a key number.
+    while unsafe { GetAsyncKeyState(i32::from(button)) } < 0 {
+        if std::time::Instant::now() > until {
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    let mut point = POINT { x: 0, y: 0 };
+    // SAFETY: a structure to fill.
+    if unsafe { GetCursorPos(&mut point) } == 0 {
+        return None;
+    }
+    // SAFETY: plain values; a null window is answered with zero.
+    let window = unsafe { GetAncestor(WindowFromPoint(point), GA_ROOT) };
+    let mut pid = window_process(window);
+    // the window of a Store app is a frame of another program around it
+    let frame = open(pid, PROCESS_QUERY_LIMITED_INFORMATION)
+        .ok()
+        .and_then(|h| image_path(&h))
+        .is_some_and(|p| {
+            p.to_ascii_lowercase()
+                .ends_with("\\applicationframehost.exe")
+        });
+    if frame {
+        let mut inner = (pid, pid);
+        // SAFETY: the callback gets the pointer to `inner`, which outlives the call.
+        unsafe { EnumChildWindows(window, Some(other_process), &mut inner as *mut _ as LPARAM) };
+        pid = inner.1;
+    }
+    (pid != 0 && pid != std::process::id()).then_some(pid)
+}
+
+fn window_process(window: HWND) -> u32 {
+    let mut pid = 0;
+    // SAFETY: a window handle, possibly gone, and a number to fill.
+    unsafe { GetWindowThreadProcessId(window, &mut pid) };
+    pid
+}
+
+/// Stops at the first child window of another process than the frame's (`.0`) and notes it (`.1`).
+unsafe extern "system" fn other_process(window: HWND, found: LPARAM) -> BOOL {
+    // SAFETY: `found` is the pointer given to EnumChildWindows.
+    let found = unsafe { &mut *(found as *mut (u32, u32)) };
+    let pid = window_process(window);
+    if pid != 0 && pid != found.0 {
+        found.1 = pid;
+        return 0;
+    }
+    1
+}
+
 /// The program started with [`HELPER_ARG`]: `args` are what follows it. Returns the exit code.
 pub fn helper(args: &[String]) -> i32 {
     if let Some((parent, job)) = helper_job(args) {
@@ -875,6 +1034,7 @@ pub fn helper(args: &[String]) -> i32 {
         let done = match job {
             Job::Service(op, name) => services_win::act(op, &name),
             Job::Startup(on, id) => services_win::set_startup(&id, on),
+            Job::Disconnect(id) => disconnect_session(id),
         };
         return match done.code {
             "ok" => DONE,
@@ -908,6 +1068,7 @@ pub fn helper(args: &[String]) -> i32 {
 enum Job {
     Service(Op, String),
     Startup(bool, String),
+    Disconnect(u32),
 }
 
 /// Names may hold spaces: they cross the command line as hexadecimal digits.
@@ -934,6 +1095,7 @@ fn helper_job(args: &[String]) -> Option<(u32, Job)> {
         ("service", op) => Job::Service(Op::parse(op)?, name),
         ("startup", "on") => Job::Startup(true, name),
         ("startup", "off") => Job::Startup(false, name),
+        ("session", "disconnect") => Job::Disconnect(name.parse().ok()?),
         _ => return None,
     };
     Some((parent.parse().ok()?, job))

@@ -405,3 +405,16 @@ Author: dest1256.
 - `sshd-silent`: a listening socket with a full queue, so the kernel drops every SYN. An address nobody has is no substitute: some networks answer “unreachable” at once.
 - `/proc/<pid>/cmdline` of a fresh process is that of its parent, or empty, until `exec` is done: `ssh_cmdline` of the test harness waits for it.
 - `scripts/ci/release-lib.sh` holds the conditions of a release for both `release.sh` and `release.yml`.
+
+## 1.12.0: what was added to the task manager of the computer
+
+- Finding by window: no hook is set. The page asks when the button goes down; the core waits (30 s at most) for the
+  button to come up and takes the window under the cursor; for a Store app, the child window of another process.
+- Publisher: "CompanyName" of the version information of the program in the command line. A shortcut (`.lnk`) of a
+  Startup folder is not looked into: no publisher.
+- Store startup tasks: declared in `AppxManifest.xml` of an installed package; on or off is `State` under
+  `AppModel\SystemAppData\<family>\<task>` (2 on, 1 off, 3 and 4 a policy's: not changeable). A task Windows has not
+  noted there yet is not listed.
+- Desktop autostart (XDG): only `~/.config/autostart` is written; an entry of `/etc/xdg` is switched off by a copy there
+  with `Hidden=true`. `OnlyShowIn` is not looked at.
+- The crosshair, the publisher, Store apps, desktop autostart and "Disconnect session" of the lists above are done.

@@ -1,7 +1,7 @@
 // The pages of the task manager that are not lists of processes: services, what starts with the system, users.
 // Nothing is changed without the user's word; for the login, the network and the firewall a box is ticked too.
 import { api, ApiError } from './api';
-import type { TaskDone, TaskService, TaskServices, TaskStartup } from './api';
+import type { TaskDone, TaskService, TaskServices, TaskStartup, UserSession } from './api';
 import { h, modal, popupMenu, MenuItem, setText, toast } from './dom';
 import { t, locale } from './i18n';
 import { fmtBytes } from './monitor';
@@ -24,7 +24,7 @@ const EVERY = 5000;
 
 const stateName = (s: TaskService['state']) => (s === 'running' ? t('Running|service') : s === 'stopped' ? t('Stopped|service') : s === 'failed' ? t('Failed|service') : '—');
 const startName = (s: TaskService['startup']) => (s === 'auto' ? t('Automatic') : s === 'manual' ? t('Manual') : s === 'disabled' ? t('Disabled') : '');
-const sourceName = (s: string) => ({ user: t('Registry (this user)'), machine: t('Registry (all users)'), folder: t('Startup folder'), commonFolder: t('Startup folder (all users)') })[s] ?? s;
+const sourceName = (s: string) => ({ user: t('Registry (this user)'), machine: t('Registry (all users)'), folder: t('Startup folder'), commonFolder: t('Startup folder (all users)'), store: t('Microsoft Store app'), autostart: t('Desktop autostart (this user)'), autostartAll: t('Desktop autostart (all users)') })[s] ?? s;
 const share = (v: number) => (v < 0.05 ? '' : `${v.toLocaleString(locale(), { maximumFractionDigits: v < 10 ? 1 : 0 })} %`);
 
 export class TaskLists {
@@ -36,6 +36,9 @@ export class TaskLists {
   private sel = '';
   /** Users whose processes are shown. */
   private open = new Set<string>();
+  /** The sessions of this computer (Windows): the users page can disconnect one. */
+  private sessions: UserSession[] = [];
+  private sessionsAsked = 0;
   private sort: Record<string, [string, number]> = { svc: ['name', 1], start: ['name', 1] };
 
   constructor(private host: ListsHost) {}
@@ -161,7 +164,36 @@ export class TaskLists {
     await this.apply((elevated) => api.tasksService(session, op, s.name, elevated));
   }
 
-  private ask(title: string, label: string, risky: boolean): Promise<boolean> {
+  private loadSessions(): void {
+    if (this.host.src.target || this.host.src.os !== 'windows' || performance.now() - this.sessionsAsked < EVERY) return;
+    this.sessionsAsked = performance.now();
+    void api
+      .tasksSessions()
+      .then((got) => {
+        this.sessions = got.sessions;
+        this.host.redraw();
+      })
+      .catch(() => undefined);
+  }
+
+  /** The session of a user that somebody looks at now; one that is not ours first. */
+  private sessionOf(user: string | undefined): UserSession | undefined {
+    if (!user) return undefined;
+    const name = user.toLowerCase();
+    const short = (s: string) => s.slice(s.indexOf('\\') + 1);
+    const same = (s: UserSession) => s.user.toLowerCase() === name || (!name.includes('\\') && short(s.user.toLowerCase()) === name);
+    const found = this.sessions.filter((s) => s.connected && same(s));
+    return found.find((s) => !s.current) ?? found[0];
+  }
+
+  private async disconnect(s: UserSession): Promise<void> {
+    const note = s.current ? t('This is your own session: the screen will be locked out until you sign in again. Programs go on.') : t('The programs of this session go on; signing in again brings the screen back.');
+    if (!(await this.ask(t('Disconnect the session of “{0}”?', s.user), t('Disconnect session'), false, note))) return;
+    await this.apply((elevated) => api.tasksDisconnect(s.id, elevated));
+    this.sessionsAsked = 0;
+  }
+
+  private ask(title: string, label: string, risky: boolean, note = ''): Promise<boolean> {
     return modal<boolean>((close) => {
       const go = h('button', { type: 'button', class: 'danger', 'data-testid': 'tk-confirm-ok', onclick: () => close(true) }, label) as HTMLButtonElement;
       const box = h('input', { type: 'checkbox', 'data-testid': 'tk-confirm-check' }) as HTMLInputElement;
@@ -171,6 +203,7 @@ export class TaskLists {
         'div',
         { role: 'dialog', 'data-testid': 'tk-confirm', class: risky ? 'tk-strict' : '' },
         h('h3', {}, title),
+        note ? h('p', {}, note) : null,
         risky ? h('p', {}, t('The login, the network or the firewall depends on this: you may lose the connection to the server and not get it back.')) : null,
         risky ? h('label', { class: 'tk-check' }, box, h('span', {}, t('I understand that I may be cut off'))) : null,
         h('div', { class: 'row end' }, h('button', { type: 'button', 'data-testid': 'tk-confirm-cancel', onclick: () => close(false) }, t('Cancel')), go),
@@ -242,6 +275,8 @@ export class TaskLists {
         word('state', t('Status'), 110, (s) => (s.enabled ? t('Enabled') : t('Disabled'))),
         word('command', t('Command line'), 280, (s) => s.command),
       ];
+      // only Windows names who made a program
+      if (this.data?.startup.some((s) => s.publisher)) cols.splice(1, 0, word('publisher', t('Publisher'), 190, (s) => s.publisher));
       const q = this.host.q().trim().toLowerCase();
       const list = (this.data?.startup ?? []).filter((s) => !q || `${s.name} ${s.command}`.toLowerCase().includes(q));
       const sort = this.sort.start;
@@ -265,12 +300,25 @@ export class TaskLists {
           this.host.redraw();
         },
         open: (r) => r.p!.proc && this.host.properties(r.p!.proc),
-        menu: (r, x, y) => r.p!.proc && this.host.menu(r.p!.proc, x, y),
+        menu: (r, x, y) => {
+          if (r.p!.proc) return this.host.menu(r.p!.proc, x, y);
+          const s = this.sessionOf(r.p!.full);
+          if (s) popupMenu(x, y, [{ label: t('Disconnect session'), testid: 'tk-m-disconnect', run: () => void this.disconnect(s) }]);
+        },
       },
       'tk-users',
     );
-    const note = this.parts(body, foot, grid.el, []);
+    // the row of a user is `u<name>`
+    const picked = () => this.sessionOf(this.sel.startsWith('u') && !this.sel.includes(' ') ? this.sel.slice(1) : undefined);
+    const off = this.button('tk-disconnect', t('Disconnect session'), () => {
+      const s = picked();
+      if (s) void this.disconnect(s);
+    });
+    const windows = !this.host.src.target && this.host.src.os === 'windows';
+    const note = this.parts(body, foot, grid.el, windows ? [off] : []);
     return () => {
+      this.loadSessions();
+      off.disabled = !picked();
       const cols: Col<Row>[] = [
         { id: 'name', title: t('User'), w: 260, v: (r) => r.name.toLowerCase(), text: (r) => r.name, tip: (r) => r.full },
         { id: 'cpu', title: t('CPU'), w: 90, num: true, v: (r) => r.cpu, text: (r) => share(r.cpu) },

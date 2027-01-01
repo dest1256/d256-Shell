@@ -29,6 +29,8 @@ pub struct Startup {
     pub enabled: bool,
     pub changeable: bool,
     pub critical: bool,
+    /// Who made what is started, as the system says it; empty: it does not.
+    pub publisher: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -215,6 +217,7 @@ fn startup_of(s: &Service, source: &'static str) -> Option<Startup> {
         enabled: s.startup == "auto",
         changeable: true,
         critical: s.critical,
+        publisher: String::new(),
     })
 }
 
@@ -357,6 +360,7 @@ pub fn parse_list(text: &str) -> Option<Services> {
                 enabled: true,
                 changeable: false,
                 critical: false,
+                publisher: String::new(),
             }),
     );
     Some(Services {
@@ -364,6 +368,266 @@ pub fn parse_list(text: &str) -> Option<Services> {
         services,
         startup,
     })
+}
+
+// ------------------------------------------------------------------ what Windows writes (read in services_win)
+
+/// `%NAME%` replaced by what `var` says; an unknown name stays.
+pub fn expand_vars(text: &str, var: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('%') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        match after
+            .find('%')
+            .and_then(|end| var(&after[..end]).map(|v| (v, end)))
+        {
+            Some((value, end)) => {
+                out.push_str(&value);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The program a Windows command line starts: quoted, or up to the first ".exe", or the first word.
+pub fn command_program(command: &str) -> Option<&str> {
+    let command = command.trim();
+    let program = if let Some(quoted) = command.strip_prefix('"') {
+        &quoted[..quoted.find('"')?]
+    } else {
+        let lower = command.to_ascii_lowercase();
+        let exe = lower
+            .match_indices(".exe")
+            .map(|(at, m)| at + m.len())
+            .find(|&end| {
+                command[end..]
+                    .chars()
+                    .next()
+                    .is_none_or(char::is_whitespace)
+            });
+        match exe {
+            Some(end) => &command[..end],
+            None => command.split_whitespace().next()?,
+        }
+    };
+    (!program.is_empty()).then_some(program)
+}
+
+/// The value of an attribute inside one XML tag.
+fn attribute<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
+    let at = tag
+        .match_indices(name)
+        .map(|(i, m)| (i, i + m.len()))
+        .find(|&(i, end)| {
+            tag[..i].ends_with(char::is_whitespace) && tag[end..].trim_start().starts_with('=')
+        })?
+        .1;
+    let value = tag[at..].trim_start().strip_prefix('=')?.trim_start();
+    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    value[1..].split(quote).next()
+}
+
+/// The startup tasks a Store package declares in its manifest.
+pub fn startup_tasks(manifest: &str) -> Vec<String> {
+    manifest
+        .split('<')
+        .filter_map(|tag| {
+            let name = tag.split(char::is_whitespace).next()?;
+            (name == "StartupTask" || name.ends_with(":StartupTask"))
+                .then(|| attribute(tag.split('>').next()?, "TaskId"))
+                .flatten()
+                .map(str::to_string)
+        })
+        .collect()
+}
+
+/// The publisher of a package, when the manifest names it in plain words (not as a reference to its resources).
+pub fn package_publisher(manifest: &str) -> String {
+    let name = manifest
+        .split_once("<PublisherDisplayName>")
+        .and_then(|(_, rest)| rest.split_once('<'))
+        .map_or("", |(name, _)| name.trim());
+    if name.starts_with("ms-resource:") {
+        return String::new();
+    }
+    name.replace("&amp;", "&")
+}
+
+/// `Name_Version_Arch_Resource_Publisher` of an installed package → the `Name_Publisher` its data is kept under.
+pub fn family_name(full: &str) -> Option<String> {
+    let parts: Vec<&str> = full.split('_').collect();
+    let [name, _, _, _, publisher] = parts[..] else {
+        return None;
+    };
+    Some(format!("{name}_{publisher}"))
+}
+
+// ------------------------------------------------------------------ the desktop of Linux (XDG autostart)
+
+/// The value of a key in the `[Desktop Entry]` group.
+fn desktop_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let mut inside = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            inside = line == "[Desktop Entry]";
+        } else if inside {
+            if let Some((k, v)) = line.split_once('=') {
+                if k.trim_end() == key {
+                    return Some(v.trim_start());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// An autostart entry: its name, its command and whether it starts. `None`: not an application.
+pub fn desktop_entry(text: &str) -> Option<(String, String, bool)> {
+    if desktop_value(text, "Type").is_some_and(|t| t != "Application") {
+        return None;
+    }
+    let command = desktop_value(text, "Exec")?;
+    let name = desktop_value(text, "Name").unwrap_or(command);
+    let off = desktop_value(text, "Hidden") == Some("true")
+        || desktop_value(text, "X-GNOME-Autostart-enabled") == Some("false");
+    Some((name.to_string(), command.to_string(), !off))
+}
+
+/// The same file switched on or off: the two keys that say it are written anew, the rest stays.
+pub fn desktop_switched(text: &str, on: bool) -> String {
+    let mut out = String::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if line.trim().starts_with('[') {
+            inside = line.trim() == "[Desktop Entry]";
+        } else if inside {
+            let key = line.split('=').next().unwrap_or_default().trim();
+            if key == "Hidden" || key == "X-GNOME-Autostart-enabled" {
+                continue;
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        if line.trim() == "[Desktop Entry]" && !on {
+            out.push_str("Hidden=true\n");
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+pub mod autostart {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    const ID: &str = "desktop:";
+
+    /// The folder of the user and those of the system, the way the XDG rules name them.
+    pub fn folders() -> (Option<PathBuf>, Vec<PathBuf>) {
+        let set = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let user = set("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| set("HOME").map(|h| Path::new(&h).join(".config")))
+            .map(|p| p.join("autostart"));
+        let system = set("XDG_CONFIG_DIRS")
+            .unwrap_or_else(|| "/etc/xdg".into())
+            .split(':')
+            .filter(|p| p.starts_with('/'))
+            .map(|p| Path::new(p).join("autostart"))
+            .collect();
+        (user, system)
+    }
+
+    fn files(dir: &Path) -> impl Iterator<Item = (String, String)> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                if !name.ends_with(".desktop") {
+                    return None;
+                }
+                Some((name, std::fs::read_to_string(e.path()).ok()?))
+            })
+    }
+
+    /// A file of the user hides the one of the same name of the system.
+    pub fn list(user: Option<&Path>, system: &[PathBuf]) -> Vec<Startup> {
+        let mut all: BTreeMap<String, (&'static str, String)> = BTreeMap::new();
+        for dir in system.iter().rev() {
+            all.extend(files(dir).map(|(n, t)| (n, ("autostartAll", t))));
+        }
+        if let Some(dir) = user {
+            for (name, text) in files(dir) {
+                // an override made to switch a system entry off may hold nothing but "Hidden"
+                let (source, text) = match all.remove(&name) {
+                    Some((_, below)) if desktop_entry(&text).is_none() => (
+                        "autostartAll",
+                        desktop_switched(&below, desktop_value(&text, "Hidden") != Some("true")),
+                    ),
+                    _ => ("autostart", text),
+                };
+                all.insert(name, (source, text));
+            }
+        }
+        all.into_iter()
+            .filter_map(|(file, (source, text))| {
+                let (name, command, enabled) = desktop_entry(&text)?;
+                Some(Startup {
+                    id: format!("{ID}{file}"),
+                    name,
+                    source,
+                    command,
+                    enabled,
+                    changeable: user.is_some(),
+                    critical: false,
+                    publisher: String::new(),
+                })
+            })
+            .collect()
+    }
+
+    /// `None`: not an entry of the desktop. Only a file in the folder of the user is written; for an entry of the
+    /// system a copy is put there, as desktops do it.
+    pub fn switch(id: &str, on: bool, user: Option<&Path>, system: &[PathBuf]) -> Option<Done> {
+        let file = id.strip_prefix(ID)?;
+        let failed = |m: String| Some(Done::new("failed", m));
+        if !list(user, system).iter().any(|s| s.id == id) {
+            return failed(String::new());
+        }
+        let Some(user) = user else {
+            return failed(String::new());
+        };
+        let own = user.join(file);
+        let text = std::fs::read_to_string(&own)
+            .ok()
+            .filter(|t| desktop_entry(t).is_some())
+            .or_else(|| {
+                system
+                    .iter()
+                    .find_map(|d| std::fs::read_to_string(d.join(file)).ok())
+            });
+        let Some(text) = text else {
+            return failed(String::new());
+        };
+        let written = std::fs::create_dir_all(user)
+            .and_then(|()| std::fs::write(&own, desktop_switched(&text, on)));
+        match written {
+            Ok(()) => Some(Done::new("ok", "")),
+            Err(e) => failed(e.to_string()),
+        }
+    }
 }
 
 // ------------------------------------------------------------------ this computer (Linux)
@@ -381,7 +645,15 @@ pub mod local {
     }
 
     pub fn list() -> Services {
-        parse_list(&run(&list_script(""))).unwrap_or_default()
+        #[allow(unused_mut)]
+        let mut all = parse_list(&run(&list_script(""))).unwrap_or_default();
+        #[cfg(target_os = "linux")]
+        {
+            let (user, system) = autostart::folders();
+            all.startup
+                .extend(autostart::list(user.as_deref(), &system));
+        }
+        all
     }
 
     pub fn act(op: Op, name: &str) -> Done {
@@ -392,6 +664,13 @@ pub mod local {
     }
 
     pub fn set_startup(id: &str, on: bool) -> Done {
+        #[cfg(target_os = "linux")]
+        {
+            let (user, system) = autostart::folders();
+            if let Some(done) = autostart::switch(id, on, user.as_deref(), &system) {
+                return done;
+            }
+        }
         act(if on { Op::Auto } else { Op::Disabled }, id)
     }
 }
@@ -399,6 +678,100 @@ pub mod local {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_program_of_a_command_line() {
+        for (command, program) in [
+            (
+                r#""C:\Program Files\A B\a.exe" --min"#,
+                r"C:\Program Files\A B\a.exe",
+            ),
+            (
+                r"C:\Program Files\A B\a.EXE /x",
+                r"C:\Program Files\A B\a.EXE",
+            ),
+            (r"C:\x.exe.bak\y.exe", r"C:\x.exe.bak\y.exe"),
+            ("script.cmd quiet", "script.cmd"),
+        ] {
+            assert_eq!(command_program(command), Some(program), "{command}");
+        }
+        assert_eq!(command_program("  "), None);
+        let var = |n: &str| (n == "ROOT").then(|| r"C:\r".to_string());
+        assert_eq!(expand_vars(r"%ROOT%\a 100% %NO%", var), r"C:\r\a 100% %NO%");
+    }
+
+    #[test]
+    fn what_a_store_package_says_of_itself() {
+        let manifest = r#"<Package><Properties><PublisherDisplayName>Foo &amp; Co</PublisherDisplayName></Properties>
+<Extensions><desktop:Extension Category="windows.startupTask"><desktop:StartupTask Enabled="false" TaskId="FooStart" /></desktop:Extension>
+<uap5:StartupTask TaskId='Two'/><Other TaskId="no"/></Extensions></Package>"#;
+        assert_eq!(startup_tasks(manifest), ["FooStart", "Two"]);
+        assert_eq!(package_publisher(manifest), "Foo & Co");
+        assert_eq!(
+            package_publisher("<PublisherDisplayName>ms-resource:pub</PublisherDisplayName>"),
+            ""
+        );
+        assert_eq!(
+            family_name("Foo.App_1.2.0.0_x64__8wekyb3d8bbwe").as_deref(),
+            Some("Foo.App_8wekyb3d8bbwe")
+        );
+        assert_eq!(family_name("nothing"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_autostart_of_a_desktop_is_listed_and_switched() {
+        let root = std::env::temp_dir().join(format!("d256-autostart-{}", std::process::id()));
+        let (user, system) = (root.join("user"), root.join("system"));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&system).unwrap();
+        let entry = |name: &str, extra: &str| {
+            format!("[Desktop Entry]\nType=Application\nName={name}\nExec=/bin/{name}\n{extra}\n[Other]\nHidden=keep\n")
+        };
+        std::fs::write(user.join("mine.desktop"), entry("mine", "")).unwrap();
+        std::fs::write(system.join("theirs.desktop"), entry("theirs", "")).unwrap();
+        std::fs::write(system.join("note.txt"), "x").unwrap();
+        let dirs = [system.clone()];
+        let seen = || -> Vec<_> {
+            autostart::list(Some(&user), &dirs)
+                .into_iter()
+                .map(|s| (s.name, s.source, s.enabled))
+                .collect()
+        };
+        assert_eq!(
+            seen(),
+            [
+                ("mine".into(), "autostart", true),
+                ("theirs".into(), "autostartAll", true)
+            ]
+        );
+        let flip = |id: &str, on| autostart::switch(id, on, Some(&user), &dirs).map(|d| d.code);
+        assert_eq!(flip("desktop:theirs.desktop", false), Some("ok"));
+        assert_eq!(flip("desktop:mine.desktop", false), Some("ok"));
+        assert!(seen().iter().all(|(_, _, on)| !on));
+        // the file of the system is not touched, and what is not ours in a file stays
+        assert!(
+            desktop_entry(&std::fs::read_to_string(system.join("theirs.desktop")).unwrap())
+                .unwrap()
+                .2
+        );
+        assert!(std::fs::read_to_string(user.join("mine.desktop"))
+            .unwrap()
+            .ends_with("[Other]\nHidden=keep\n"));
+        assert_eq!(flip("desktop:theirs.desktop", true), Some("ok"));
+        assert_eq!(flip("desktop:mine.desktop", true), Some("ok"));
+        assert!(seen().iter().all(|(_, _, on)| *on));
+        // the short override another program may have left
+        std::fs::write(
+            user.join("theirs.desktop"),
+            "[Desktop Entry]\nHidden=true\n",
+        )
+        .unwrap();
+        assert_eq!(seen()[1], ("theirs".into(), "autostartAll", false));
+        assert_eq!(flip("desktop:../mine.desktop", false), Some("failed"));
+        assert_eq!(flip("ssh.service", false), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     const SYSTEMD: &str = "d256-svc\n@@S systemd\n\
   apparmor.service        loaded    active   exited  Load AppArmor profiles\n\

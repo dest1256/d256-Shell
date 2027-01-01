@@ -333,6 +333,15 @@ export interface TaskStartup {
   enabled: boolean;
   changeable: boolean;
   critical: boolean;
+  publisher: string;
+}
+
+/** A session of a person on this computer (Windows). */
+export interface UserSession {
+  id: number;
+  user: string;
+  current: boolean;
+  connected: boolean;
 }
 
 export interface TaskServices {
@@ -515,6 +524,9 @@ export const api = {
   tasksServices: (session_id: string | null) => call<{ services: TaskServices | null }>('tasks_services', session_id ? { session_id } : {}),
   tasksService: (session_id: string | null, op: string, name: string, elevated = false) => call<{ done: TaskDone | null }>('tasks_service', { ...(session_id ? { session_id } : {}), op, name, elevated }),
   tasksStartup: (session_id: string | null, id: string, on: boolean, elevated = false) => call<{ done: TaskDone | null }>('tasks_startup', { ...(session_id ? { session_id } : {}), id, on, elevated }),
+  tasksSessions: () => call<{ sessions: UserSession[] }>('tasks_sessions'),
+  tasksDisconnect: (id: number, elevated = false) => call<{ done: TaskDone | null }>('tasks_disconnect', { id, elevated }),
+  tasksWindowPick: () => call<{ pid: number | null }>('tasks_window_pick'),
   tasksAct: (session_id: string | null, action: string, value: string, targets: TaskTarget[], elevated = false) => call<{ results: TaskOutcome[] }>('tasks_act', { ...(session_id ? { session_id } : {}), action, value, targets, elevated }),
   holdersFind: (session_id: string | null, paths: string[], token: string) => call<HoldersFound>('holders_find', { ...(session_id ? { session_id } : {}), paths, token }),
   holdersCancel: (token: string) => call<unknown>('holders_cancel', { token }),

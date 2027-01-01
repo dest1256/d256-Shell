@@ -116,6 +116,17 @@ impl Service {
                 };
                 Ok(json!({ "done": done }))
             }
+            // the three below are of this computer under Windows only
+            "tasks_sessions" => Ok(json!({ "sessions": local_sessions() })),
+            "tasks_disconnect" => {
+                let id = params
+                    .get("id")
+                    .and_then(Value::as_u64)
+                    .and_then(|p| u32::try_from(p).ok())
+                    .ok_or_else(|| invalid("Missing parameter id"))?;
+                Ok(json!({ "done": local_disconnect(id, flag("elevated")) }))
+            }
+            "tasks_window_pick" => Ok(json!({ "pid": local_window_pick() })),
             "tasks_affinity" => {
                 let pid = params
                     .get("pid")
@@ -166,4 +177,31 @@ fn local_elevated_service(op: Op, name: &str) -> crate::services::Done {
 #[cfg(not(windows))]
 fn local_elevated_startup(id: &str, on: bool) -> crate::services::Done {
     local_services::set_startup(id, on)
+}
+
+#[cfg(windows)]
+use crate::tasks_win::{user_sessions as local_sessions, window_pick as local_window_pick};
+
+#[cfg(windows)]
+fn local_disconnect(id: u32, elevated: bool) -> crate::services::Done {
+    if elevated {
+        crate::tasks_win::elevated_disconnect(id)
+    } else {
+        crate::tasks_win::disconnect_session(id)
+    }
+}
+
+#[cfg(not(windows))]
+fn local_sessions() -> [(); 0] {
+    []
+}
+
+#[cfg(not(windows))]
+fn local_window_pick() -> Option<u32> {
+    None
+}
+
+#[cfg(not(windows))]
+fn local_disconnect(_: u32, _: bool) -> crate::services::Done {
+    crate::services::Done::new("failed", "")
 }

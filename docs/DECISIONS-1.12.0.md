@@ -35,3 +35,6 @@ Each is the safer choice; change any of them later.
 19. The monitor bar at the bottom of the PC window is not on the Android tablet: the approved demo has none.
 20. Android may replace the app's window (a change of the system's looks, for one): the native plugin always acts on
     the window of now, not on the one it was made with.
+21. "Find by window" is a button to hold and drag (as in Spy++), not a mode in which the next click anywhere is taken.
+22. "Disconnect session" takes the screen away and leaves the programs running; signing a user out (which ends them)
+    is not offered.

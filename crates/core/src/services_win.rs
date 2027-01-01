@@ -1,14 +1,20 @@
 //! Services and startup entries on Windows (see [`crate::services`]): the service manager and the registry, as Task
 //! Manager uses them. An entry that starts with Windows is switched off the way Task Manager does it, by a mark under
 //! `StartupApproved`: the entry itself stays as it is, and both show the same.
-use crate::services::{Done, Op, Service, Services, Startup};
-use crate::tasks_win::wide;
+use crate::services::{
+    command_program, expand_vars, family_name, package_publisher, startup_tasks, Done, Op, Service,
+    Services, Startup,
+};
+use crate::tasks_win::{version_text, wide};
+use std::collections::HashMap;
+use std::sync::Mutex;
 use windows_sys::Win32::Foundation::{GetLastError, ERROR_ACCESS_DENIED, ERROR_MORE_DATA};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, KEY_WOW64_32KEY,
-    KEY_WOW64_64KEY, REG_BINARY, REG_EXPAND_SZ, REG_SZ,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_READ, KEY_SET_VALUE,
+    KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_BINARY, REG_EXPAND_SZ, REG_SZ,
 };
+use windows_sys::Win32::System::Registry::{RegEnumKeyExW, REG_DWORD};
 use windows_sys::Win32::System::Services::{
     ChangeServiceConfigW, CloseServiceHandle, ControlService, EnumServicesStatusExW,
     OpenSCManagerW, OpenServiceW, QueryServiceConfigW, QueryServiceStatus, StartServiceW,
@@ -18,6 +24,7 @@ use windows_sys::Win32::System::Services::{
     SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATE_ALL,
     SERVICE_STATUS, SERVICE_STOP, SERVICE_STOPPED, SERVICE_WIN32,
 };
+use windows_sys::Win32::UI::Shell::SHLoadIndirectString;
 
 /// Without these the computer is lost to the user who is away from it, or does not work.
 const CRITICAL: [&str; 19] = [
@@ -490,14 +497,214 @@ impl Place {
     }
 }
 
-fn startup() -> Vec<Startup> {
+/// The company the program of a command line names itself; empty when it names none.
+fn publisher_of(command: &str) -> String {
+    let command = expand_vars(command, |name| std::env::var(name).ok());
+    command_program(&command)
+        .and_then(|program| version_text(program, "CompanyName"))
+        .unwrap_or_default()
+}
+
+// ------------------------------------------------------------------ startup tasks of Store apps
+
+#[rustfmt::skip]
+const APPMODEL: &str = "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel";
+const STORE: &str = "store";
+
+fn subkeys(key: &Key) -> Vec<String> {
     let mut out = Vec::new();
+    for index in 0.. {
+        let mut name = [0u16; 256];
+        let mut len = name.len() as u32;
+        // SAFETY: a buffer and its length in characters.
+        let r = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                index,
+                name.as_mut_ptr(),
+                &mut len,
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if r != 0 {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&name[..len as usize]));
+    }
+    out
+}
+
+/// "@{package?ms-resource://…}" is a reference the shell resolves.
+fn resolved(name: &str) -> Option<String> {
+    if !name.starts_with('@') {
+        return Some(name.to_string());
+    }
+    let source = wide(name);
+    let mut out = [0u16; 512];
+    // SAFETY: a terminated source and a buffer with its length.
+    let r = unsafe {
+        SHLoadIndirectString(
+            source.as_ptr(),
+            out.as_mut_ptr(),
+            out.len() as u32,
+            std::ptr::null_mut(),
+        )
+    };
+    let end = out.iter().position(|&c| c == 0).unwrap_or(0);
+    (r == 0 && end > 0).then(|| String::from_utf16_lossy(&out[..end]))
+}
+
+#[derive(Clone)]
+struct Package {
+    family: String,
+    name: String,
+    publisher: String,
+    tasks: Vec<String>,
+}
+
+/// What an installed package declares. Kept by the full name: a version of a package does not change.
+fn package(full: &str) -> Option<Package> {
+    static SEEN: Mutex<Option<HashMap<String, Option<Package>>>> = Mutex::new(None);
+    let mut seen = SEEN.lock().expect("lock");
+    seen.get_or_insert_with(HashMap::new)
+        .entry(full.to_string())
+        .or_insert_with(|| {
+            let k = key(
+                HKEY_CURRENT_USER,
+                &format!("{APPMODEL}\\Repository\\Packages\\{full}"),
+                KEY_QUERY_VALUE,
+            )
+            .ok()?;
+            let values = strings(&k);
+            let value = |name: &str| {
+                values
+                    .iter()
+                    .find(|(n, _)| n == name)
+                    .map(|(_, v)| v.as_str())
+            };
+            let root = value("PackageRootFolder")?;
+            let manifest = std::fs::read_to_string(format!("{root}\\AppxManifest.xml")).ok()?;
+            let tasks = startup_tasks(&manifest);
+            if tasks.is_empty() {
+                return None;
+            }
+            let family = family_name(full)?;
+            Some(Package {
+                name: value("DisplayName")
+                    .and_then(resolved)
+                    .unwrap_or_else(|| family.split('_').next().unwrap_or_default().to_string()),
+                publisher: package_publisher(&manifest),
+                family,
+                tasks,
+            })
+        })
+        .clone()
+}
+
+fn state_path(family: &str, task: &str) -> String {
+    format!("{APPMODEL}\\SystemAppData\\{family}\\{task}")
+}
+
+/// `State` of a startup task: 0 and 1 off, 2 on, 3 and 4 set by a policy. `None`: Windows has not noted the task.
+fn store_state(family: &str, task: &str) -> Option<u32> {
+    let k = key(
+        HKEY_CURRENT_USER,
+        &state_path(family, task),
+        KEY_QUERY_VALUE,
+    )
+    .ok()?;
+    let name = wide("State");
+    let (mut kind, mut data, mut size) = (0, 0u32, 4u32);
+    // SAFETY: a four-byte number with its size.
+    let r = unsafe {
+        RegQueryValueExW(
+            k.0,
+            name.as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    (r == 0 && kind == REG_DWORD).then_some(data)
+}
+
+fn store_startup() -> Vec<Startup> {
+    let Ok(all) = key(
+        HKEY_CURRENT_USER,
+        &format!("{APPMODEL}\\Repository\\Packages"),
+        KEY_READ,
+    ) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for p in subkeys(&all).iter().filter_map(|full| package(full)) {
+        for task in &p.tasks {
+            let Some(state) = store_state(&p.family, task) else {
+                continue;
+            };
+            out.push(Startup {
+                id: format!("{STORE}:{}:{task}", p.family),
+                name: p.name.clone(),
+                source: STORE,
+                command: format!("{}!{task}", p.family),
+                enabled: state == 2 || state == 4,
+                changeable: state <= 2,
+                critical: false,
+                publisher: p.publisher.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// As Task Manager and the settings of Windows do it: the number of the state.
+fn set_store(family: &str, task: &str, on: bool) -> Done {
+    if !store_startup()
+        .iter()
+        .any(|s| s.changeable && s.id == format!("{STORE}:{family}:{task}"))
+    {
+        return Done::new("failed", "");
+    }
+    let k = match key(HKEY_CURRENT_USER, &state_path(family, task), KEY_SET_VALUE) {
+        Ok(k) => k,
+        Err(e) => return failed(e),
+    };
+    let name = wide("State");
+    let data: u32 = if on { 2 } else { 1 };
+    // SAFETY: a terminated name and four bytes.
+    match unsafe {
+        RegSetValueExW(
+            k.0,
+            name.as_ptr(),
+            0,
+            REG_DWORD,
+            data.to_le_bytes().as_ptr(),
+            4,
+        )
+    } {
+        0 => Done::new("ok", ""),
+        e => failed(e),
+    }
+}
+
+fn startup() -> Vec<Startup> {
+    let mut out = store_startup();
     for place in &PLACES {
         for (name, command) in place.entries() {
             out.push(Startup {
                 id: format!("{}:{}:{name}", place.whose, place.kind),
                 enabled: place.enabled(&name),
                 source: place.source,
+                // a shortcut of a Startup folder is not looked into
+                publisher: publisher_of(&if place.kind == "folder" {
+                    format!("\"{command}\"")
+                } else {
+                    command.clone()
+                }),
                 name,
                 command,
                 changeable: true,
@@ -515,6 +722,9 @@ pub fn set_startup(id: &str, on: bool) -> Done {
     let (Some(whose), Some(kind), Some(name)) = (words.next(), words.next(), words.next()) else {
         return Done::new("failed", "");
     };
+    if whose == STORE {
+        return set_store(kind, name, on);
+    }
     let Some(place) = PLACES.iter().find(|p| p.whose == whose && p.kind == kind) else {
         return Done::new("failed", "");
     };
@@ -549,6 +759,21 @@ mod tests {
         );
         assert!(all.services.len() > 50);
         assert_eq!(act(Op::Start, "d256-no-such-service").code, "failed");
+    }
+
+    #[test]
+    fn a_program_of_windows_names_its_publisher() {
+        assert_eq!(
+            publisher_of(r"%SystemRoot%\System32\cmd.exe /c exit"),
+            "Microsoft Corporation"
+        );
+        assert_eq!(publisher_of(r"C:\d256-no-such.exe"), "");
+        // the Store apps of this computer, whatever there are: listed without a fall, each with a name
+        assert!(store_startup().iter().all(|s| !s.name.is_empty()));
+        assert_eq!(
+            set_startup("store:No.Such_family:task", false).code,
+            "failed"
+        );
     }
 
     /// An entry of our own, under this user: listed, switched off and on as Task Manager does it, then removed.

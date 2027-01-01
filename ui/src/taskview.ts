@@ -418,12 +418,28 @@ export class TaskView {
     for (const part of [this.bar, this.body, this.foot]) clear(part);
     this.foot.hidden = true;
     this.redraw = () => undefined;
-    this.bar.append(this.search, h('span', { class: 'tk-grow' }), this.pause, this.rate());
+    this.bar.append(this.search, h('span', { class: 'tk-grow' }), ...this.windowFinder(), this.pause, this.rate());
     if (!this.src.ready) {
       this.body.append(h('div', { class: 'muted tk-wait', 'data-testid': 'tk-wait' }, t('Reading the list of processes…')));
       return;
     }
     this.redraw = this.mode === 'simple' ? this.buildSimple() : this.buildAdvanced();
+  }
+
+  /** "Find by window": the button is held and dragged onto a window; its process is selected (Windows, this computer). */
+  private windowFinder(): HTMLElement[] {
+    if (this.src.target || !this.win()) return [];
+    const title = t('Find a process by its window: hold the button and drag it onto the window');
+    const button = h('button', { type: 'button', class: 'tool-sm tk-find-window', 'data-testid': 'tk-find-window', title, 'aria-label': title }, icon('crosshair', 14)) as HTMLButtonElement;
+    button.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      void api.tasksWindowPick().then(({ pid }) => {
+        const p = pid === null ? undefined : this.src.procs.find((x) => x.pid === pid && !x.dead);
+        if (p) this.show(p.pid, String(p.start));
+        else toast(t('Hold the button and drag it onto a window of the program you look for.'));
+      });
+    });
+    return [button];
   }
 
   private rate(): HTMLElement {

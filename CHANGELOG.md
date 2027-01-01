@@ -11,6 +11,11 @@
   the apps with their usage time, size and traffic.
 - Export and import of servers in one encrypted file (`.d256x`), on the computer and on the phone: choice of servers,
   duplicates resolved one by one or all at once, private keys only when ticked.
+- Windows task manager: a process is found by its window (hold the button and drag it onto the window).
+- Startup: the publisher of a program and the startup tasks of Microsoft Store apps (Windows); the autostart entries of
+  the desktop (this computer under Linux).
+- Users: "Disconnect session" with a confirmation (Windows); another person's session needs administrator rights,
+  asked for that one action.
 
 **Changed**
 - CI also builds the Android APK (artifact `d256Shell-android`, signed with a debug key).
