@@ -105,7 +105,7 @@ export async function phonePage(): Promise<void> {
     }
     const b = s.battery;
     if (b && (b.percent !== undefined || b.temperature !== undefined || b.current_ua !== undefined)) {
-      const x = tile('battery', t('Battery'), b.temperature !== undefined);
+      const x = tile('battery', t('Battery'), b.percent !== undefined);
       x.value.textContent = b.percent !== undefined ? `${b.percent} %` : '';
       const parts = [
         b.charging === undefined ? '' : b.charging ? t('charging') : t('not charging'),
@@ -113,7 +113,8 @@ export async function phonePage(): Promise<void> {
         b.current_ua !== undefined ? t('current {0} mA', Math.round(b.current_ua / 1000)) : '',
       ];
       x.sub.textContent = parts.filter(Boolean).join(' · ');
-      if (b.temperature !== undefined) draw(x, [b.temperature], [COLORS.temp], 60);
+      // the charge, the figure above it: the temperature is in the line below
+      if (b.percent !== undefined) draw(x, [b.percent], [COLORS.temp], 100);
     }
     const cores = s.cores_mhz?.filter((c): c is number => c !== null) ?? [];
     if (cores.length) {
@@ -195,11 +196,13 @@ export async function phonePage(): Promise<void> {
     onClose: () => {
       clearInterval(timer);
       document.removeEventListener('visibilitychange', shown);
+      window.removeEventListener('d256-resume', shown);
     },
   });
   view.body.append(h('div', { class: 'm-pad' }, seg), grid, note, apps);
   // coming back from the settings of the system: look again
   document.addEventListener('visibilitychange', shown);
+  window.addEventListener('d256-resume', shown);
   setTab('perf');
   timer = window.setInterval(() => void sample(), 2000);
 }

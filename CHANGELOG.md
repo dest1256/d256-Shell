@@ -1,7 +1,19 @@
 # Changelog
 
 ## 1.12.0 — 2027-01-01
-- (describe the changes: Added, Changed, Fixed)
+**Added**
+- Android app (Android 7+, arm64 and x86_64), the same core and interface in a touch arrangement: servers and folders,
+  terminal with a row of extra keys, files, editor, task manager of a server, notes, settings in the 8 languages; phone
+  and tablet layouts; "Back"; sessions kept through rotation and in the background (a notification shows them).
+- Android: files through the system chooser and "Share", fingerprint unlock (off by default), no screenshots on screens
+  with passwords, no backup of the app's data.
+- Android: "This phone" — memory, storage, battery, network, core frequencies, uptime; with "Usage access" turned on,
+  the apps with their usage time, size and traffic.
+- Export and import of servers in one encrypted file (`.d256x`), on the computer and on the phone: choice of servers,
+  duplicates resolved one by one or all at once, private keys only when ticked.
+
+**Changed**
+- CI also builds the Android APK (artifact `d256Shell-android`, signed with a debug key).
 
 ## 1.11.2 — 2027-01-01
 Development only: the program is that of 1.11.1.

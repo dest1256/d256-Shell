@@ -1,0 +1,351 @@
+// The app on a running emulator (in the emulator container, after scripts/android/emulator.sh and `adb install` of the
+// debug APK): the page is driven through the WebView, the system (keyboard, Back, Home, rotation, network, the system
+// chooser) through adb. Steps run in the order given; each is its own check.
+//   node e2e/android-emulator.mjs vault connect terminal ...      SSH_HOST=<address of the test sshd>
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const { _android } = require('playwright');
+
+const PKG = 'com.dest1256.d256shell';
+const HOST = process.env.SSH_HOST;
+const MASTER = 'emulator-master-pass'; // of the throw-away vault of the emulator
+
+const adb = (...a) => execFileSync('adb', a, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+const sh = (cmd) => adb('shell', cmd);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const shot = (name) => execFileSync('bash', ['scripts/android/shot.sh', name]);
+const api34 = () => Number(sh('getprop ro.build.version.sdk')) >= 30;
+
+async function until(what, fn, timeout = 20_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    try {
+      last = await fn();
+      if (last) return last;
+    } catch (e) {
+      last = e.message;
+    }
+    await sleep(300);
+  }
+  throw new Error(`timed out: ${what} (last: ${String(last).slice(0, 300)})`);
+}
+
+// ------------------------------------------------------------------ the system's own windows
+
+function nodes() {
+  // uiautomator is killed now and then (a busy window): ask again
+  for (let i = 0; ; i++) {
+    try {
+      sh('rm -f /sdcard/ui.xml; uiautomator dump --compressed /sdcard/ui.xml');
+      break;
+    } catch (e) {
+      if (i === 7) throw e;
+      execFileSync('sleep', ['2']);
+    }
+  }
+  const xml = adb('exec-out', 'cat', '/sdcard/ui.xml');
+  return [...xml.matchAll(/<node [^>]*>/g)].map(([n]) => {
+    const get = (k) => n.match(new RegExp(` ${k}="([^"]*)"`))?.[1] ?? '';
+    const [x1, y1, x2, y2] = get('bounds').match(/\d+/g)?.map(Number) ?? [0, 0, 0, 0];
+    return { cls: get('class'), top: y1, left: x1, text: get('text'), desc: get('content-desc'), id: get('resource-id'), pkg: get('package'), x: (x1 + x2) >> 1, y: (y1 + y2) >> 1 };
+  });
+}
+
+const find = (re) => nodes().find((n) => re.test(n.text) || re.test(n.desc));
+
+async function tap(re, timeout = 15_000) {
+  const n = await until(`${re} on the screen`, () => find(re), timeout);
+  sh(`input tap ${n.x} ${n.y}`);
+  await sleep(900);
+  return n;
+}
+
+const tapIfThere = async (re) => {
+  const n = find(re);
+  if (n) {
+    sh(`input tap ${n.x} ${n.y}`);
+    await sleep(900);
+  }
+  return !!n;
+};
+
+// ------------------------------------------------------------------ the page
+
+const [device] = await _android.devices({ omitDriverInstall: true });
+let page;
+async function attach() {
+  const view = await device.webView({ pkg: PKG }, { timeout: 30_000 });
+  page = await view.page();
+  page.setDefaultTimeout(20_000);
+}
+
+const id = (t) => page.getByTestId(t).first();
+/** Back to the open session when the list of servers is shown. */
+const session = async () => {
+  await attach();
+  if (await page.getByTestId('view-term').first().isVisible()) return;
+  await id('server-item').click();
+  await page.getByTestId('view-term').first().waitFor();
+};
+
+/** A finger on an element of the page, through Android (the phone keyboard only opens to a real touch). `hold`: ms. */
+async function finger(locator, hold = 0) {
+  const box = await locator.boundingBox();
+  if (!box) throw new Error('nothing to touch');
+  // the page starts below the status bar (MainActivity pads it by the system bars); its own tree is too deep for
+  // uiautomator, which is used for the windows of the system only
+  const view = { left: 0, top: Number(/type=statusBars[^\n]*?frame=\[0,0\]\[\d+,(\d+)\]/.exec(sh('dumpsys window'))?.[1] ?? 0) };
+  const dpr = await page.evaluate(() => devicePixelRatio);
+  const x = Math.round(view.left + (box.x + box.width / 2) * dpr);
+  const y = Math.round(view.top + (box.y + box.height / 2) * dpr);
+  sh(hold ? `input swipe ${x} ${y} ${x} ${y} ${hold}` : `input tap ${x} ${y}`);
+  await sleep(600);
+}
+const terminalText = () =>
+  page.evaluate(() => {
+    const e = [...document.querySelectorAll('.m-session')].find((s) => s.style.display !== 'none')?.querySelector('[data-testid="terminal"]');
+    const b = e?.__term?.buffer.active;
+    return b ? Array.from({ length: b.length }, (_, i) => b.getLine(i)?.translateToString(true) ?? '').join('\n') : '';
+  });
+const inTerminal = (text, timeout) => until(`"${text}" in the terminal`, async () => (await terminalText()).includes(text), timeout);
+/** What the phone keyboard would send: through Android's input, not through the page. `%s` is a space. */
+const type = (text) => sh(`input text '${text.replaceAll(' ', '%s')}'`);
+const enter = () => sh('input keyevent KEYCODE_ENTER');
+const run = (cmd) => (type(cmd), enter());
+const keyboardShown = () => /mInputShown=true/.test(sh('dumpsys input_method'));
+const focused = () => sh('dumpsys window | grep mCurrentFocus');
+
+const steps = {
+  async vault() {
+    await attach();
+    if (await page.getByTestId('master1').count()) {
+      await id('master1').fill(MASTER);
+      await id('master2').fill(MASTER);
+      await id('create').click();
+    } else if (await page.getByTestId('master').count()) {
+      await id('master').fill(MASTER);
+      await id('unlock').click();
+    }
+    await page.getByTestId('add').first().waitFor();
+    // a screen without a password: screenshots are allowed again
+    await until('screenshots allowed', async () => (await page.evaluate(() => document.documentElement.dataset.secure)) === '0');
+  },
+
+  async server() {
+    await attach();
+    if (await page.getByTestId('server-item').count()) return;
+    await id('add').click();
+    await id('add-server').click();
+    await id('f-name').fill('Test server');
+    await id('f-host').fill(HOST);
+    await id('f-user').fill('tester');
+    await id('f-password').fill('testpass');
+    await until('screenshots forbidden with a password field', async () => (await page.evaluate(() => document.documentElement.dataset.secure)) === '1');
+    await id('form-save').click();
+    await id('server-item').waitFor();
+    shot('02-servers');
+  },
+
+  async connect() {
+    await attach();
+    await id('server-item').click();
+    await until('host key or session', async () => (await page.getByTestId('hostkey-accept').count()) || (await page.getByTestId('session').count()));
+    if (await page.getByTestId('hostkey-accept').count()) await id('hostkey-accept').click();
+    await inTerminal('$', 30_000);
+    // Android 13+ asks about notifications when the first session opens
+    await sleep(1500);
+    await tapIfThere(/^allow$/i);
+  },
+
+  async terminal() {
+    await attach();
+    await finger(page.locator('.m-session .term-host').first());
+    await until('the phone keyboard', keyboardShown);
+    run('echo mob-$((6*7))');
+    await inTerminal('mob-42');
+    run('sleep 100');
+    await finger(id('key-Ctrl'));
+    type('c');
+    run('echo after-$((1+1))');
+    await inTerminal('after-2');
+    // the keyboard does not cover the key row: it ends above the keyboard
+    const gap = await page.evaluate(() => window.innerHeight - document.querySelector('.m-session .m-keys').getBoundingClientRect().bottom);
+    if (gap < 0) throw new Error(`the key row is ${-gap}px below the page`);
+    shot('03-terminal-keyboard');
+  },
+
+  async rotate() {
+    await attach();
+    const before = await terminalText();
+    sh('settings put system accelerometer_rotation 0');
+    sh('settings put system user_rotation 1');
+    await until('landscape', () => page.evaluate(() => window.innerWidth > window.innerHeight));
+    await inTerminal('after-2');
+    shot('04-landscape');
+    sh('settings put system user_rotation 0');
+    await until('portrait', () => page.evaluate(() => window.innerWidth < window.innerHeight));
+    await inTerminal('after-2');
+    if (!(await terminalText()).includes(before.trim().split('\n')[0])) throw new Error('the first line of the output is gone');
+    run('echo turned-$((2+3))');
+    await inTerminal('turned-5');
+  },
+
+  async background() {
+    await attach();
+    run('(sleep 20; echo behind-$((4+4))) &');
+    sh('input keyevent KEYCODE_HOME');
+    await sleep(2000);
+    const services = sh(`dumpsys activity services ${PKG}`);
+    if (!services.includes('KeepAliveService') || !/isForeground=true/.test(services)) throw new Error('no foreground service');
+    if (!sh('dumpsys notification --noredact').includes(`pkg=${PKG}`)) throw new Error('no notification of the open sessions');
+    await sleep(45_000);
+    sh(`am start -n ${PKG}/.MainActivity`);
+    await attach();
+    await inTerminal('behind-8');
+    run('echo back-$((5+5))');
+    await inTerminal('back-10');
+  },
+
+  async files() {
+    await attach();
+    await id('view-files').click();
+    await page.locator('[data-testid="explorer-row"][data-name="zone"]').first().waitFor();
+    shot('05-files');
+    await id('view-tasks').click();
+    await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks').first().innerText()), 30_000);
+    await sleep(6000);
+    shot('06-tasks');
+    await id('view-term').click();
+  },
+
+  async upload() {
+    await session();
+    // an earlier run may have left the files on the test server
+    await id('view-term').click();
+    await finger(page.locator('.m-session .term-host').first());
+    run('rm -f ~/d256-up.txt ~/d256-down.txt');
+    await sleep(1000);
+    sh('mkdir -p /sdcard/Download && echo uploaded-from-the-phone > /sdcard/Download/d256-up.txt');
+    sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/d256-up.txt >/dev/null');
+    await id('view-files').click();
+    await page.locator('[data-testid="explorer-row"][data-name="zone"]').first().waitFor();
+    await page.getByRole('button', { name: /^Upload/ }).first().click();
+    await sleep(500);
+    await tapIfThere(/^Files$|^Upload files/);
+    await until('the system chooser', () => /documentsui/.test(focused()));
+    if (!find(/d256-up\.txt/)) {
+      await tap(/Show roots/);
+      await tap(/^Downloads$/);
+    }
+    await tap(/d256-up\.txt/);
+    await tapIfThere(/^(Select|Open)$/i);
+    await page.locator('[data-testid="explorer-row"][data-name="d256-up.txt"]').first().waitFor({ timeout: 30_000 });
+    await id('view-term').click();
+    await finger(page.locator('.m-session .term-host').first());
+    run('cat ~/d256-up.txt');
+    await inTerminal('uploaded-from-the-phone');
+  },
+
+  async download() {
+    await session();
+    run('echo made-on-the-server > ~/d256-down.txt');
+    await sleep(800);
+    sh('rm -rf /sdcard/Download/d256-got; mkdir -p /sdcard/Download/d256-got');
+    await id('view-files').click();
+    await page.getByRole('button', { name: /^Refresh/ }).first().click();
+    const row = page.locator('[data-testid="explorer-row"][data-name="d256-down.txt"]').first();
+    await sleep(2000); // the list is drawn again after "Refresh"
+    await row.scrollIntoViewIfNeeded();
+    await sleep(500);
+    // long press opens the menu of the file
+    await finger(row, 900);
+    await page.locator('.ctx-item', { hasText: /^Download/ }).first().click();
+    await until('the system chooser', () => /documentsui/.test(focused()));
+    await sleep(3000);
+    if (!find(/^d256-got$/)) await tap(/^Download$/);
+    await tap(/^d256-got$/);
+    await tap(/use this folder/i);
+    await tap(/^allow$/i);
+    await until('the file on the phone', () => sh('cat /sdcard/Download/d256-got/d256-down.txt').includes('made-on-the-server'), 30_000);
+    await id('view-term').click();
+  },
+
+  async network() {
+    await session();
+    sh('svc wifi disable; svc data disable');
+    const started = Date.now();
+    try {
+      await until('the "connection is lost" banner', () => page.evaluate(() => !!document.querySelector('.m-lost.on')), 150_000);
+      console.log(`  lost noticed after ${Math.round((Date.now() - started) / 1000)} s`);
+      shot('07-lost');
+    } finally {
+      sh('svc wifi enable; svc data enable');
+    }
+    await until('reconnected', () => page.evaluate(() => !document.querySelector('.m-lost.on')), 60_000);
+    await sleep(3000);
+    run('echo again-$((6+6))');
+    await inTerminal('again-12', 30_000);
+    await inTerminal('after-2');
+  },
+
+  async back() {
+    await attach();
+    await finger(page.locator('.m-session .term-host').first());
+    if (keyboardShown()) sh('input keyevent KEYCODE_BACK');
+    await sleep(500);
+    sh('input keyevent KEYCODE_BACK');
+    await page.getByTestId('this-phone').first().waitFor();
+    sh('input keyevent KEYCODE_BACK');
+    await until('the app in the background', () => !focused().includes(PKG));
+    sh(`am start -n ${PKG}/.MainActivity`);
+    await attach();
+    await id('server-item').click();
+    await inTerminal('after-2');
+  },
+
+  async phone() {
+    await attach();
+    sh(`appops set ${PKG} GET_USAGE_STATS default`);
+    if (await page.getByTestId('back').first().isVisible()) await id('back').click();
+    await id('this-phone').click();
+    await id('tile-mem').waitFor();
+    await sleep(7000);
+    shot('08-this-phone');
+    await id('phone-tab-apps').click();
+    await id('usage-explain').waitFor();
+    await id('usage-settings').click();
+    await until('the settings of Android', () => /settings/i.test(focused()));
+    await sleep(4000); // long enough for the app to be covered, as when a person is there
+    sh(`appops set ${PKG} GET_USAGE_STATS allow`);
+    sh('input keyevent KEYCODE_BACK');
+    await page.getByTestId('app-row').first().waitFor({ timeout: 30_000 });
+    shot('09-apps');
+    console.log('  apps:', await page.getByTestId('app-row').count(), '|', (await page.getByTestId('app-row').first().innerText()).replaceAll('\n', ' '));
+    sh('input keyevent KEYCODE_BACK');
+  },
+
+  async logcat() {
+    const log = adb('logcat', '-d');
+    for (const secret of [MASTER, 'testpass']) if (log.includes(secret)) throw new Error('a password is in the system log');
+  },
+};
+
+let failed = 0;
+for (const name of process.argv.slice(2)) {
+  try {
+    await steps[name]();
+    console.log(`ok   ${name}`);
+  } catch (e) {
+    failed++;
+    console.log(`FAIL ${name}: ${e.message.split('\n')[0]}`);
+    try {
+      shot(`fail-${name}`);
+    } catch {}
+    break;
+  }
+}
+await device.close();
+process.exit(failed ? 1 : 0);

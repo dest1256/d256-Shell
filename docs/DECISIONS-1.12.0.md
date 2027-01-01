@@ -27,3 +27,6 @@ Each is the safer choice; change any of them later.
 15. CI job `build-android` offers the APK as the artifact `d256Shell-android`. It is not added to GitHub releases
     (`release.yml`): each run signs with its own debug key, so one APK would not install over another. Add it there
     once the release key exists.
+16. On Android the terminal is drawn by xterm's DOM renderer: with WebGL the letters came out broken on the emulator.
+17. The desktop fonts (Cascadia, Consolas) are not on phones; none is bundled (it would be a new dependency). The
+    system monospace is used.

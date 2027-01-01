@@ -57,10 +57,18 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
   private val targets = HashMap<String, Uri>()
   private var shared = ArrayList<Uri>()
   private var askedNotifications = false
+  private var alive: Intent? = null
 
   override fun load(webView: WebView) {
     web = webView
     collect(activity.intent)
+  }
+
+  override fun onResume() {
+    // Back from a window of the system: the page does not always learn it was covered
+    web?.post { web?.evaluateJavascript("window.dispatchEvent(new Event('d256-resume'))", null) }
+    // the permission for notifications may just have been given: show the one of the service
+    alive?.let { ContextCompat.startForegroundService(activity, it) }
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -129,6 +137,7 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
     val a = args(invoke)
     val intent = Intent(activity, KeepAliveService::class.java)
     if (a.count <= 0) {
+      alive = null
       activity.stopService(intent)
     } else {
       if (Build.VERSION.SDK_INT >= 33 && !askedNotifications &&
@@ -138,6 +147,7 @@ class NativePlugin(private val activity: Activity) : Plugin(activity) {
         ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
       }
       intent.putExtra("title", a.title).putExtra("text", a.text).putExtra("channel", a.channel)
+      alive = intent
       ContextCompat.startForegroundService(activity, intent)
     }
     invoke.resolve(JSObject())

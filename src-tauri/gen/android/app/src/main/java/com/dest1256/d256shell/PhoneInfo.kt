@@ -84,7 +84,8 @@ class PhoneInfo(private val context: Context) {
       } catch (_: Exception) {
         null
       }
-      if (khz != null && khz > 0) {
+      // (an emulator answers with a few kHz: that is no frequency)
+      if (khz != null && khz >= 1000) {
         out.put(khz / 1000)
         any = true
       } else {

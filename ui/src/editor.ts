@@ -29,6 +29,7 @@ import { toastBusy } from './holders';
 import { encodingTitle, ENCODINGS, supportsBom } from './encodings';
 import { icon } from './icons';
 import { schemeById } from './schemes';
+import { monoFont } from './platform';
 import { getSettings } from './settings';
 import { gotoLine } from './editor-goto';
 import { t } from './i18n';
@@ -73,7 +74,7 @@ export function themeExtensions(): Extension {
   const view = EditorView.theme(
     {
       '&': { color: fg, backgroundColor: bg, height: '100%' },
-      '.cm-content': { caretColor: fg, fontFamily: getSettings().font_family, fontSize: `${getSettings().font_size}px` },
+      '.cm-content': { caretColor: fg, fontFamily: monoFont(getSettings().font_family), fontSize: `${getSettings().font_size}px` },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: fg },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': { backgroundColor: sel },
       '.cm-gutters': { backgroundColor: bg, color: col('brightBlack', '#767676'), border: 'none' },

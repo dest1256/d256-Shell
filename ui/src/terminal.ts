@@ -15,7 +15,7 @@ import { schemeById } from './schemes';
 import { getSettings, onSettings, updateSettings } from './settings';
 import type { Settings } from './api';
 import { decimal, t } from './i18n';
-import { isMobile } from './platform';
+import { isMobile, monoFont } from './platform';
 
 export type TermState = 'busy' | 'ok' | 'off';
 
@@ -172,7 +172,7 @@ export class TerminalView {
     const s = this.eff();
     this.term = new Terminal({
       allowProposedApi: true,
-      fontFamily: s.font_family,
+      fontFamily: monoFont(s.font_family),
       fontSize: s.font_size,
       cursorStyle: s.cursor_style,
       cursorBlink: true,
@@ -403,7 +403,9 @@ export class TerminalView {
       this.host.dataset.gl = '0';
       return;
     }
-    if (this.gl) return;
+    // Not on a phone: in the WebView the glyphs of the WebGL atlas came out broken (seen on the emulator), and the
+    // DOM renderer draws the same text with the same colours
+    if (this.gl || isMobile) return;
     try {
       const gl = new WebglAddon();
       gl.onContextLoss(() => {
@@ -686,7 +688,7 @@ export class TerminalView {
   private applySettings(): void {
     const s = this.eff();
     const o = this.term.options;
-    o.fontFamily = s.font_family;
+    o.fontFamily = monoFont(s.font_family);
     if (o.fontSize !== s.font_size) o.fontSize = s.font_size;
     o.cursorStyle = s.cursor_style;
     o.scrollback = s.scrollback;
