@@ -319,7 +319,7 @@ async fn negotiates_the_host_key_type_found_in_known_hosts() {
 async fn unreachable_host_times_out_without_hanging() {
     need_servers!();
     let d = tmp("timeout");
-    let mut p = params("10.255.255.1", Some(PASS), &d.join("kh"));
+    let mut p = params("sshd-silent", Some(PASS), &d.join("kh"));
     p.connect_timeout = Duration::from_secs(2);
     let (i, _) = interaction(true, |_| None);
     let t = Instant::now();

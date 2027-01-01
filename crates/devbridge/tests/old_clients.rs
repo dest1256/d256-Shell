@@ -48,11 +48,9 @@ fn add_key(svc: &d256shell_core::service::Service, path: &str, password: &str) -
 }
 
 fn cmdline_and_environ(pid: u32) -> (String, String) {
-    let rd = |f: &str| {
-        String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/{f}")).unwrap_or_default())
-            .replace('\0', " ")
-    };
-    (rd("cmdline"), rd("environ"))
+    let cmd = ssh_cmdline(pid);
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    (cmd, String::from_utf8_lossy(&env).replace('\0', " "))
 }
 
 #[test]

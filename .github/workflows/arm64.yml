@@ -1,11 +1,12 @@
 # ARM64 builds, made and tested on real ARM64 machines: Windows (d256Shell-arm64.zip) and Linux (.deb, .tar.gz,
-# PKGBUILD-aarch64), and the terminal checks of Windows on x64 beside them. Runs on a push to the branch 1.11.0, by hand, and as a part of the release (release.yml).
+# PKGBUILD-aarch64), and the terminal checks of Windows on x64 beside them. Runs on every push to a version branch (X.Y.Z), by
+# hand, and as a part of the release (release.yml). The names of the jobs differ from those of build.yml.
 # Actions are pinned by commit SHA, permissions are minimal. The x64 builds are made elsewhere and are not touched.
 name: arm64
 
 on:
   push:
-    branches: ['1.11.0']
+    branches: ['[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
   workflow_call:
 
@@ -13,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  windows:
+  arm64-windows:
     runs-on: windows-11-arm
     timeout-minutes: 90
     steps:
@@ -166,7 +167,7 @@ jobs:
 
   # The same terminal checks on an x64 processor, next to the ARM64 ones: a failure of one job only is the processor's (or
   # its Windows'), of both it is not. Nothing of this job goes into a release.
-  windows-x64:
+  arm64-terminal-windows-x64:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -270,7 +271,7 @@ jobs:
           path: ci-logs/
           if-no-files-found: ignore
 
-  linux:
+  arm64-linux:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     steps:
@@ -288,7 +289,6 @@ jobs:
       - name: Tests of the core, terminal, monitor of this computer
         if: ${{ !cancelled() }}
         run: |
-          docker volume create d256rust-cargo >/dev/null   # named in the compose file, only the dev container uses it
           docker compose -f .devcontainer/docker-compose.yml --profile ci-test run --rm --build ci-test
 
       - name: Install the package and open the window (Ubuntu 22.04 and 24.04)

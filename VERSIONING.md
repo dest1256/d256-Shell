@@ -15,5 +15,5 @@ Examples for this project:
 
 How to raise the version: `scripts/bump-version.sh patch|minor|major` (or `X.Y.Z`). The script changes the number everywhere at once
 (`Cargo.toml` is the single source, plus Tauri, npm, the Windows manifest, lock files, package names in the README) and adds a
-heading to `CHANGELOG.md`. Then: describe the changes in the changelog, build the packages, commit and tag `v<version>`
-(a `v*` tag starts the release build in GitHub Actions). The version is shown in Settings → About and in the exe properties.
+heading to `CHANGELOG.md`. Then: describe the changes in the changelog, commit, push the version branch and release it
+as in [RELEASING.md](RELEASING.md) (a `v*` tag starts the release build in GitHub Actions). The version is shown in Settings → About and in the exe properties.

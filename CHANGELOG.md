@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.11.2 — 2027-01-01
+Development only: the program is that of 1.11.1.
+
+**Fixed**
+- The Windows lint works in a clean clone: `ui/dist` is built first when it is not there.
+- Tests read the command line of `ssh` only when the process has become `ssh` (`/proc/<pid>/cmdline` was sometimes still empty).
+- Tests of a host that does not answer use a silent server of the test network (`sshd-silent`) and no longer depend on how the network treats `10.255.255.1`.
+
+**Changed**
+- `check-fast.sh` and `check-all.sh` start from a clean clone on the host (`scripts/dev.sh` makes the containers) and fail if they change a file that git sees. Processors, memory and parallel jobs can be limited (`D256_CPUS`, `D256_MEMORY`, `D256_JOBS`, `E2E_WORKERS`); the dev image is built again only for a new Dockerfile.
+- CI: `build` and `arm64` run on every push to a version branch, and their jobs have different names; the branch offers `d256Shell.zip` for Windows x64.
+- Releases: `scripts/release.sh X.Y.Z [--dry-run]`. `release.yml` builds nothing for a tag whose commit is not in `main` or has no green CI.
+
 ## 1.11.1 — 2027-01-01
 **Added**
 - The page of one disk has a table “Read and written”: this session, since the computer or server started, and **over the life of the disk** (SMART, only read) with the hours it was powered on. On Linux and on a server it asks `smartctl`, then `nvme`, then `udisks2`, whatever is installed; without `sudo`, without waking a sleeping disk. Windows needs no administrator: NVMe disks and SATA disks with Device Statistics answer. A missing figure is “—” with the reason, and with the command that installs smartmontools.

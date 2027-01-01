@@ -2,6 +2,7 @@
 # Build the Windows exe from the already built UI and refresh dist/ (dev container).
 set -e
 cd "$(dirname "$0")/.."
+. scripts/in-dev.sh
 . scripts/env.sh
 # DIST=dist-dev bash scripts/make-dist.sh: a development build into its own folder (dist/ keeps the released version)
 DIST="${DIST:-dist}"

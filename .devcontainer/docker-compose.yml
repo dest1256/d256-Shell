@@ -1,6 +1,11 @@
 services:
   dev:
-    build: { context: ., dockerfile: Dockerfile }
+    # the label tells scripts/dev.sh whether the image is that of this Dockerfile (it is then not built again)
+    build: { context: ., dockerfile: Dockerfile, labels: { d256.dockerfile: "${D256_DOCKERFILE_SUM:-}" } }
+    # Limits of the machine: variables, or lines of .devcontainer/.env (not in git). They belong to the container, not to
+    # the image: a change makes the container again and builds nothing. 0 = no limit.
+    cpus: ${D256_CPUS:-0}
+    mem_limit: ${D256_MEMORY:-0}
     # `up` builds the image again after a change of the Dockerfile (from the layer cache otherwise): without it a
     # container made from an old image keeps its build cache in itself, and loses it when it is made again
     pull_policy: build
@@ -23,7 +28,9 @@ services:
       # Integration tests run against these containers (never against real servers).
       D256SHELL_TEST_SSH: "1"
       D256SHELL_TEST_LOGS: /sshlogs
-    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner, sshd-sftponly]
+      D256_JOBS: ${D256_JOBS:-}        # parallel jobs of cargo (scripts/env.sh); empty: by the memory and the processors
+      E2E_WORKERS: ${E2E_WORKERS:-}    # parallel browsers of the e2e tests; empty: 3, or 2 with little memory
+    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner, sshd-sftponly, sshd-silent]
 
   sshd-password:
     build: { context: ../test-server }
@@ -50,6 +57,9 @@ services:
     environment: { MODE: sftponly, LOG_NAME: sshd-sftponly }
     ports: ["127.0.0.1:2231:22"]
     volumes: ["sshlogs:/var/log/sshtest"]
+  sshd-silent:
+    build: { context: ../test-server }
+    environment: { MODE: silent }
   sshd-noenv:
     build: { context: ../test-server }
     environment: { MODE: noenv, LOG_NAME: sshd-noenv }
@@ -72,7 +82,7 @@ services:
       - ..:/workspaces/shellport
       - sshlogs:/sshlogs:ro
       - testkeys:/testkeys:ro
-    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner, sshd-sftponly]
+    depends_on: [sshd-password, sshd-kbdint, sshd-2fa, sshd-otherkey, sshd-nosftp, sshd-noenv, sshd-key, sshd-jump, sshd-inner, sshd-sftponly, sshd-silent]
 
   # Linux build (Ubuntu 22.04 base): docker compose run --rm linux bash scripts/build-linux.sh
   linux:
@@ -141,7 +151,7 @@ volumes:
   cargo-target-linux:
   # one cargo home for every Rust build (the registry is the same); the targets are separate per project:
   # d256rust-target = the Rust rewrite (dev.sh, rust/.devcontainer), d256tauri-target = the old Tauri app (this file)
-  cargo-home: { external: true, name: d256rust-cargo }
+  cargo-home: { name: d256rust-cargo }
   cargo-target: { name: d256tauri-target }
   oldssh: { name: d256tauri-oldssh }
   xwin-cache:

@@ -520,8 +520,7 @@ fn key_login_in_the_terminal_needs_neither_password_nor_questions() {
     assert_eq!(log_count("sshd-key", &["Accepted publickey"]) - before, 2);
     assert_eq!(log_count("sshd-key", &["Accepted password"]), before_pw);
     // no password and no key path ever appears on the command line of ssh
-    let cmdline = std::fs::read(format!("/proc/{}/cmdline", svc.term_pid(&t.id).unwrap())).unwrap();
-    let cmd = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+    let cmd = ssh_cmdline(svc.term_pid(&t.id).unwrap());
     assert!(
         cmd.contains("-i /testkeys/id_ed25519") && cmd.contains("IdentitiesOnly=yes"),
         "{cmd}"
@@ -578,8 +577,7 @@ fn a_key_kept_in_the_vault_works_in_the_terminal_is_encrypted_and_leaves_no_file
     t.expect("vault-key-42", at, T);
     assert_eq!(log_count("sshd-key", &["Accepted publickey"]) - before, 2);
     // ssh got a private file (mode 600) that is in the staging folder of the program, and it is gone when the terminal closes
-    let cmdline = std::fs::read(format!("/proc/{}/cmdline", svc.term_pid(&t.id).unwrap())).unwrap();
-    let cmd = String::from_utf8_lossy(&cmdline).replace('\0', " ");
+    let cmd = ssh_cmdline(svc.term_pid(&t.id).unwrap());
     let file = cmd
         .split(" -i ")
         .nth(1)

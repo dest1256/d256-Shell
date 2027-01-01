@@ -212,7 +212,7 @@ test('Test connection in the server form', async ({ page }) => {
 
 test('cancelling the connection to an unreachable server', async ({ page }) => {
   await start(page);
-  await addServer(page, { name: 'Dead', host: '10.255.255.1', password: 'x' });
+  await addServer(page, { name: 'Dead', host: 'sshd-silent', password: 'x' });
   await connectFirst(page);
   await expect(page.getByTestId('connecting')).toBeVisible();
   await page.getByTestId('connect-cancel').click();

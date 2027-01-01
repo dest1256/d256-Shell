@@ -138,9 +138,9 @@ Take the processor of your computer first: **x64** (Intel and AMD, almost every 
 | System | x64 | ARM64 |
 |---|---|---|
 | Windows 10 / 11 | `d256Shell.zip` | `d256Shell-arm64.zip` (Windows 11) |
-| Ubuntu / Debian | `d256shell_1.11.1_amd64.deb` | `d256shell_1.11.1_arm64.deb` |
+| Ubuntu / Debian | `d256shell_1.11.2_amd64.deb` | `d256shell_1.11.2_arm64.deb` |
 | Arch | `PKGBUILD` | `PKGBUILD-aarch64` |
-| Any Linux, portable | `d256shell-1.11.1-linux-x86_64.tar.gz` | `d256shell-1.11.1-linux-aarch64.tar.gz` |
+| Any Linux, portable | `d256shell-1.11.2-linux-x86_64.tar.gz` | `d256shell-1.11.2-linux-aarch64.tar.gz` |
 
 The update check offers the file that matches the copy you run.
 
@@ -153,12 +153,12 @@ The update check offers the file that matches the copy you run.
 ### Ubuntu / Debian
 
 ```bash
-sudo apt install ./d256shell_1.11.1_amd64.deb   # ARM64: _arm64.deb
+sudo apt install ./d256shell_1.11.2_amd64.deb   # ARM64: _arm64.deb
 ```
 
 ### Arch Linux
 
-Put `PKGBUILD`, `d256shell-1.11.1-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
+Put `PKGBUILD`, `d256shell-1.11.2-linux-x86_64.tar.gz`, `d256shell.desktop` and `LICENSE` in one folder, then run (ARM64: `PKGBUILD-aarch64` with the `aarch64` archive, `makepkg -p PKGBUILD-aarch64 -si`):
 
 ```bash
 makepkg -si
@@ -167,7 +167,7 @@ makepkg -si
 ### Portable (any Linux)
 
 ```bash
-tar xzf d256shell-1.11.1-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
+tar xzf d256shell-1.11.2-linux-x86_64.tar.gz && ./d256shell/d256shell   # ARM64: -linux-aarch64
 ```
 
 Requires WebKitGTK 4.1, GTK 3 and OpenSSH. The binary is built on Ubuntu 22.04 (glibc ≥ 2.34) and tested by installing on clean Ubuntu 22.04, 24.04 and Arch.
@@ -181,14 +181,16 @@ If there is a `data` folder next to the program, it is used (portable mode — t
 Everything is built and tested in Docker — nothing needs to be installed on the host.
 
 ```bash
+bash scripts/check-all.sh                            # starts the containers; lint, tests, e2e, dependency audit
+bash scripts/check-fast.sh                           # the quick part of it
+bash scripts/dev.sh bash scripts/make-dist.sh        # Windows: d256Shell.exe and zip
 cd .devcontainer
-docker compose up -d --build                         # dev container and test sshd servers (ports 2221–2226)
-docker compose exec dev bash scripts/check-all.sh    # lint, tests, e2e, dependency audit
-docker compose exec dev bash scripts/make-dist.sh    # Windows: d256Shell.exe and zip
 docker compose --profile linux run --rm linux bash scripts/build-linux.sh   # Linux: tar.gz, deb, PKGBUILD
 ```
 
 **Layout:** `crates/core` (all the logic), `crates/devbridge` (HTTP bridge for e2e), `src-tauri` (window and commands), `ui` (TypeScript + Vite), `e2e` (Playwright), `test-server` (test sshd image), `packaging` (Linux), `scripts`.
+
+The first start builds the dev image (15–20 minutes), later ones reuse it. The number of parallel jobs follows the memory of the machine; to set it: `D256_CPUS=3 D256_MEMORY=6g D256_JOBS=3 E2E_WORKERS=2` before the command, or as lines of `.devcontainer/.env`.
 
 Tests only ever run against the project's own test servers in containers, never against real ones. Details and design decisions: [NOTES.md](NOTES.md); dependencies: [DEPENDENCIES.md](DEPENDENCIES.md).
 

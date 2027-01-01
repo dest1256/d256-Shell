@@ -1,15 +1,19 @@
-# CI is optional: the main path is Docker (see README). Actions are pinned by commit SHA, permissions are minimal.
+# The x64 builds. Runs on every push to a version branch (X.Y.Z) and to main, on pull requests and by hand; a release needs
+# it green (release.yml). A version branch offers d256Shell.zip as the artifact d256Shell-windows-x64. The names of the jobs
+# differ from those of arm64.yml. Actions are pinned by commit SHA, permissions are minimal.
 name: build
 
 on:
   push:
+    branches: ['[0-9]+.[0-9]+.[0-9]+', main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  windows:
+  build-windows-x64:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,15 +73,21 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist/d256Shell/data | Out-Null
           Copy-Item target/release/d256shell.exe dist/d256Shell/d256Shell.exe
-          Copy-Item scripts/run-win-tests.ps1 dist/ -Force
-          (Get-FileHash dist/d256Shell/d256Shell.exe -Algorithm SHA256).Hash | Out-File dist/SHA256.txt
+          Copy-Item LICENSE, NOTICE dist/d256Shell/
+          Copy-Item ui/src/licenses.txt dist/d256Shell/THIRD-PARTY.txt
+          Compress-Archive -Path dist/d256Shell -DestinationPath dist/d256Shell.zip
+          (Get-FileHash dist/d256Shell.zip -Algorithm SHA256).Hash.ToLower() + "  d256Shell.zip" | Out-File -Encoding ascii dist/SHA256SUMS-windows.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: d256 Shell
-          path: dist
+          name: d256Shell-windows-x64
+          path: |
+            dist/d256Shell.zip
+            dist/SHA256SUMS-windows.txt
+            scripts/run-win-tests.ps1
+          if-no-files-found: error
 
-  linux:
+  build-linux-x64:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

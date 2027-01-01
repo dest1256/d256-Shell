@@ -17,6 +17,7 @@ dev=${D256_DEV_CONTAINER:-devcontainer-dev-1}
 dest=/home/dev/.cache/oldssh/$name
 img=d256-oldssh:$name
 export MSYS_NO_PATHCONV=1
+. "$here/docker.sh"
 ctx="$here/../.devcontainer"
 command -v cygpath >/dev/null 2>&1 && ctx="$(cygpath -m "$ctx")" # Git Bash: docker.exe wants a Windows path
 docker build -q -t "$img" --build-arg BASE=$base -f "$ctx/Dockerfile.oldssh" "$ctx" >/dev/null

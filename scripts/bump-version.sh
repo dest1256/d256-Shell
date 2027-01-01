@@ -5,7 +5,7 @@
 #   scripts/bump-version.sh major    1.0.0 -> 2.0.0   incompatible change (see VERSIONING.md)
 #   scripts/bump-version.sh 1.4.2                     an explicit version
 # Updates Cargo.toml (the single source of truth), the Tauri / npm / Windows-manifest copies, the lock files,
-# the package file names in README.md and adds a heading to CHANGELOG.md (fill it in, then commit and tag v<version>).
+# the package file names in README.md and adds a heading to CHANGELOG.md (fill it in; the release: RELEASING.md).
 set -e
 cd "$(dirname "$0")/.."
 cur=$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')
@@ -32,4 +32,4 @@ if ! grep -q "^## $new " CHANGELOG.md 2>/dev/null; then
   d=$(date +%F)
   perl -CSDA -Mutf8 -0pi -e "s~(# Changelog\n)~\$1\n## $new — $d\n- (describe the changes: Added, Changed, Fixed)\n~" CHANGELOG.md
 fi
-echo "Next: describe the changes in CHANGELOG.md, then build (make-dist.sh, build-linux.sh), commit and tag v$new."
+echo "Next: describe the changes in CHANGELOG.md, then check-all.sh, commit and push the branch $new (RELEASING.md)."

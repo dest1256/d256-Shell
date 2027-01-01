@@ -148,8 +148,7 @@ fn run_chain(name: &str, hops: &str, expect_hop_prompts: usize) {
     assert_eq!(info["engine"], "openssh", "{info}");
     // the command line names the generated file (not the user's own hop options) and holds no secret
     let pid = svc.term_pid(&t.id).unwrap();
-    let cmd = String::from_utf8_lossy(&std::fs::read(format!("/proc/{pid}/cmdline")).unwrap())
-        .replace('\0', " ");
+    let cmd = ssh_cmdline(pid);
     let conf_path = cmd
         .split(" -F ")
         .nth(1)

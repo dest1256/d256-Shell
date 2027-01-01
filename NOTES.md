@@ -398,3 +398,10 @@ Author: dest1256.
 - The crosshair (“find the process of a window”).
 - “Restart” of a process: decided against.
 
+## 1.11.2: checks and releases
+- `scripts/dev.sh` (host) keeps the sum of the Dockerfile as a label of the dev image and builds it only when the sum differs. `docker build --cgroup-parent` must not be used to limit the build: it is a part of the cache key of BuildKit, and `docker compose up` then builds everything again. Limits are set on the container.
+- Every clone uses the same compose project (`devcontainer`): a check started in another clone makes the dev container again with that folder; the volumes stay.
+- `node_modules` of `ui/` is a volume and outlives the clone: `scripts/npm.sh` compares the lock file it was installed from.
+- `sshd-silent`: a listening socket with a full queue, so the kernel drops every SYN. An address nobody has is no substitute: some networks answer “unreachable” at once.
+- `/proc/<pid>/cmdline` of a fresh process is that of its parent, or empty, until `exec` is done: `ssh_cmdline` of the test harness waits for it.
+- `scripts/ci/release-lib.sh` holds the conditions of a release for both `release.sh` and `release.yml`.

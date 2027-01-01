@@ -1,6 +1,19 @@
 #!/bin/sh
-# Test-only sshd. MODE: password | kbdint | 2fa. Credentials: see README.md (test data only).
+# Test-only sshd. MODE: password | kbdint | 2fa | silent ... Credentials: see README.md (test data only).
 set -e
+if [ "$MODE" = silent ]; then
+  # A host that gives no answer at all (not "refused", not "unreachable", on any network): nobody takes the connections
+  # of this port and its queue is full, so the kernel drops every further SYN.
+  exec perl -MSocket -e '
+    socket(my $s, PF_INET, SOCK_STREAM, 0) or die $!;
+    setsockopt($s, SOL_SOCKET, SO_REUSEADDR, 1);
+    bind($s, sockaddr_in(22, INADDR_ANY)) or die $!;
+    listen($s, 0) or die $!;
+    socket(my $c, PF_INET, SOCK_STREAM, 0) or die $!;
+    connect($c, sockaddr_in(22, INADDR_LOOPBACK)) or die $!;
+    $SIG{TERM} = sub { exit 0 };
+    sleep 3600 while 1;'
+fi
 # Fresh host keys per container (the package generates keys at image build time, which would make
 # every container identical): sshd-otherkey must differ from sshd-password.
 rm -f /etc/ssh/ssh_host_*

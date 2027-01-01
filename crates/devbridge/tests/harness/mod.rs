@@ -290,6 +290,25 @@ impl Term {
     }
 }
 
+/// The command line of the ssh of a terminal, arguments separated by spaces (Linux). The process exists before it is ssh:
+/// until `exec` is done `/proc/<pid>/cmdline` is that of this test, or empty. So wait until the program is ssh.
+pub fn ssh_cmdline(pid: u32) -> String {
+    let t = Instant::now();
+    loop {
+        let raw = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+        let cmd = String::from_utf8_lossy(&raw).replace('\0', " ");
+        let program = raw.split(|b| *b == 0).next().unwrap_or_default();
+        if program == b"ssh" || program.ends_with(b"/ssh") {
+            return cmd;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "process {pid} did not become ssh, its command line: {cmd:?}"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 pub const READY: &str = "$ ";
 pub const T: Duration = Duration::from_secs(30);
 

@@ -1,8 +1,15 @@
 node_modules/
 dist/
+/dist-dev/
 target/
 /data/
 
 # Готовые сборки загружаются в GitHub Releases, а не коммитятся
 /releases/
 ci-logs/
+
+# made by tauri-build
+/src-tauri/gen/
+
+# limits of this machine: D256_CPUS, D256_MEMORY, D256_JOBS, E2E_WORKERS
+/.devcontainer/.env
