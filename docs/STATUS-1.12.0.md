@@ -40,15 +40,23 @@ Stuck for over an hour: write why, go on.
 ## Done
 - Stages 1-4a: Android project, Kotlin plugin, touch interface, export/import, "This phone", 7 catalogs, CI job
   `build-android`, CHANGELOG, README.
+- Stage 5: find by window, publisher, Store startup tasks (Windows), desktop autostart (Linux), disconnect session
+  (Windows).
 
 ## Checked
-- `check-all.sh` on stages 1-4a: every step green (306 unit tests of the core, 28 e2e); one terminal test failed on an
-  orphaned test server left in the dev container by an interrupted run, and all 61 passed once it was stopped.
-- Emulator, Android 14 (`scripts/android-test.sh 34`): vault, server, terminal, rotation, background, files, tablet
-  layout, upload, download, editor, network loss, Back, "This phone", export/import, replaced window, log.
+- `check-all.sh` on stage 5: green (309 unit tests of the core, 61 terminal tests, 224 e2e and 1 skipped).
+- CI on `4df03f0`: `build` and `arm64` green, Windows clippy and unit tests included.
+- Emulator, Android 14 (`scripts/android-test.sh 34`): vault, server, connect, terminal, rotation, background, files,
+  tablet layout, upload, download, editor, network loss, Back, "This phone", export/import, replaced window, log.
 - Emulator, Android 7: starts and asks for a newer WebView (the image has 52). The interface there is not checked.
-- Not checked: a real phone, fingerprint, "Share" to and from other apps, keys and jump hosts on Android, the
-  release-type APK outside CI, Windows by hand.
+
+## Not checked
+- A real phone or tablet; fingerprint; "Share" to and from other apps; keys and jump hosts on Android; the
+  release-type APK of CI on a device.
+- Windows by hand: find by window, publisher, Store tasks, disconnect session, export/import.
+- The first `check-all.sh` of the night printed only 28 e2e tests as passed and no failure; the next full run printed
+  224. Why the first was short is not known (its log was overwritten). `check-all.sh` does not count the tests it
+  expects: worth adding.
 
 ## Next
-Stage 5 (PC only), then `check-all.sh`, push, CI, report.
+The owner's check; then the release on "выпускай 1.12.0" (release key and APK in `release.yml` first).

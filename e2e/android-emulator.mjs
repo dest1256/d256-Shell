@@ -235,6 +235,9 @@ const steps = {
       await id('wide-term').click();
       await page.locator('[data-testid="explorer-row"]').first().waitFor();
       await inTerminal('after-2');
+      // the keyboard left from the phone layout would cover the screen
+      if (keyboardShown()) sh('input keyevent KEYCODE_BACK');
+      await sleep(1500);
       shot('10-tablet');
       await id('wide-tasks').click();
       await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks').first().innerText()), 30_000);
