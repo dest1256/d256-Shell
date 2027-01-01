@@ -82,3 +82,16 @@ Run by `scripts/check-all.sh`:
 
 The application makes no network requests except SSH to the user's servers and one optional update check: the UI (not the core) asks `https://api.github.com/repos/dest1256/d256-Shell/releases/latest` at start, at most once a day (Settings → Updates switches it off). Nothing about the user is sent, nothing is downloaded or installed; a newer version is only announced with a link to its release page. There is no telemetry and no crash reporting. The CSP allows `connect-src` to `api.github.com` for this reason.
 The frontend is fully embedded (no CDNs or remote fonts), CSP `default-src 'self'`.
+
+## Android (the APK only)
+
+Gradle packages from Google's Maven repository and Maven Central, fixed versions. The project is the template of Tauri
+(Gradle wrapper, Android Gradle plugin 9.5.2, Kotlin 2.2.10, AndroidX, Material, and Jackson, which Tauri's own Android
+library asks for).
+
+| Package | Version | Purpose | Why it is not the template's |
+|---|---|---|---|
+| androidx.biometric:biometric | 1.1.0 | The fingerprint question | Added for the fingerprint unlock |
+| com.fasterxml.jackson (core, databind, annotations, datatype-json-org) | 2.13.5 | JSON between Tauri's Kotlin and Rust | Held back from 2.15.3: from 2.14 on it crashes Android 7 |
+
+`cargo audit` and `npm audit` do not look into these; there is no automatic check of them yet.

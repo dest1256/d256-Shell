@@ -12,6 +12,8 @@
 - Docker не чистить: образы, тома и кэш не удалять, `prune` не запускать. Dev-контейнер пересоздавать можно.
 - Тесты не пропускать и не ослаблять, падения повторами не лечить: выяснить, случайное оно или нет, и исправить причину.
 - Тесты ходят только на тестовые серверы проекта в контейнерах, никогда на настоящие.
+- Android (SDK, NDK, JDK только в образе): `bash scripts/android.sh bash scripts/build-android.sh --debug`, затем на
+  эмуляторе с KVM `bash scripts/android-test.sh 34` (снимки в `e2e/screenshots/android/`). Gradle и Rust сразу не собирать.
 - `make-dist.sh` удаляет `dist/d256Shell` вместе с папкой `data`. Если в ней есть данные, задать другой `DIST`.
 
 ## Код и зависимости
@@ -36,6 +38,7 @@
 - Ветку `rust-ci` не трогать (переписывание на Rust заморожено); папки `rust/` в ветках версий и в `main` быть не должно.
 - На каждый push ветки версии CI запускает `build` и `arm64` (второй ещё и вручную). Задания:
   - `build.yml`: `build-windows-x64`, `build-linux-x64`;
+  - `build.yml` также `build-android`: отладочный APK, артефакт `d256Shell-android`;
   - `arm64.yml`: `arm64-windows`, `arm64-terminal-windows-x64`, `arm64-linux`.
 - Сборка для проверки на Windows x64: артефакт `d256Shell-windows-x64` (в нём `d256Shell.zip`) запуска `build`.
 

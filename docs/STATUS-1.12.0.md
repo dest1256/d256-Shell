@@ -38,13 +38,17 @@ piece, `check-all.sh` at the end of a stage. Android SDK/NDK/JDK only in Docker.
 Stuck for over an hour: write why, go on.
 
 ## Done
-- Stages 1-4a: code written (Android project, Kotlin plugin, touch interface, export/import, "This phone", 7 catalogs).
-- Debug APK (x86_64) builds in the Android image: `bash scripts/android.sh bash scripts/build-android.sh --debug`.
+- Stages 1-4a: Android project, Kotlin plugin, touch interface, export/import, "This phone", 7 catalogs, CI job
+  `build-android`, CHANGELOG, README.
 
 ## Checked
-- `check-fast.sh`: green (306 unit tests of the core).
-- `e2e/tests/mobile.spec.ts` (browser, `?mobile=1`, Android stubbed): 2 passed.
-- Not run yet: anything on an emulator or a phone, `check-all.sh`, the Windows build.
+- `check-all.sh` on stages 1-4a: every step green (306 unit tests of the core, 28 e2e); one terminal test failed on an
+  orphaned test server left in the dev container by an interrupted run, and all 61 passed once it was stopped.
+- Emulator, Android 14 (`scripts/android-test.sh 34`): vault, server, terminal, rotation, background, files, tablet
+  layout, upload, download, editor, network loss, Back, "This phone", export/import, replaced window, log.
+- Emulator, Android 7: starts and asks for a newer WebView (the image has 52). The interface there is not checked.
+- Not checked: a real phone, fingerprint, "Share" to and from other apps, keys and jump hosts on Android, the
+  release-type APK outside CI, Windows by hand.
 
 ## Next
-Emulator tests; CI job for the APK; CHANGELOG, README; `check-all.sh`; stage 5 if time is left.
+Stage 5 (PC only), then `check-all.sh`, push, CI, report.

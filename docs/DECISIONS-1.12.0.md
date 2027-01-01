@@ -30,3 +30,8 @@ Each is the safer choice; change any of them later.
 16. On Android the terminal is drawn by xterm's DOM renderer: with WebGL the letters came out broken on the emulator.
 17. The desktop fonts (Cascadia, Consolas) are not on phones; none is bundled (it would be a new dependency). The
     system monospace is used.
+18. Tauri asks for Jackson 2.15.3, which dies at start on Android 7 (classes of Android 8). The Gradle build forces
+    2.13.5, the last official line made for Android 7. Look at it again when Tauri is updated.
+19. The monitor bar at the bottom of the PC window is not on the Android tablet: the approved demo has none.
+20. Android may replace the app's window (a change of the system's looks, for one): the native plugin always acts on
+    the window of now, not on the one it was made with.
