@@ -8,7 +8,8 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { _android } = require('playwright');
 
-const PKG = 'com.dest1256.d256shell';
+const PKG = 'com.dest1256.d256shell.test';
+const ACTIVITY = `${PKG}/com.dest1256.d256shell.MainActivity`;
 const HOST = process.env.SSH_HOST;
 const MASTER = 'emulator-master-pass'; // of the throw-away vault of the emulator
 
@@ -202,7 +203,7 @@ const steps = {
     if (!services.includes('KeepAliveService') || !/isForeground=true/.test(services)) throw new Error('no foreground service');
     if (!sh('dumpsys notification --noredact').includes(`pkg=${PKG}`)) throw new Error('no notification of the open sessions');
     await sleep(45_000);
-    sh(`am start -n ${PKG}/.MainActivity`);
+    sh(`am start -n ${ACTIVITY}`);
     await attach();
     await inTerminal('behind-8');
     run('echo back-$((5+5))');
@@ -407,7 +408,7 @@ const steps = {
     await page.getByTestId('this-phone').first().waitFor();
     sh('input keyevent KEYCODE_BACK');
     await until('the app in the background', () => !focused().includes(PKG));
-    sh(`am start -n ${PKG}/.MainActivity`);
+    sh(`am start -n ${ACTIVITY}`);
     await attach();
     await id('server-item').click();
     await inTerminal('after-2');

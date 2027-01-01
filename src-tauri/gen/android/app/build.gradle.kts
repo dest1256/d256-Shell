@@ -25,9 +25,22 @@ android {
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
     }
+    // Every build made today is a TEST build: its own package (".test"), its own name, and a key that lies here in the
+    // open with its password, as Android's debug key does. So a newer test build installs over an older one, whoever
+    // built it. It protects nothing, and is not the key of a release: that one is the owner's to make and keep.
+    signingConfigs {
+        create("test") {
+            storeFile = rootProject.file("test-only.keystore")
+            storePassword = "android"
+            keyAlias = "d256test"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         getByName("debug") {
-                        isDebuggable = true
+            manifestPlaceholders["appLabel"] = "d256 Shell Test"
+            signingConfig = signingConfigs.getByName("test")
+            isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
             packaging {
@@ -38,9 +51,10 @@ android {
             }
         }
         getByName("release") {
-            // The APK of CI: not debuggable, signed with the debug key of the machine that built it. A key for
-            // releases is the owner's to make.
-            signingConfig = signingConfigs.getByName("debug")
+            // The APK of CI: not debuggable, still a test build (see signingConfigs above)
+            applicationIdSuffix = ".test"
+            manifestPlaceholders["appLabel"] = "d256 Shell Test"
+            signingConfig = signingConfigs.getByName("test")
             optimization {
                enable = false
             }

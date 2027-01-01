@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 api="${1:-34}"; [ $# -gt 0 ] && shift
 steps=("$@")
 [ ${#steps[@]} -gt 0 ] || steps=(vault server connect terminal rotate background files tablet upload download editor network back phone exchange recreate logcat)
-[ -f dist/android/d256Shell-debug.apk ] || { echo "no dist/android/d256Shell-debug.apk"; exit 1; }
+apk="${APK:-dist/android/d256Shell-debug.apk}" # APK=<path inside the repository>: another build, e.g. the one of CI
+[ -f "$apk" ] || { echo "no $apk"; exit 1; }
 [ -d e2e/node_modules/playwright ] || { echo "e2e/node_modules is missing: run scripts/test-e2e.sh once"; exit 1; }
 sum=$(sha256sum .devcontainer/Dockerfile.android | cut -c1-16)
 image=d256-android-emulator:$sum
@@ -22,7 +23,7 @@ trap 'docker rm -f "$name" >/dev/null 2>&1' EXIT
 docker run -d --init --name "$name" --device /dev/kvm --group-add "$(stat -c %g /dev/kvm)" --memory "${D256_MEMORY:-5g}" \
   --network "$net" -v "$PWD":/workspaces/shellport "$image" sleep infinity >/dev/null
 docker exec "$name" bash scripts/android/emulator.sh "$api"
-docker exec "$name" bash -c 'adb install -r dist/android/d256Shell-debug.apk >/dev/null && timeout 120 adb shell am start -W -n com.dest1256.d256shell/.MainActivity >/dev/null'
+docker exec -e APK="$apk" "$name" bash -c 'adb install -r "$APK" >/dev/null && timeout 120 adb shell am start -W -n com.dest1256.d256shell.test/com.dest1256.d256shell.MainActivity >/dev/null'
 sleep 8
 ip=$(docker exec "$name" getent hosts sshd-password | cut -d' ' -f1)
 docker exec -e SSH_HOST="$ip" "$name" timeout 900 node e2e/android-emulator.mjs "${steps[@]}"

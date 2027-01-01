@@ -120,7 +120,7 @@ A **Networks** page lists every network of the machine with its state, addresses
 
 The same program on a phone or a tablet (Android 7 or newer with Android System WebView 110 or newer; arm64 and x86_64): the same core and interface, arranged for touch. Only the built-in SSH client; no local terminal. Terminal with a row of keys a phone keyboard lacks, files through the system chooser and “Share”, editor, the task manager of a server, jump hosts and keys, export and import of servers with the computer, fingerprint unlock (off by default), and “This phone”: what Android tells about the phone itself and, with “Usage access” turned on, about the apps. Sessions stay connected in the background behind a notification.
 
-The app is not in the releases yet: CI offers an APK signed with a debug key (artifact `d256Shell-android` of the `build` run). To build it yourself: `bash scripts/android.sh bash scripts/build-android.sh`.
+The app is not in the releases yet: CI offers a **test build** (artifact `d256Shell-android` of the `build` run): “d256 Shell Test”, package `com.dest1256.d256shell.test`, signed with a test key that is public in this repository — a newer test build installs over an older one, and so could anyone else’s build signed with that key: install only builds you took from here, and keep nothing in it you cannot lose. To build it yourself: `bash scripts/android.sh bash scripts/build-android.sh`.
 
 ## Security
 

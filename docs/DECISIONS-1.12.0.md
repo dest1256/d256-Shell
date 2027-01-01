@@ -48,3 +48,8 @@ Each is the safer choice; change any of them later.
     Both holes are closed: the gate now counts.
 24. Found on the way: the "SKIPPED" search of the gate could never match (Rust hides the output of a passing test), so
     a test that skipped itself was counted as passed. The counter asks for that output and wants such a test listed.
+25. Test APK (owner's wish): package `com.dest1256.d256shell.test`, name "d256 Shell Test", a permanent key. The key
+    (`src-tauri/gen/android/test-only.keystore`, password `android`) is **committed to the public repository**: the
+    only way for CI to keep one key without adding a secret to GitHub, which is the owner's to do. The price: anyone can
+    sign an APK that installs over the test app. It is never to sign a release. It replaces 7 and the debug key of 15.
+    To make it private later: a repository secret, and the file removed (the old key stays in history, so a new one).

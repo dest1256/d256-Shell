@@ -124,7 +124,7 @@ jobs:
       - name: Android SDK packages
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
-      - name: Build APK (arm64 and x86_64, signed with a debug key of this run)
+      - name: Build test APK (arm64 and x86_64, package .test, the public test key of the repository)
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
           cargo install --locked tauri-cli --version 2.13.1

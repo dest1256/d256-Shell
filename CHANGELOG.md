@@ -18,7 +18,8 @@
   asked for that one action.
 
 **Changed**
-- CI also builds the Android APK (artifact `d256Shell-android`, signed with a debug key).
+- CI also builds a test APK for Android (artifact `d256Shell-android`: “d256 Shell Test”, package
+  `com.dest1256.d256shell.test`, signed with the public test key of the repository).
 
 ## 1.11.2 — 2027-01-01
 Development only: the program is that of 1.11.1.
