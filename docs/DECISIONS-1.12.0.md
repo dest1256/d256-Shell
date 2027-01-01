@@ -7,3 +7,20 @@ Each is the safer choice; change any of them later.
 2. The Android image is separate (`.devcontainer/Dockerfile.android`): the dev image is not built again. JDK 17 of
    Debian, command-line tools 20.0 (checked by SHA-256), platform 36, NDK r28c (16 KB pages by default).
 3. Idea, not built: a root mode and helpers such as Shizuku for "This phone" (processes, stopping apps).
+4. The Android project (`src-tauri/gen/android`) is committed, with the Gradle wrapper of the Tauri template. New
+   Android libraries beyond that template: `androidx.biometric` 1.1.0 (official, pinned).
+5. compileSdk and targetSdk 36 (the template asks for 37): 36 is the current stable platform of the image.
+6. The interface needs Android System WebView 110 or newer (what the shared interface is built for). An older one is
+   told in a system dialog; Android 7 itself works once its WebView is updated.
+7. "Release" APK of CI: not debuggable, signed with the debug key of the building machine. No release key is made.
+8. The phone locks after 5 minutes without actions (the computer default stays). Locking by the button ends the open
+   sessions, as on the computer; the idle lock covers them and keeps them.
+9. Files go through the app's cache, streamed (64 KiB): from the chooser to the cache before an upload, from the cache
+   to the chosen folder after a download. Only `content://` addresses of other apps are taken.
+10. Fingerprint: the key of the vault (not the master password) is stored, encrypted by an Android Keystore key that
+    needs a fingerprint. The key passes through Java strings, which cannot be wiped.
+11. On a tablet the files stand beside the terminal. The two-pane manager "this device ↔ server" of the demo is not
+    built: Android gives no free view of the phone's files without the all-files permission.
+12. No local terminal, no "this computer", no system `ssh`/`sftp` on Android.
+13. A connection that drops is tried again after 5 seconds; running programs on the server are not restored.
+14. The export file is `.d256x`; a password of at least 8 characters; on a duplicate without a choice it is skipped.

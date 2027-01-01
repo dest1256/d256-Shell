@@ -8,7 +8,7 @@ use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
 use tauri::{Manager, State, Wry};
 use zeroize::Zeroizing;
 
-struct Native(PluginHandle<Wry>);
+pub struct Native(PluginHandle<Wry>);
 
 pub fn init() -> TauriPlugin<Wry> {
     Builder::<Wry>::new("d256native")
@@ -34,7 +34,14 @@ const FORWARDED: &[&str] = &[
     "discard",
     "bioAvailable",
     "bioClear",
-    "exit",
+    "bars",
+    "clipboardRead",
+    "clipboardWrite",
+    "bioPasswordTyped",
+    "phoneStats",
+    "phoneApps",
+    "openUsageSettings",
+    "appSettings",
 ];
 
 fn error(code: &'static str, message: impl Into<String>) -> ApiError {

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="webview_old_title">Android System WebView aktualisieren</string>
+    <string name="webview_old_text">d256 Shell benötigt Android System WebView %1$d oder neuer. Dieses Telefon hat %2$s. Bitte im App-Store aktualisieren.</string>
+</resources>

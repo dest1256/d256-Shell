@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="webview_old_title">Обновите Android System WebView</string>
+    <string name="webview_old_text">Для d256 Shell нужен Android System WebView %1$d или новее. На телефоне версия %2$s. Обновите его в магазине приложений.</string>
+</resources>

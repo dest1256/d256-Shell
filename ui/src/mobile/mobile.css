@@ -52,11 +52,12 @@
 
 .m-files .explorer { flex: 1; min-height: 0; }
 .m-files .ex-head { display: none; }
-.is-mobile .vrow { height: 52px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr 1fr; column-gap: 10px; padding: 0 10px; }
-.is-mobile .vrow .c-name { grid-column: 1 / -1; align-self: end; font-size: 15px; }
-.is-mobile .vrow .c-size { grid-column: 2; grid-row: 2; align-self: start; font-size: 12px; text-align: right; }
-.is-mobile .vrow .c-time { grid-column: 1; grid-row: 2; align-self: start; font-size: 12px; padding-left: 23px; }
-.is-mobile .vrow .c-owner, .is-mobile .vrow .c-mode { display: none; }
+/* a file takes two lines (name; time and size): the selectors outweigh the column sets of the narrow desktop panel */
+.is-mobile .explorer.explorer .vrow { height: 52px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr 1fr; column-gap: 10px; padding: 0 10px; }
+.is-mobile .explorer.explorer .vrow .c-name { grid-column: 1 / -1; grid-row: 1; align-self: end; font-size: 15px; }
+.is-mobile .explorer.explorer .vrow .c-size { display: block; grid-column: 2; grid-row: 2; align-self: start; font-size: 12px; text-align: right; }
+.is-mobile .explorer.explorer .vrow .c-time { display: block; grid-column: 1; grid-row: 2; align-self: start; font-size: 12px; padding-left: 23px; }
+.is-mobile .explorer.explorer .vrow .c-owner, .is-mobile .explorer.explorer .vrow .c-mode { display: none; }
 .is-mobile .ex-bar .icon-btn { width: 44px; height: 44px; min-width: 40px; }
 .is-mobile .crumb { min-height: 36px; }
 .is-mobile .ctx-menu { max-height: calc(100dvh - 16px); overflow: auto; }
@@ -118,7 +119,7 @@
   .m-app { grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr); grid-template-areas: 'bar bar' 'list main'; }
   .m-app > .titlebar { display: flex; grid-area: bar; }
   .m-list { grid-area: list; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
-  .m-nav, .m-back, .m-head .m-count { display: none; }
+  .m-nav, .m-back, .m-head .m-count, .m-listhead .m-brand { display: none; }
   .m-wideseg { display: inline-flex; }
   .m-home > .m-listview { display: none; }
   .m-session[data-view='term'], .m-session[data-view='files'] { flex-direction: row; }

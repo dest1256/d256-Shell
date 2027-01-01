@@ -149,8 +149,14 @@ function listView(): HTMLElement {
   );
 }
 
+/** The list beside the session: only where there is room for it (the narrow screen has the list in the middle). */
+function fillSide(): void {
+  if (wideScreen.matches) listPane.replaceChildren(listView());
+  else listPane.replaceChildren();
+}
+
 function renderLists(): void {
-  listPane.replaceChildren(listView());
+  fillSide();
   if (!current) {
     stage.querySelector('.m-home')?.remove();
     stage.append(h('div', { class: 'm-home' }, wideScreen.matches ? empty : listView()));
@@ -382,7 +388,7 @@ function show(s: Session): void {
   });
   setView(s, s.view);
   renderTabs();
-  listPane.replaceChildren(listView());
+  fillSide();
 }
 
 /** The list of servers; the sessions stay open. */
@@ -415,7 +421,7 @@ function closeSession(s: Session): void {
   } else {
     renderTabs();
     renderHead();
-    listPane.replaceChildren(listView());
+    fillSide();
   }
 }
 
@@ -726,6 +732,7 @@ function showUnlock(backupExists: boolean, done: () => Promise<void>): void {
     err.textContent = '';
     try {
       await api.unlock(pw.value);
+      void native('bioPasswordTyped').catch(() => undefined);
       await finish();
     } catch (e) {
       err.textContent = errText(e);
@@ -848,7 +855,10 @@ export async function startMobile(): Promise<void> {
   installSlider();
   installPicker();
   useTouchRows(52);
-  wideScreen.addEventListener('change', () => (current ? setView(current, current.view) : renderLists()));
+  wideScreen.addEventListener('change', () => {
+    renderLists();
+    if (current) setView(current, current.view);
+  });
   setWhoHost({
     tabOfTerm: (term) => {
       const s = sessions.find((x) => x.term.id === term);
@@ -864,6 +874,7 @@ export async function startMobile(): Promise<void> {
       };
     },
   });
+  (window as unknown as { __d256Shared: () => void }).__d256Shared = () => void (opened && !locked && takeShared());
   // leftovers of files that went through the app
   void native('discard', {}).catch(() => undefined);
   try {

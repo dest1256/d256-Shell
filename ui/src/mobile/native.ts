@@ -49,6 +49,14 @@ async function exportFinished(): Promise<void> {
   }
 }
 
+/** The export file is written at once (it is not a transfer): it goes to the chosen folder right away. */
+export async function saveNow(dir: string): Promise<void> {
+  waiting.delete(dir);
+  const r = await native<{ count?: number }>('exportFiles', { dir });
+  if (!r.count) throw new ApiError('export', t('Could not save to the chosen folder.'));
+  toast(t('Saved to the chosen folder (files: {0}).', r.count));
+}
+
 export function installPicker(): void {
   setPicker(async (kind) => {
     if (kind === 'destination') {

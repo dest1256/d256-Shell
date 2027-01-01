@@ -38,7 +38,13 @@ piece, `check-all.sh` at the end of a stage. Android SDK/NDK/JDK only in Docker.
 Stuck for over an hour: write why, go on.
 
 ## Done
+- Stages 1-4a: code written (Android project, Kotlin plugin, touch interface, export/import, "This phone", 7 catalogs).
+- Debug APK (x86_64) builds in the Android image: `bash scripts/android.sh bash scripts/build-android.sh --debug`.
 
 ## Checked
+- `check-fast.sh`: green (306 unit tests of the core).
+- `e2e/tests/mobile.spec.ts` (browser, `?mobile=1`, Android stubbed): 2 passed.
+- Not run yet: anything on an emulator or a phone, `check-all.sh`, the Windows build.
 
 ## Next
+Emulator tests; CI job for the APK; CHANGELOG, README; `check-all.sh`; stage 5 if time is left.

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="webview_old_title">请更新 Android System WebView</string>
+    <string name="webview_old_text">d256 Shell 需要 Android System WebView %1$d 或更高版本。本机版本为 %2$s。请在应用商店中更新。</string>
+</resources>

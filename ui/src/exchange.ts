@@ -31,8 +31,9 @@ export async function exportFlow(): Promise<void> {
         if (!dir) return;
         const r = await api.exportServers(dir, p1.value, ids, keys.checked);
         p1.value = p2.value = '';
+        // on a phone the file is still inside the app
+        if (isMobile) await (await import('./mobile/native')).saveNow(dir);
         close(true);
-        // on a phone the file is still inside the app: the chosen place gets it a moment later
         if (!isMobile) toast(t('Exported servers: {0}. File: {1}', r.count, r.path));
       } catch (e) {
         err.textContent = errText(e);

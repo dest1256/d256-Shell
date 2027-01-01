@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- only files on their way to "Share" can be handed to another app -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+  <cache-path name="share" path="xfer/share/" />
+</paths>

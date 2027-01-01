@@ -555,7 +555,8 @@ pub fn parse_writing(text: &str) -> BTreeMap<u32, String> {
 
 // ------------------------------------------------------------------ this computer (Linux)
 
-#[cfg(target_os = "linux")]
+// Android too: it is not offered there (no "this computer"), but the core has one shape for every system.
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub mod local {
     use super::*;
     use std::fs;

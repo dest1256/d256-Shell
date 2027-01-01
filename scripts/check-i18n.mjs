@@ -11,7 +11,7 @@ const unesc = (s) => s.replace(/\\(.)/g, (m, c) => (c === 'n' ? '\n' : c === 't'
 const ph = (s) => (s.match(/\{\d+\}/g) ?? []).sort().join(',');
 
 const keys = new Set();
-for (const f of readdirSync(src).filter((f) => f.endsWith('.ts'))) {
+for (const f of readdirSync(src, { recursive: true }).map(String).filter((f) => f.endsWith('.ts') && !f.startsWith('locales'))) {
   if (f === 'i18n.ts') continue;
   const text = readFileSync(join(src, f), 'utf8');
   for (const m of text.matchAll(/(?<![A-Za-z0-9_$.])tr?\(\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/g)) keys.add(unesc(m[1] ?? m[2]));
