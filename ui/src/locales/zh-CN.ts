@@ -5,6 +5,7 @@ const catalog: Record<string, string> = {
   "Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).": "适用于 Windows 和 Linux 的便携式 SSH 客户端：终端、SFTP 文件资源管理器和内置编辑器。数据保存在程序旁边的 data 文件夹中（在 Linux 上通过软件包安装时保存在 ~/.local/share/d256shell）。",
   "SSH client for Android: terminal, SFTP file explorer and built-in editor. Data is stored on this phone, in the private storage of the app.": "适用于 Android 的 SSH 客户端：终端、SFTP 文件浏览器和内置编辑器。数据保存在本手机应用的私有存储中。",
   "The language changes when the open sessions are closed.": "关闭打开的会话后，语言将切换。",
+  "The shared file cannot be read: {0}": "无法读取分享的文件：{0}",
   "Version": "版本",
   "Author": "作者",
   "License": "许可证",

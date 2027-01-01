@@ -551,7 +551,10 @@ async function shareFiles(s: Session, paths: string[]): Promise<void> {
 
 /** Files another app sent with "Share": upload them into the folder shown. */
 async function takeShared(): Promise<void> {
-  const r = await native<{ files?: PickedFile[] }>('takeShared').catch(() => ({ files: [] }));
+  const r = await native<{ files?: PickedFile[] }>('takeShared').catch((e) => {
+    toast(t('The shared file cannot be read: {0}', errText(e)));
+    return { files: [] as PickedFile[] };
+  });
   const files = r.files ?? [];
   if (!files.length) return;
   const names = files.map((f) => f.name).join(', ');

@@ -5,6 +5,7 @@ const catalog: Record<string, string> = {
   "Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).": "Client SSH portable pour Windows et Linux : terminal, explorateur de fichiers SFTP et éditeur intégré. Les données sont stockées dans le dossier data à côté du programme (sous Linux, en cas d’installation depuis un paquet, dans ~/.local/share/d256shell).",
   "SSH client for Android: terminal, SFTP file explorer and built-in editor. Data is stored on this phone, in the private storage of the app.": "Client SSH pour Android : terminal, explorateur de fichiers SFTP et éditeur intégré. Les données sont stockées sur ce téléphone, dans l’espace privé de l’application.",
   "The language changes when the open sessions are closed.": "La langue changera à la fermeture des sessions ouvertes.",
+  "The shared file cannot be read: {0}": "Impossible de lire le fichier partagé : {0}",
   "Version": "Version",
   "Author": "Auteur",
   "License": "Licence",

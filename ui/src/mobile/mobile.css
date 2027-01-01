@@ -150,4 +150,4 @@
 /* the task manager's own tab strip and side captions on a narrow screen: scrolled and wrapped, never cut */
 .is-mobile .tk-tabs { overflow-x: auto; }
 .is-mobile .tk-tabs button { flex: none; white-space: nowrap; }
-.is-mobile .tm-sub { white-space: normal; }
+.is-mobile .tm-sub, .is-mobile .tm-tk { white-space: normal; }

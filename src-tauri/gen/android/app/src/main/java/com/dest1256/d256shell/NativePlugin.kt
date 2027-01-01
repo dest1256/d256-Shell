@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -230,7 +231,10 @@ class NativePlugin(private val first: Activity) : Plugin(first) {
       val clip = ClipData.newRawUri("", list[0])
       for (uri in list.drop(1)) clip.addItem(ClipData.Item(uri))
       send.clipData = clip
-      activity.startActivity(Intent.createChooser(send, null))
+      // not back into this app: its own files are refused on the way in (see FileExchange.copyIn)
+      val chooser = Intent.createChooser(send, null)
+        .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(activity, MainActivity::class.java)))
+      activity.startActivity(chooser)
     }
     invoke.resolve(JSObject())
   }
