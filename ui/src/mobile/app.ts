@@ -24,7 +24,7 @@ import { errText, pref, pwField } from '../util';
 import { installPicker, native, PickedFile, dropWhenUploaded } from './native';
 import { push } from './nav';
 import { phonePage } from './phone';
-import { gestures, keyRow } from './terminal-touch';
+import { gestures, keyRow, ALL_KEYS, Key, keyLabel, keyOrder, setKeyOrder } from './terminal-touch';
 import { installSlider, page, sheet } from './widgets';
 
 type View = 'term' | 'files' | 'tasks';
@@ -134,7 +134,7 @@ function listView(): HTMLElement {
     h(
       'div',
       { class: 'm-head m-listhead' },
-      h('span', { class: 'm-brand' }, icon('terminal', 18), ' d256 Shell'),
+      h('div', { class: 'm-brandbox' }, h('span', { class: 'm-brand' }, icon('terminal', 18), ' d256 Shell'), h('div', { class: 'sub', 'data-testid': 'open-count' }, t('Open sessions: {0}', sessions.length))),
       h('span', { class: 'grow' }),
       sessions.length ? countButton() : null,
       h('button', { type: 'button', class: 'm-ib', 'aria-label': t('Settings'), 'data-testid': 'settings', onclick: () => settingsPage() }, icon('settings', 20)),
@@ -627,6 +627,40 @@ function row(title: string, sub: string, value: string, testid: string, run: () 
   return h('button', { type: 'button', class: 'm-setting', 'data-testid': testid, onclick: run }, h('span', { class: 'grow left' }, h('span', { class: 'srv-name' }, title), h('span', { class: 'sub' }, sub)), h('span', { class: 'm-value' }, value));
 }
 
+/** The size of the terminal font without the settings dialog (two fingers on the terminal change it too). */
+function fontRow(done: () => void): HTMLElement {
+  const size = getSettings().font_size;
+  const step = (by: number, label: string, testid: string) =>
+    h('button', { type: 'button', class: 'm-step', 'data-testid': testid, onclick: () => void updateSettings({ font_size: Math.max(10, Math.min(24, size + by)) }).then(done) }, label);
+  return h('div', { class: 'm-setting' }, h('span', { class: 'grow left' }, h('span', { class: 'srv-name' }, t('Terminal font size')), h('span', { class: 'sub' }, t('Also with two fingers on the terminal'))), step(-1, 'A−', 'font-smaller'), h('b', { 'data-testid': 'font-size' }, String(size)), step(1, 'A+', 'font-larger'));
+}
+
+async function keysDialog(): Promise<void> {
+  const on = new Set(keyOrder());
+  // the shown ones first, in their order
+  const list: Key[] = [...keyOrder(), ...ALL_KEYS.filter((k) => !on.has(k))];
+  const rows = h('div', { class: 'm-keylist' });
+  const draw = () =>
+    rows.replaceChildren(
+      ...list.map((k, i) => {
+        const box = h('input', { type: 'checkbox', checked: on.has(k), onchange: () => (box.checked ? on.add(k) : on.delete(k)) }) as HTMLInputElement;
+        const up = h('button', { type: 'button', 'aria-label': t('Move up'), 'data-testid': `keyup-${k}`, disabled: i === 0, onclick: () => (([list[i - 1], list[i]] = [list[i], list[i - 1]]), draw()) }, icon('up', 16));
+        return h('div', { class: 'm-keyitem', 'data-testid': 'keyitem' }, h('label', { class: 'check grow' }, box, ' ' + keyLabel(k)), up);
+      }),
+    );
+  draw();
+  const save = await modal<boolean>((close) =>
+    h(
+      'div',
+      { role: 'dialog', 'data-testid': 'keys-dialog' },
+      h('h3', {}, t('Key row')),
+      rows,
+      h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false) }, t('Cancel')), h('button', { type: 'button', class: 'primary', 'data-testid': 'keys-save', onclick: () => close(true) }, t('Save'))),
+    ),
+  );
+  if (save) setKeyOrder(list.filter((k) => on.has(k)));
+}
+
 function settingsPage(): void {
   const view = page(t('Settings'), 'settings-page');
   let bio: { available?: boolean; enrolled?: boolean } = {};
@@ -640,6 +674,8 @@ function settingsPage(): void {
     };
     view.body.replaceChildren(
       row(t('Appearance and terminal'), t('Theme, colour scheme, language, font, paste warnings'), '›', 'set-all', () => void settingsDialog().then(draw)),
+      fontRow(draw),
+      row(t('Key row'), t('Which buttons and in what order'), t('Buttons: {0}', keyOrder().length), 'set-keys', () => void keysDialog().then(draw)),
       row(t('Fingerprint unlock'), bio.available ? t('Opens the vault without the master password. After a restart of the phone the password is needed.') : t('This phone has no fingerprint set up.'), on(!!bio.enrolled), 'set-bio', () => void toggleBio()),
       row(t('Lock after'), t('Without actions in the app'), lockName, 'set-lock', () =>
         sheet(

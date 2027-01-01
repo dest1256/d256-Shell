@@ -1,12 +1,32 @@
 // The terminal on a touch screen: the row of keys a phone keyboard does not have, and the gestures (scroll with a
 // finger, long press to select, two fingers for the font size).
 import { h, toast } from '../dom';
+import { pref } from '../util';
 import { t } from '../i18n';
 import { getSettings, updateSettings } from '../settings';
 import { copyText, TerminalView } from '../terminal';
 import { native } from './native';
 
 const KEYS = ['Ctrl', 'Alt', 'Esc', 'Tab', '↑', 'paste', '|', '/', '~', '←', '↓', '→'] as const;
+export type Key = (typeof KEYS)[number];
+export const ALL_KEYS: readonly Key[] = KEYS;
+const KEYS_PREF = 'm-keys';
+/** The buttons of the row, in their order (the settings change them; all of them until then). */
+export function keyOrder(): Key[] {
+  try {
+    const saved = JSON.parse(pref.get(KEYS_PREF) ?? 'null') as unknown;
+    if (Array.isArray(saved)) return saved.filter((k): k is Key => (KEYS as readonly string[]).includes(k as string));
+  } catch {
+    /* not ours: all of them */
+  }
+  return [...KEYS];
+}
+export const keyLabel = (k: Key): string => (k === 'paste' ? t('Paste') : k);
+export function setKeyOrder(keys: Key[]): void {
+  pref.set(KEYS_PREF, JSON.stringify(keys));
+  window.dispatchEvent(new Event('d256-keys'));
+}
+
 const ARROWS: Record<string, string> = { '↑': 'A', '↓': 'B', '→': 'C', '←': 'D' };
 
 export async function clipboardText(): Promise<string> {
@@ -62,13 +82,16 @@ export function keyRow(view: () => TerminalView | null): HTMLElement {
     } else term.input(k);
   };
   for (const k of KEYS) {
-    const b = h('button', { type: 'button', 'data-testid': `key-${k}`, class: k === 'paste' ? 'm-word' : '' }, k === 'paste' ? t('Paste') : k);
+    const b = h('button', { type: 'button', 'data-testid': `key-${k}`, class: k === 'paste' ? 'm-word' : '' }, keyLabel(k));
     // the terminal keeps the focus: the phone keyboard stays
     b.addEventListener('pointerdown', (e) => e.preventDefault());
     b.addEventListener('click', () => void press(k));
     buttons.set(k, b);
-    row.append(b);
   }
+  const lay = () => row.replaceChildren(...keyOrder().map((k) => buttons.get(k)!));
+  lay();
+  // a row of a closed session is not in the page any more and takes no harm from being laid again
+  window.addEventListener('d256-keys', lay);
   // the keyboard's own letters too
   row.addEventListener('d256-attach', () => {
     const v = view();

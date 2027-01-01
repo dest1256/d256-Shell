@@ -79,6 +79,8 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
       err.textContent = '';
       try {
         keyText.value = await api.keyRead(p);
+        // the phone gave a copy of the key file: it does not stay in the app
+        if (isMobile) await (await import('./mobile/native')).native('discard', { paths: [p] });
         keyPath.value = '';
         useKey.checked = true;
         syncKey();

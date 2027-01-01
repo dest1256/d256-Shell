@@ -55,8 +55,8 @@
 .m-files .explorer { flex: 1; min-height: 0; }
 .m-files .ex-head { display: none; }
 /* a file takes two lines (name; time and size): the selectors outweigh the column sets of the narrow desktop panel */
-.is-mobile .explorer.explorer .vrow { height: 52px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr 1fr; column-gap: 10px; padding: 0 10px; }
-.is-mobile .explorer.explorer .vrow .c-name { grid-column: 1 / -1; grid-row: 1; align-self: end; font-size: 15px; }
+.is-mobile .explorer.explorer .vrow { height: 52px; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 1fr 1fr; column-gap: 10px; padding: 0 10px; }
+.is-mobile .explorer.explorer .vrow .c-name { grid-column: 1 / 3; grid-row: 1; align-self: end; font-size: 15px; }
 .is-mobile .explorer.explorer .vrow .c-size { display: block; grid-column: 2; grid-row: 2; align-self: start; font-size: 12px; text-align: right; }
 .is-mobile .explorer.explorer .vrow .c-time { display: block; grid-column: 1; grid-row: 2; align-self: start; font-size: 12px; padding-left: 23px; }
 .is-mobile .explorer.explorer .vrow .c-owner, .is-mobile .explorer.explorer .vrow .c-mode { display: none; }
@@ -95,6 +95,7 @@
 .m-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; padding: 0 8px; }
 .m-tiles .mt { min-width: 0; }
 .m-tiles canvas.mt-chart { width: 100%; height: 72px; display: block; }
+.m-tiles .mt > :last-child { white-space: normal; overflow: visible; text-overflow: clip; }
 
 /* the shared dialogs, on a narrow screen */
 @media (max-width: 599px) {
@@ -151,3 +152,15 @@
 .is-mobile .tk-tabs { overflow-x: auto; }
 .is-mobile .tk-tabs button { flex: none; white-space: nowrap; }
 .is-mobile .tm-sub, .is-mobile .tm-tk { white-space: normal; }
+
+.is-mobile .explorer.explorer .vrow button.m-rowmore { grid-column: 3; grid-row: 1 / 3; align-self: center; width: 40px; min-height: 44px; padding: 0; background: transparent; border: 0; color: var(--muted); }
+.is-mobile .m-brandbox { display: flex; flex-direction: column; min-width: 0; }
+.is-mobile .m-brandbox .sub { font-size: 12px; color: var(--muted); }
+.is-mobile .m-brandbox .m-brand, .is-mobile .m-brandbox .sub { margin: 0; padding: 0 8px; }
+.is-mobile .m-setting button.m-step { flex: none; min-width: 48px; }
+.is-mobile .m-keylist { max-height: 55vh; overflow: auto; }
+.is-mobile .m-keyitem { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+/* a settings line that is not one button itself (the font size has two of its own) */
+.is-mobile div.m-setting { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--line); min-height: 60px; padding: 8px 14px; flex: none; }
+.is-mobile div.m-setting .grow { display: flex; flex-direction: column; }
+.is-mobile div.m-setting .sub { font-size: 12px; color: var(--muted); }

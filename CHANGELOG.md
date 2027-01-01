@@ -18,6 +18,8 @@
   asked for that one action.
 
 **Fixed**
+- Android: the export of the settings is saved to the chosen folder (it was written to a temporary copy and lost);
+  the copy of a key file made for "Load into the vault" is removed right after reading.
 - Deleting a folder that holds a name that is not UTF-8 says why it cannot, instead of "No such file".
 - Import of servers: a wrong password or a broken file is told in words about the file.
 - Android: changing the language with sessions open keeps them and applies the language when they are closed.

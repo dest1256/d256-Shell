@@ -58,3 +58,15 @@ Each is the safer choice; change any of them later.
 27. Settings with nothing behind them on a phone (tabs, restoring, updates, mouse, system ssh and its engines, SFTP
     manager panels, drag-out, compression before upload, the monitor bar) are not offered on Android, in the dialog,
     in its search and in the settings of a folder or server. Their values stay as they are.
+28. Where Android differs from `mockups/android.html`, on purpose. The demo was a sketch; the order of the same night
+    was "as the PC program", so what is shared code stays as on the PC: no separate command line under the terminal (the
+    real terminal takes the typing), no search button in the files head, the PC's breadcrumbs instead of path chips, the
+    PC's toolbar instead of the bottom "Upload / Folder" bar, the PC's task manager and server form (no "Login",
+    "Folder", "Via host" lists in it), the PC's name "Search sessions". The server list also has "This phone" and the
+    menu of each server.
+29. What the demo has and the app lacked was added: the count of open sessions above the list, a "⋮" on every file row,
+    the terminal font size (A−/A+) and the editor of the key row in Settings.
+30. Changing the language on Android with sessions open: the page is reloaded only when they are closed, because a
+    reload would leave their shells running on the server. The PC program behaves as before.
+31. A crash of the WebView's renderer closes the app (the window belongs to Tauri's library, which does not handle
+    it). Seen once, when the renderer was examined with `dumpsys meminfo` during a 1 GB transfer.

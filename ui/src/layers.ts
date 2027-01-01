@@ -261,11 +261,13 @@ function placeText(l: { kind: string; name?: string; id?: string }): string {
 
 /** Write the settings to a file in a folder the user picks. */
 export async function exportSettings(): Promise<void> {
-  const [dir] = await native.pick('folder');
+  // on a phone a picked folder is only a copy: write into the app and hand the file over, as for the export of servers
+  const [dir] = await native.pick(isMobile ? 'destination' : 'folder');
   if (!dir) return;
   try {
     const r = await api.settingsExport(dir);
-    toast(t('Settings saved: {0}', r.path ?? ''));
+    if (isMobile) await (await import('./mobile/native')).saveNow(dir);
+    else toast(t('Settings saved: {0}', r.path ?? ''));
   } catch (e) {
     toast(errText(e));
   }

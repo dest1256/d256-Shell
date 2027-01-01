@@ -8,6 +8,7 @@ import { clear, confirmDialog, h, modal, promptDialog, toast } from './dom';
 import { mayBeBusy, openWhoUses, toastBusy } from './holders';
 import { icon } from './icons';
 import { errText, pref } from './util';
+import { isMobile } from './platform';
 import { t, tm, locale, decimal } from './i18n';
 
 let ROW = 26;
@@ -465,6 +466,17 @@ export class Explorer {
       h('div', { class: 'c-time' }, formatTime(e.mtime)),
       h('div', { class: 'c-mode' }, modeString(e.mode, e.kind)),
     );
+    // on a phone the menu of a file also has a button of its own (a long press opens it too)
+    if (isMobile && e.name !== UP) {
+      const more = h('button', { type: 'button', class: 'm-rowmore', 'aria-label': t('Actions'), 'data-testid': 'row-more' }, icon('more', 18));
+      more.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+      more.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const r = more.getBoundingClientRect();
+        el.dispatchEvent(new MouseEvent('contextmenu', { clientX: r.left, clientY: r.bottom }));
+      });
+      el.append(more);
+    }
     el.style.top = `${i * ROW}px`;
     return el;
   }
