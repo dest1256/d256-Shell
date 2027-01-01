@@ -21,7 +21,7 @@ import { TerminalView } from '../terminal';
 import { applyTheme, effectiveTheme } from '../themes';
 import { Titlebar } from '../titlebar';
 import { errText, pref, pwField } from '../util';
-import { installPicker, native, PickedFile } from './native';
+import { installPicker, native, PickedFile, dropWhenUploaded } from './native';
 import { push } from './nav';
 import { phonePage } from './phone';
 import { gestures, keyRow } from './terminal-touch';
@@ -573,10 +573,8 @@ async function takeShared(): Promise<void> {
       run: () => {
         show(s);
         setView(s, 'files');
-        void s.explorer.upload(
-          files.map((f) => f.path),
-          s.explorer.currentPath || s.info.home || '/',
-        );
+        const paths = files.map((f) => f.path);
+        void dropWhenUploaded(paths).then(() => s.explorer.upload(paths, s.explorer.currentPath || s.info.home || '/'));
       },
     })),
   );

@@ -30,8 +30,29 @@ export async function native<T = Record<string, never>>(method: string, args: Re
 const waiting = new Set<string>();
 let timer = 0;
 
-async function exportFinished(): Promise<void> {
+/** Copies of the phone's files made for an upload: removed once the uploads queued after them have all succeeded (a
+ * failed one may be retried from the copy). What is left is removed at the next start. */
+let sent: { paths: string[]; before: Set<string> }[] = [];
+
+export async function dropWhenUploaded(paths: string[]): Promise<void> {
+  if (!paths.length) return;
+  const before = new Set((await transfers.list().catch(() => [])).map((j) => j.id));
+  sent.push({ paths, before });
+  watch();
+}
+
+function watch(): void {
+  timer ||= window.setInterval(() => void afterTransfers(), 1000);
+}
+
+async function afterTransfers(): Promise<void> {
   const list = await transfers.list().catch(() => []);
+  sent = sent.filter(({ paths, before }) => {
+    const mine = list.filter((j) => j.kind === 'upload' && !before.has(j.id));
+    if (!mine.length || mine.some((j) => j.state !== 'done')) return true;
+    void native('discard', { paths }).catch(() => undefined);
+    return false;
+  });
   for (const dir of [...waiting]) {
     const jobs = list.filter((j) => j.kind === 'download' && j.dest === dir);
     if (!jobs.length || jobs.some((j) => j.state === 'queued' || j.state === 'running')) continue;
@@ -43,7 +64,7 @@ async function exportFinished(): Promise<void> {
       toast(t('Could not save to the chosen folder.'), String(e));
     }
   }
-  if (!waiting.size) {
+  if (!waiting.size && !sent.length) {
     clearInterval(timer);
     timer = 0;
   }
@@ -64,14 +85,17 @@ export function installPicker(): void {
       if (!r.dir) return [];
       waiting.add(r.dir);
       // the transfer is queued right after this answer
-      timer ||= window.setInterval(() => void exportFinished(), 1000);
+      watch();
       return [r.dir];
     }
     if (kind === 'folder') {
       const r = await native<{ dir?: string }>('pickFolder', { purpose: 'upload' });
+      if (r.dir) await dropWhenUploaded([r.dir]);
       return r.dir ? [r.dir] : [];
     }
     const r = await native<{ files?: PickedFile[] }>('pickFiles');
-    return (r.files ?? []).map((f) => f.path);
+    const paths = (r.files ?? []).map((f) => f.path);
+    await dropWhenUploaded(paths);
+    return paths;
   });
 }
