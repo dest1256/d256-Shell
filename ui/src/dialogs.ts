@@ -1,13 +1,13 @@
 import { exportFlow, importFlow } from './exchange';
 import { icon } from './icons';
-import { isMobile } from './platform';
+import { isMobile, reloadForLanguage } from './platform';
 import { api, ServerView, Settings, SshInfo } from './api';
 import { connectFlow } from './connect';
 import { clear, h, modal, toast } from './dom';
 import { SCHEMES } from './schemes';
 import { APP_THEMES, applyTheme, themeName } from './themes';
 import { getSettings, updateSettings } from './settings';
-import { aboutDialog } from './about';
+import { aboutDialog, aboutText } from './about';
 import { native } from './native';
 import { pwField, errText } from './util';
 import { applyLanguage, LANGUAGES, t, tm } from './i18n';
@@ -481,7 +481,7 @@ export async function settingsDialog(): Promise<void> {
             const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(cs[k])));
             if (Object.keys(changed).length) await updateSettings(changed as Partial<Settings>);
             close(true);
-            if (applyLanguage(lang.value)) location.reload();
+            if (applyLanguage(lang.value)) reloadForLanguage();
           } catch (x) {
             err.textContent = String(x instanceof Error ? x.message : x);
           }
@@ -497,19 +497,21 @@ export async function settingsDialog(): Promise<void> {
       tabs.panel(
         'general',
         field(t('Language'), lang),
-        h('h4', {}, t('Tabs and start')),
-        h('div', { class: 'row' }, field(t('Tabs'), tabsPos), field(t('Open at start'), startup)),
-        h('h4', {}, t('At start')),
-        h('label', { class: 'check' }, startClean, ' ' + t('Start with a clean slate')),
-        h('label', { class: 'check' }, startRemember, ' ' + t('Remember the tabs, like a browser')),
-        h('p', { class: 'muted small' }, t('Remembered: SSH sessions and SFTP managers (the folder and the open files), notes and scripts. A server is connected to when you open its tab, not all at once. Local terminals are never started by themselves.')),
-        h('label', { class: 'check' }, startScripts, ' ' + t('Start again the scripts that were running')),
-        h('p', { class: 'muted small' }, t('The scripts (.bat, .ps1, .sh …) that were running when the program was closed are started again at the next start, in the order of their tabs. A script that had finished is not started. Only your own scripts are run, never anything else.')),
-        h('label', { class: 'check' }, askRestart, ' ' + t('Ask before restarting a running tab')),
-        h('h4', {}, t('Updates')),
-        h('label', { class: 'check' }, updOn, ' ' + t('Check for updates at start')),
-        h('p', { class: 'muted small' }, t('One request to GitHub (api.github.com) when the program starts; nothing about you is sent. Updates are never installed by themselves.')),
-        h('div', { class: 'row' }, updBtn, updMsg),
+        ...(isMobile ? [] : [
+          h('h4', {}, t('Tabs and start')),
+          h('div', { class: 'row' }, field(t('Tabs'), tabsPos), field(t('Open at start'), startup)),
+          h('h4', {}, t('At start')),
+          h('label', { class: 'check' }, startClean, ' ' + t('Start with a clean slate')),
+          h('label', { class: 'check' }, startRemember, ' ' + t('Remember the tabs, like a browser')),
+          h('p', { class: 'muted small' }, t('Remembered: SSH sessions and SFTP managers (the folder and the open files), notes and scripts. A server is connected to when you open its tab, not all at once. Local terminals are never started by themselves.')),
+          h('label', { class: 'check' }, startScripts, ' ' + t('Start again the scripts that were running')),
+          h('p', { class: 'muted small' }, t('The scripts (.bat, .ps1, .sh …) that were running when the program was closed are started again at the next start, in the order of their tabs. A script that had finished is not started. Only your own scripts are run, never anything else.')),
+          h('label', { class: 'check' }, askRestart, ' ' + t('Ask before restarting a running tab')),
+          h('h4', {}, t('Updates')),
+          h('label', { class: 'check' }, updOn, ' ' + t('Check for updates at start')),
+          h('p', { class: 'muted small' }, t('One request to GitHub (api.github.com) when the program starts; nothing about you is sent. Updates are never installed by themselves.')),
+          h('div', { class: 'row' }, updBtn, updMsg),
+        ]),
         h('h4', {}, t('Export and import')),
         h('p', { class: 'muted small' }, t('The file holds the settings of the program and of folders and servers. Passwords and keys are never in it.')),
         h('div', { class: 'row' }, h('button', { type: 'button', class: 'btn', 'data-testid': 'settings-export', onclick: () => void exportSettings() }, t('Export…')), h('button', { type: 'button', class: 'btn', 'data-testid': 'settings-import', onclick: async () => ((await importSettings()) && ((reopen = true), closeDlg(false))) }, t('Import…'))),
@@ -530,48 +532,48 @@ export async function settingsDialog(): Promise<void> {
         field(t('Cursor'), cursor),
         h('div', { class: 'row' }, field(t('Font size'), size), field(t('Scrollback lines'), scroll)),
         field(t('Font'), family),
-        field(t('Right mouse button'), rclick),
-        field(t('Wheel in full-screen programs'), wheel),
-        field(t('Duplicate terminal (Ctrl+Shift+D)'), cloneMode),
+        ...(isMobile ? [] : [field(t('Right mouse button'), rclick), field(t('Wheel in full-screen programs'), wheel), field(t('Duplicate terminal (Ctrl+Shift+D)'), cloneMode)]),
       ),
       tabs.panel(
         'files',
-        h('h4', {}, t('SFTP manager')),
-        h('label', { class: 'check' }, sftpLog, ' ' + t('Show the status log')),
-        h('label', { class: 'check' }, sftpTrees, ' ' + t('Show the folder trees')),
-        h('label', { class: 'check' }, sftpKeys, ' ' + t('Show the function key bar (F2 … F9)')),
+        ...(isMobile ? [] : [
+          h('h4', {}, t('SFTP manager')),
+          h('label', { class: 'check' }, sftpLog, ' ' + t('Show the status log')),
+          h('label', { class: 'check' }, sftpTrees, ' ' + t('Show the folder trees')),
+          h('label', { class: 'check' }, sftpKeys, ' ' + t('Show the function key bar (F2 … F9)')),
+        ]),
         h('h4', {}, t('Transfers and editor')),
-        h('div', { class: 'row' }, field(t('Parallel transfers'), parallel), field(t('Drag-out limit, MB'), dragLimit)),
+        h('div', { class: 'row' }, field(t('Parallel transfers'), parallel), isMobile ? null : field(t('Drag-out limit, MB'), dragLimit)),
         field(t('File size limit in the editor, MB'), editLimit),
         h('label', { class: 'check' }, keepMtime, ' ' + t('Keep the modification time of files on transfer')),
-        h('label', { class: 'check' }, compress, ' ' + t('Offer to compress folders and many files into one tar.gz before sending')),
+        isMobile ? null : h('label', { class: 'check' }, compress, ' ' + t('Offer to compress folders and many files into one tar.gz before sending')),
       ),
       tabs.panel(
         'monitor',
-        h('label', { class: 'check' }, monOn, ' ' + t('Show server load under the terminal (reads /proc over SFTP, no commands are run)')),
+        isMobile ? null : h('label', { class: 'check' }, monOn, ' ' + t('Show server load under the terminal (reads /proc over SFTP, no commands are run)')),
         field(t('Refresh interval, ms (from 100)'), monInterval),
         winBox,
       ),
       tabs.panel(
         'security',
-        h('h4', {}, t('Terminal engine')),
-        field(t('Terminal engine'), engine),
-        h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
-        field(t('Files engine'), sftpEngine),
-        field(t('Task Manager engine'), monEngine),
-        h('p', { class: 'muted small' }, info.login_sharing === false
-          ? t('Files and Task Manager: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for Task Manager, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')
-          : t('Files and Task Manager: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for Task Manager, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
-        ...(info.login_sharing === false ? [] : [
-          h('label', { class: 'check' }, muxOn, ' ' + t('One login for the system ssh of a session')),
-          h('p', { class: 'muted small' }, t('Linux and macOS: the files and Task Manager of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
+        ...(isMobile ? [] : [
+          h('h4', {}, t('Terminal engine')),
+          field(t('Terminal engine'), engine),
+          h('p', { class: 'muted small' }, t('Automatic: the system OpenSSH when it is found, otherwise the built-in client. The built-in terminal finds its shell on the server by a variable (LC_D256_TERM) that the server must accept; without it the copy of a terminal shows the output only. A folder or a server can choose its own engine in its Settings tab.')),
+          field(t('Files engine'), sftpEngine),
+          field(t('Task Manager engine'), monEngine),
+          h('p', { class: 'muted small' }, info.login_sharing === false
+            ? t('Files and Task Manager: Automatic is the built-in client. System OpenSSH starts its own ssh process for the files, and one long-lived process for Task Manager, which never asks questions (use the built-in client for hosts that ask for a code). It needs OpenSSH 8.4 or newer.')
+            : t('Files and Task Manager: Automatic is the system OpenSSH 8.4 or newer when it is found (the ssh of Git for Windows is never taken by itself), otherwise the built-in client; a server that asked for a code before gets the built-in client. OpenSSH starts its own ssh process for the files and one long-lived process for Task Manager, which never asks questions. The tab badge tells the reason when Automatic took the built-in client.')),
+          ...(info.login_sharing === false ? [] : [
+            h('label', { class: 'check' }, muxOn, ' ' + t('One login for the system ssh of a session')),
+            h('p', { class: 'muted small' }, t('Linux and macOS: the files and Task Manager of a session share one login of the system ssh (ControlMaster), so a password or a code is asked once. The terminal always logs in by itself.')),
+          ]),
         ]),
         field(t('Additional OpenSSH arguments (for all servers)'), sshArgs),
         sshArgsErr,
         h('p', { class: 'muted small' }, t('Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).')),
-        h('h4', {}, t('System ssh')),
-        h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine),
-        field(t('Path to ssh (ssh.exe on Windows)'), sshPath),
+        ...(isMobile ? [] : [h('h4', {}, t('System ssh')), h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine), field(t('Path to ssh (ssh.exe on Windows)'), sshPath)]),
         field(t('Fill in the password automatically'), mode),
         h('h4', {}, t('Vault')),
         field(t('Auto-lock, minutes (0 = off)'), autoLock),
@@ -584,7 +586,7 @@ export async function settingsDialog(): Promise<void> {
               h('button', { type: 'button', 'data-testid': 'set-import', onclick: () => void importFlow().then((ok) => ok && window.dispatchEvent(new Event('d256-servers'))) }, icon('download', 14), t('Import servers')),
             ),
       ),
-      tabs.panel('about', h('p', {}, t('Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).')), h('button', { type: 'button', onclick: () => void aboutDialog(), 'data-testid': 'open-about' }, t('About'))),
+      tabs.panel('about', h('p', {}, aboutText()), h('button', { type: 'button', onclick: () => void aboutDialog(), 'data-testid': 'open-about' }, t('About'))),
       ),
       err,
       h('div', { class: 'row end' }, h('button', { type: 'button', onclick: () => close(false), 'data-testid': 'settings-cancel' }, t('Cancel')), h('button', { type: 'submit', class: 'primary', 'data-testid': 'settings-save' }, t('Save'))),

@@ -17,6 +17,10 @@
 - Users: "Disconnect session" with a confirmation (Windows); another person's session needs administrator rights,
   asked for that one action.
 
+**Fixed**
+- Deleting a folder that holds a name that is not UTF-8 says why it cannot, instead of "No such file".
+- Android: changing the language with sessions open keeps them and applies the language when they are closed.
+
 **Changed**
 - CI also builds a test APK for Android (artifact `d256Shell-android`: “d256 Shell Test”, package
   `com.dest1256.d256shell.test`, signed with the public test key of the repository).

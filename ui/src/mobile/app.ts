@@ -13,6 +13,7 @@ import { setWhoHost } from '../holders';
 import { applyLanguage, t } from '../i18n';
 import { iconFor, iconKey } from '../iconkit';
 import { icon } from '../icons';
+import { setLanguageReload } from '../platform';
 import { monitors } from '../monitor';
 import { MonitorPane } from '../monpane';
 import { getSettings, loadSettings, onSettings, updateSettings } from '../settings';
@@ -65,6 +66,8 @@ const closed = new Set<string>();
 let counter = 0;
 let forgetSessionLayer: (() => void) | null = null;
 
+/** A new language waits for the open sessions to be closed (see `setLanguageReload`). */
+let languagePending = false;
 const keepInBackground = () => pref.get('m-background') !== '0';
 
 // ---------------------------------------------------------------- the server list
@@ -413,7 +416,8 @@ function closeSession(s: Session): void {
   s.unregister?.();
   s.term.dispose();
   s.el.remove();
-  void api.disconnect(s.info.session_id).catch(() => undefined);
+  const gone = api.disconnect(s.info.session_id).catch(() => undefined);
+  if (languagePending && !sessions.length) void gone.finally(() => location.reload());
   keepAlive();
   if (current === s) {
     if (sessions.length) show(sessions[Math.max(0, i - 1)]);
@@ -852,6 +856,11 @@ export async function startMobile(): Promise<void> {
   onNotices((list) => list.forEach((n) => toast(t(n.msg, ...n.args))));
   matchMedia('(prefers-color-scheme: light)').addEventListener('change', theme);
   if (applyLanguage(getSettings().language)) return location.reload();
+  setLanguageReload(() => {
+    if (!sessions.length) return location.reload();
+    languagePending = true;
+    toast(t('The language changes when the open sessions are closed.'));
+  });
   installSlider();
   installPicker();
   useTouchRows(52);

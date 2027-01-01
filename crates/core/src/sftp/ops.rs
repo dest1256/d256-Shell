@@ -304,8 +304,13 @@ impl SftpConnection {
             if m.file_type().is_dir() {
                 acc.1 += 1;
                 for e in self.sftp.read_dir(path).await.map_err(describe)? {
-                    self.count_inner(&join(path, &e.file_name()), depth + 1, acc)
-                        .await?;
+                    let n = e.file_name();
+                    if n.contains('\u{FFFD}') {
+                        // cannot be looked up by this name: counted, and the delete says why it stays
+                        acc.0 += 1;
+                        continue;
+                    }
+                    self.count_inner(&join(path, &n), depth + 1, acc).await?;
                 }
             } else {
                 acc.0 += 1;

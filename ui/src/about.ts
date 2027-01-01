@@ -1,4 +1,5 @@
 // "About": version, author, and the offline list of open-source licences (generated, embedded in the exe).
+import { isMobile } from './platform';
 import { h, modal } from './dom';
 import { t } from './i18n';
 
@@ -37,13 +38,18 @@ async function licensesDialog(): Promise<void> {
   await textDialog('licenses', t('Open-source library licences'), (await import('./licenses.txt?raw')).default);
 }
 
+export const aboutText = (): string =>
+  isMobile
+    ? t('SSH client for Android: terminal, SFTP file explorer and built-in editor. Data is stored on this phone, in the private storage of the app.')
+    : t('Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).');
+
 export async function aboutDialog(): Promise<void> {
   await modal<boolean>((close) =>
     h(
       'div',
       { role: 'dialog', 'data-testid': 'about-dialog' },
       h('h3', {}, 'd256 Shell'),
-      h('p', {}, t('Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).')),
+      h('p', {}, aboutText()),
       h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, t('Version')), h('span', { 'data-testid': 'about-version' }, __APP_VERSION__)),
       h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, t('Original author')), h('span', { 'data-testid': 'about-author' }, 'dest1256')),
       h('div', { class: 'prop-row' }, h('span', { class: 'muted' }, t('License')), h('span', { 'data-testid': 'about-license' }, t('© 2026 dest1256. GNU General Public License version 3 (GPL-3.0-only).'))),

@@ -62,7 +62,7 @@ export function keyRow(view: () => TerminalView | null): HTMLElement {
     } else term.input(k);
   };
   for (const k of KEYS) {
-    const b = h('button', { type: 'button', 'data-testid': `key-${k}` }, k === 'paste' ? t('Paste') : k);
+    const b = h('button', { type: 'button', 'data-testid': `key-${k}`, class: k === 'paste' ? 'm-word' : '' }, k === 'paste' ? t('Paste') : k);
     // the terminal keeps the focus: the phone keyboard stays
     b.addEventListener('pointerdown', (e) => e.preventDefault());
     b.addEventListener('click', () => void press(k));

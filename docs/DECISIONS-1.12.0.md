@@ -53,3 +53,8 @@ Each is the safer choice; change any of them later.
     only way for CI to keep one key without adding a secret to GitHub, which is the owner's to do. The price: anyone can
     sign an APK that installs over the test app. It is never to sign a release. It replaces 7 and the debug key of 15.
     To make it private later: a repository secret, and the file removed (the old key stays in history, so a new one).
+26. Cyrillic typed into a server whose locale is `C` is garbled by bash itself. The program sends no locale, on the PC
+    or on Android, and does not start to: it would change the server's environment. With a UTF-8 locale it is right.
+27. Settings with nothing behind them on a phone (tabs, restoring, updates, mouse, system ssh and its engines, SFTP
+    manager panels, drag-out, compression before upload, the monitor bar) are not offered on Android, in the dialog,
+    in its search and in the settings of a folder or server. Their values stay as they are.

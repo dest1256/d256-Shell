@@ -3,6 +3,8 @@ const catalog: Record<string, string> = {
   "Open-source library licences": "Licencias de bibliotecas de código abierto",
   "Close": "Cerrar",
   "Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).": "Cliente SSH portátil para Windows y Linux: terminal, explorador de archivos SFTP y editor integrado. Los datos se guardan en la carpeta data junto al programa (en Linux, al instalar desde un paquete, en ~/.local/share/d256shell).",
+  "SSH client for Android: terminal, SFTP file explorer and built-in editor. Data is stored on this phone, in the private storage of the app.": "Cliente SSH para Android: terminal, explorador de archivos SFTP y editor integrado. Los datos se guardan en este teléfono, en el almacenamiento privado de la aplicación.",
+  "The language changes when the open sessions are closed.": "El idioma cambiará cuando se cierren las sesiones abiertas.",
   "Version": "Versión",
   "Author": "Autor",
   "License": "Licencia",

@@ -575,6 +575,16 @@ async fn trees_deep_empty_and_cyclic_links() {
     c.delete_entry(&w).await.unwrap();
 }
 
+/// The count before a delete must not fail on a name that is not UTF-8: the user would see "no such file" instead of
+/// the explanation the delete itself gives.
+#[tokio::test(flavor = "multi_thread")]
+async fn count_passes_a_name_that_is_not_utf8() {
+    need_servers!();
+    let c = connect("x11").await;
+    let (files, dirs) = c.count_tree(&format!("{}/zone", c.home)).await.unwrap();
+    assert!(files > 0 && dirs > 0, "{files} files, {dirs} folders");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn delete_does_not_follow_links_and_refuses_dangerous_paths() {
     need_servers!();

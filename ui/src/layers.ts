@@ -3,6 +3,7 @@
 // (`api.settingsRegistry()`): a new key needs no new screen code.
 import { api, ImportPreviewView, LayerItem, SettingDef, SettingSource, Settings } from './api';
 import { clear, confirmDialog, h, modal, toast } from './dom';
+import { isMobile, PC_ONLY_SETTINGS } from './platform';
 import { t, tm } from './i18n';
 import { native } from './native';
 import { SCHEMES } from './schemes';
@@ -57,7 +58,7 @@ export const engineName = (e: 'openssh' | 'builtin'): string => (e === 'builtin'
 const enumText = (v: string): string => (ENUM_TEXT[v] ? t(ENUM_TEXT[v]) : v);
 
 /** Is this key one the generic screens can edit? (Lists and maps have their own screens.) */
-export const editable = (d: SettingDef): boolean => d.visible && ['bool', 'int', 'enum', 'str'].includes(d.kind.type);
+export const editable = (d: SettingDef): boolean => d.visible && !(isMobile && PC_ONLY_SETTINGS.has(d.key)) && ['bool', 'int', 'enum', 'str'].includes(d.kind.type);
 
 const sectionText = (s: string): string => tm(s);
 
