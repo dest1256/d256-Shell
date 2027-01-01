@@ -47,6 +47,16 @@ jobs:
       - name: Unit tests
         run: node scripts/counted-test.mjs --locked -p d256shell-core --lib
 
+      # a server export made on Windows, for the check that other systems open it (crates/core/tests/fixtures/exchange)
+      - name: Export file of this system
+        shell: bash
+        run: D256_WRITE_EXPORT="$PWD/d256x" cargo test --locked -p d256shell-core --lib write_the_file_of_this_system
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d256x-windows
+          path: d256x
+          if-no-files-found: error
+
       # Integration / terminal / e2e tests need the sshd containers: they run in the Docker dev container
       # (scripts/check-all.sh). Windows-specific checks of the built exe: dist/win-tests/run-win-tests.ps1.
 
