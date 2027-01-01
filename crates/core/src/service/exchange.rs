@@ -196,7 +196,7 @@ mod tests {
     const PASSWORD: &str = "fixture-password";
 
     /// The systems whose file is in `tests/fixtures/exchange/`.
-    const SYSTEMS: &[&str] = &["linux"];
+    const SYSTEMS: &[&str] = &["linux", "android"];
 
     struct Temp(PathBuf);
     impl Drop for Temp {
