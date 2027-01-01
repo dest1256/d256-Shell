@@ -119,6 +119,149 @@ const run = (cmd) => (type(cmd), enter());
 const keyboardShown = () => /mInputShown=true/.test(sh('dumpsys input_method'));
 const focused = () => sh('dumpsys window | grep mCurrentFocus');
 
+// ------------------------------------------------------------------ more servers
+
+const KEY_HOST = process.env.KEY_HOST;
+const JUMP_HOST = process.env.JUMP_HOST;
+
+/** Back to the list of servers, whatever page is open. */
+async function toList() {
+  await attach();
+  for (let i = 0; i < 6 && !(await page.getByTestId('this-phone').first().isVisible()); i++) {
+    if (await page.getByTestId('back').first().isVisible()) await id('back').click();
+    else await page.evaluate(() => window.__d256Back?.());
+    await sleep(700);
+  }
+  await page.getByTestId('this-phone').first().waitFor();
+}
+
+const serverItem = (name) => page.getByTestId('server-item').filter({ hasText: name }).first();
+
+/** The form of a new server; `more` fills what is special about it before it is saved. */
+async function newServer(name, host, more) {
+  await toList();
+  if (await serverItem(name).count()) return false;
+  await id('add').click();
+  await id('add-server').click();
+  await id('f-name').fill(name);
+  await id('f-host').fill(host);
+  await id('f-user').fill('tester');
+  await more?.();
+  await id('form-save').click();
+  await serverItem(name).waitFor();
+  return true;
+}
+
+/** Connect and answer what is asked; `answers`: by a word of the question. Resolves with the questions asked. */
+async function open(name, answers = {}) {
+  await serverItem(name).click();
+  const asked = [];
+  const end = Date.now() + 60_000;
+  while (Date.now() < end) {
+    await sleep(700);
+    if (await page.getByTestId('hostkey-accept').count()) await id('hostkey-accept').click();
+    else if (await page.getByTestId('prompt-dialog').count()) {
+      const text = await id('prompt-text').innerText();
+      asked.push(text);
+      const word = Object.keys(answers).find((w) => text.includes(w));
+      if (word === undefined) throw new Error(`an unexpected question: ${text}`);
+      await id('prompt-input').fill(answers[word]);
+      await id('prompt-ok').click();
+    } else if ((await terminalText()).includes('$')) {
+      await sleep(1000);
+      await tapIfThere(/^allow$/i);
+      return asked;
+    }
+  }
+  throw new Error(`no shell on ${name}`);
+}
+
+/** Put the cursor into the terminal of the shown session and run a command through Android's input. */
+async function inShell(command) {
+  await id('view-term').click();
+  await finger(page.locator('.m-session:visible .term-host').first());
+  run(command);
+}
+
+const moreSteps = {
+  /** Keys read from a file of the phone into the vault; one of them has a passphrase that is asked for. */
+  async keys() {
+    const take = (file) => async () => {
+      await id('f-usekey').check();
+      await id('f-keyload').scrollIntoViewIfNeeded();
+      await id('f-keyload').click();
+      await until('the system chooser', () => /documentsui/.test(focused()));
+      await sleep(3000);
+      const name = new RegExp(`^${file}$`);
+      if (!find(name)) {
+        await tap(/Show roots/);
+        await tap(/^Downloads$/);
+      }
+      await tap(name);
+      await tapIfThere(/^(Select|Open)$/i);
+      await attach();
+      await until('the key in the form', async () => (await id('f-keytext').inputValue()).includes('PRIVATE KEY') || (await page.getByTestId('key-stored-note').count()));
+      shot(`16-key-form-${file}`);
+    };
+    await newServer('Key login', KEY_HOST, take('id_ed25519'));
+    const asked = await open('Key login');
+    if (asked.length) throw new Error(`a key without a passphrase asked: ${asked}`);
+    await inShell('echo via-key-$((40+2))');
+    await inTerminal('via-key-42');
+    await newServer('Locked key', KEY_HOST, take('id_enc'));
+    const questions = await open('Locked key', { passphrase: 'keypass', Passphrase: 'keypass' });
+    if (!questions.length) throw new Error('the passphrase was not asked for');
+    await inShell('echo via-locked-$((40+3))');
+    await inTerminal('via-locked-43');
+  },
+
+  /** A server that only another one reaches (`-J`). */
+  async jump() {
+    await newServer('Behind a jump', 'sshd-inner', async () => {
+      await id('f-password').fill('innerpass');
+      await id('f-args').fill(`-J tester@${JUMP_HOST}`);
+    });
+    const asked = await open('Behind a jump', { [JUMP_HOST]: 'testpass', 'sshd-jump': 'testpass' });
+    console.log('  asked:', asked.join(' | '));
+    await inShell('echo inner-$(id -un)-$((6*6))');
+    await inTerminal('inner-tester-36');
+    await id('view-files').click();
+    await page.locator('.m-session:visible [data-testid="explorer-row"]').first().waitFor({ timeout: 30_000 });
+    shot('17-jump-files');
+    await id('view-term').click();
+  },
+
+  /** "Who uses it" of a folder a process of the server holds. */
+  async who() {
+    await toList();
+    await serverItem('Test server').click();
+    if (!(await page.getByTestId('view-term').first().isVisible())) await open('Test server');
+    await inShell('mkdir -p ~/d256-held && : > ~/d256-held/log && (setsid sleep 7791 < ~/d256-held/log > /dev/null 2>&1 &)');
+    await sleep(1000);
+    await id('view-files').click();
+    await page.getByRole('button', { name: /^Refresh/ }).first().click();
+    const row = page.locator('.m-session:visible [data-testid="explorer-row"][data-name="d256-held"]').first();
+    await sleep(2000);
+    await row.scrollIntoViewIfNeeded();
+    await sleep(500);
+    await finger(row, 900);
+    await page.locator('.ctx-item', { hasText: /^Who uses it/ }).first().click();
+    await page.getByTestId('who-row').filter({ hasText: 'sleep' }).first().waitFor({ timeout: 30_000 });
+    shot('18-who-uses');
+    await page.getByTestId('who-row').filter({ hasText: 'sleep' }).first().getByTestId('who-end').click();
+    await sleep(1000);
+    shot('19-who-confirm');
+    // the confirmation of the task manager
+    const ok = page.locator('[role="dialog"] button.danger, [role="dialog"] button.primary').last();
+    await ok.click();
+    await until('the process is gone', async () => !(await page.getByTestId('who-row').filter({ hasText: 'sleep' }).count()), 30_000);
+    await page.evaluate(() => window.__d256Back?.());
+    await sleep(700);
+    await id('view-term').click();
+    await inShell('rm -rf ~/d256-held');
+  },
+};
+
 const steps = {
   async vault() {
     await attach();
@@ -464,6 +607,8 @@ const steps = {
     for (const secret of [MASTER, 'testpass']) if (log.includes(secret)) throw new Error('a password is in the system log');
   },
 };
+
+Object.assign(steps, moreSteps);
 
 let failed = 0;
 for (const name of process.argv.slice(2)) {

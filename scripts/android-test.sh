@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 . scripts/docker.sh
 api="${1:-34}"; [ $# -gt 0 ] && shift
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(vault server connect terminal rotate background files tablet upload download editor network back phone exchange recreate logcat)
+[ ${#steps[@]} -gt 0 ] || steps=(vault server connect keys jump who terminal rotate background files tablet upload download editor network back phone exchange recreate logcat)
 apk="${APK:-dist/android/d256Shell-debug.apk}" # APK=<path inside the repository>: another build, e.g. the one of CI
 [ -f "$apk" ] || { echo "no $apk"; exit 1; }
 [ -d e2e/node_modules/playwright ] || { echo "e2e/node_modules is missing: run scripts/test-e2e.sh once"; exit 1; }
@@ -25,5 +25,11 @@ docker run -d --init --name "$name" --device /dev/kvm --group-add "$(stat -c %g 
 docker exec "$name" bash scripts/android/emulator.sh "$api"
 docker exec -e APK="$apk" "$name" bash -c 'adb install -r "$APK" >/dev/null && timeout 120 adb shell am start -W -n com.dest1256.d256shell.test/com.dest1256.d256shell.MainActivity >/dev/null'
 sleep 8
-ip=$(docker exec "$name" getent hosts sshd-password | cut -d' ' -f1)
-docker exec -e SSH_HOST="$ip" "$name" timeout 900 node e2e/android-emulator.mjs "${steps[@]}"
+# the test keys, as files the phone has downloaded (step keys)
+keys=$(docker ps -q --filter label=com.docker.compose.service=sshd-key | head -1)
+for k in id_ed25519 id_enc; do
+  docker exec "$keys" cat "/testkeys/$k" | docker exec -i "$name" sh -c "cat > /tmp/$k && adb push /tmp/$k /sdcard/Download/$k >/dev/null"
+done
+address() { docker exec "$name" getent hosts "$1" | cut -d' ' -f1; }
+docker exec -e SSH_HOST="$(address sshd-password)" -e KEY_HOST="$(address sshd-key)" -e JUMP_HOST="$(address sshd-jump)" \
+  "$name" timeout 1500 node e2e/android-emulator.mjs "${steps[@]}"
