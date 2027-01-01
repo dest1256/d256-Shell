@@ -24,3 +24,6 @@ Each is the safer choice; change any of them later.
 12. No local terminal, no "this computer", no system `ssh`/`sftp` on Android.
 13. A connection that drops is tried again after 5 seconds; running programs on the server are not restored.
 14. The export file is `.d256x`; a password of at least 8 characters; on a duplicate without a choice it is skipped.
+15. CI job `build-android` offers the APK as the artifact `d256Shell-android`. It is not added to GitHub releases
+    (`release.yml`): each run signs with its own debug key, so one APK would not install over another. Add it there
+    once the release key exists.

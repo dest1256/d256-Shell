@@ -107,3 +107,30 @@ jobs:
         with:
           name: d256Shell-linux
           path: dist/linux
+
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.99.1
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      # the SDK and JDK 17 of the runner image; the exact NDK and platform of .devcontainer/Dockerfile.android
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+      - name: Build APK (arm64 and x86_64, signed with a debug key of this run)
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64" NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          cargo install --locked tauri-cli --version 2.13.1
+          bash scripts/build-android.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d256Shell-android
+          path: dist/android
+          if-no-files-found: error
