@@ -10,7 +10,7 @@ import { icon } from './icons';
 import { errText, pref } from './util';
 import { t, tm, locale, decimal } from './i18n';
 
-const ROW = 26;
+let ROW = 26;
 
 export interface BatchResult {
   done: string[];
@@ -61,7 +61,16 @@ const ownerText = (e: DirEntry): string => e.owner ?? (e.uid === null || e.uid =
 
 const PARENT_ENTRY: DirEntry = { name: UP, kind: 'dir', target_is_dir: null, size: 0, mtime: null, mode: null, uid: null, gid: null, owner: null, group: null, name_lossy: false };
 
+/** The touch interface: higher rows, one tap opens, no dragging of rows (a finger that moves scrolls). */
+let touch = false;
+export function useTouchRows(height: number): void {
+  touch = true;
+  ROW = height;
+}
+
 export interface ExplorerHooks {
+  /** More entries of the menu of a selected row. */
+  extraItems?: (selected: { entry: DirEntry; path: string }[]) => { label: string; icon: Parameters<typeof icon>[0]; run: () => void }[];
   /** Called for a double click / Enter on a regular file (editor arrives in a later stage). */
   onOpenFile?: (path: string, entry: DirEntry) => void;
   /** Create a new, not yet existing file in the editor (it is created by the first save). */
@@ -463,6 +472,18 @@ export class Explorer {
   private onClickRow(i: number, ev: MouseEvent): void {
     if (this.suppressClick) return;
     const name = this.view[i].name;
+    if (touch) {
+      // a tap opens; while something is selected (by a long press), taps add and remove rows
+      if (this.selected.size && name !== UP) {
+        if (!this.selected.delete(name)) this.selected.add(name);
+        this.cursor = i;
+        this.render();
+        this.updateStatus();
+        return;
+      }
+      this.cursor = i;
+      return this.open(this.view[i]);
+    }
     if (ev.shiftKey && this.cursor >= 0) {
       const [a, b] = [Math.min(this.cursor, i), Math.max(this.cursor, i)];
       if (!ev.ctrlKey) this.selected.clear();
@@ -953,6 +974,7 @@ export class Explorer {
       items.push([t('Properties'), '', 'info', sel.length > 0, () => this.properties(sel)]);
       items.push(null);
       items.push([t('Delete'), 'Del', 'trash', true, () => void this.deleteSelected()]);
+      for (const x of this.hooks.extraItems?.(this.selectedItems()) ?? []) items.push([x.label, '', x.icon, true, x.run]);
     } else {
       items.push([t('New folder'), 'Ctrl+Shift+N', 'folder-plus', true, () => void this.newFolder()]);
       items.push([t('New file'), 'Ctrl+N', 'file-plus', true, () => void this.newFile()]);
@@ -1007,7 +1029,7 @@ export class Explorer {
   }
 
   async downloadPaths(remote: string[]): Promise<void> {
-    const [dir] = await native.pick('folder');
+    const [dir] = await native.pick('destination');
     if (!dir) return;
     const id = await startTransfer(this.sessionId, 'download', remote, dir);
     if (id) this.queued(id);
@@ -1074,7 +1096,7 @@ export class Explorer {
   /** Internal drag (pointer events: HTML5 DnD does not work while Tauri's file drop is enabled). */
   private attachDrag(): void {
     this.body.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.ctrlKey || e.shiftKey) return;
+      if (touch || e.button !== 0 || e.ctrlKey || e.shiftKey) return;
       const row = (e.target as HTMLElement).closest('.vrow') as HTMLElement | null;
       if (!row) return;
       const name = row.dataset.name ?? '';

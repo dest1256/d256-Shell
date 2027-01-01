@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.12.0 — 2027-01-01
+- (describe the changes: Added, Changed, Fixed)
+
 ## 1.11.2 — 2027-01-01
 Development only: the program is that of 1.11.1.
 

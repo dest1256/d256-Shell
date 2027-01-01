@@ -90,7 +90,13 @@ export function modal<T>(build: (close: (v: T | null) => void) => HTMLElement): 
   });
 }
 
+type Confirm = (title: string, text: string, okLabel: string) => Promise<boolean>;
+let dangerControl: Confirm | null = null;
+/** The touch interface replaces the buttons of a dangerous confirmation by a slider (it cannot be hit by chance). */
+export const setDangerControl = (f: Confirm): void => void (dangerControl = f);
+
 export function confirmDialog(title: string, text: string, okLabel = 'OK', danger = false): Promise<boolean> {
+  if (danger && dangerControl) return dangerControl(title, text, okLabel);
   return modal<boolean>((close) =>
     h(
       'div',

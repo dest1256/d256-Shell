@@ -45,6 +45,10 @@ fn exe_name() -> &'static str {
 
 /// Search order: explicit setting -> `<data>/OpenSSH/ssh.exe` -> `%SystemRoot%\System32\OpenSSH\ssh.exe` -> PATH.
 pub fn find_ssh(configured: &str, data_openssh_dir: &Path) -> Option<PathBuf> {
+    // Android has no system OpenSSH an app could run: only the built-in client exists there
+    if cfg!(target_os = "android") {
+        return None;
+    }
     let mut candidates: Vec<PathBuf> = Vec::new();
     if !configured.trim().is_empty() {
         candidates.push(PathBuf::from(configured.trim()));

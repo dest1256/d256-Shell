@@ -4,6 +4,7 @@ import { clear, h, toast } from './dom';
 import { icon } from './icons';
 import { showShell } from './shell';
 import { Titlebar } from './titlebar';
+import { isMobile } from './platform';
 import { getSettings, loadSettings, onSettings } from './settings';
 import { applyTheme } from './themes';
 import { applyLanguage, t } from './i18n';
@@ -12,7 +13,7 @@ import { errText, pwField } from './util';
 const app = document.getElementById('app')!;
 const titlebar = new Titlebar();
 const screen = h('div', { class: 'screen' });
-app.append(titlebar.el, screen);
+if (!isMobile) app.append(titlebar.el, screen);
 
 function authTabs(): void {
   titlebar.setTabs([{ id: 'auth', title: 'd256 Shell', icon: 'lock' }], 'auth', { onSelect: () => undefined });
@@ -141,7 +142,9 @@ async function start(): Promise<void> {
   }
 }
 
-void start();
+// a phone or tablet: the same program in the touch arrangement (loaded only there)
+if (isMobile) void import('./mobile/app').then((m) => m.startMobile());
+else void start();
 
 // The window is an application, not a web page: the browser menu of the web view ("Reload", "Back" ...) would throw
 // away every open tab and session, and F5 / Ctrl+R do the same. Our own menus (explorer, terminal) stop the event

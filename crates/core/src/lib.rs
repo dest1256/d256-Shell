@@ -3,6 +3,7 @@ pub mod archive;
 pub mod cpuid;
 pub mod dirsize;
 pub mod diskio;
+pub mod exchange;
 pub mod filelock;
 pub mod holders;
 mod holders_run;

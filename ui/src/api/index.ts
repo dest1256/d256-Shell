@@ -463,6 +463,11 @@ export const api = {
   /** Picks up changes other copies of the program made to settings.json / the vault. */
   syncExternal: () => call<{ settings: boolean; vault: boolean; notices: Notice[] }>('sync_external'),
   listServers: () => call<ServerView[]>('list_servers'),
+  exportServers: (dir: string, password: string, ids: string[], include_keys: boolean) => call<{ path: string; count: number }>('exchange_export', { dir, password, ids, include_keys }),
+  importOpen: (path: string, password: string) =>
+    call<{ servers: { id: string; name: string; host: string; port: number; username: string; existing: { name: string } | null }[] }>('exchange_open', { path, password }),
+  importApply: (choices: Record<string, string>, copy_mark: string) => call<{ added: number; replaced: number; skipped: number }>('exchange_apply', { choices, copy_mark }),
+  importCancel: () => call<object>('exchange_cancel'),
   getPassword: (id: string) => call<string | null>('get_password', { id }),
   /** The text of a private key file (checked), to put into the server form. */
   keyRead: (path: string) => call<string>('key_read', { path }),
@@ -690,7 +695,7 @@ export const editor = {
 
 export interface Native {
   /** Native file / folder picker (in a browser: a text prompt, used by the e2e tests). */
-  pick(kind: 'files' | 'folder'): Promise<string[]>;
+  pick(kind: 'files' | 'folder' | 'destination'): Promise<string[]>;
   /** Native drag of staged files into Explorer (Tauri only). */
   dragOut(paths: string[]): Promise<void>;
   /** Files dropped from Windows Explorer onto the window; positions are CSS pixels. */

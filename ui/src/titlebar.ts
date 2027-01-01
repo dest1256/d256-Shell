@@ -6,6 +6,7 @@ import { icon } from './icons';
 import { attachTabDrag } from './tabdrag';
 import { iconFor } from './iconkit';
 import { t as tr } from './i18n';
+import { isMobile } from './platform';
 
 /** Linux (WebKitGTK) windows keep the native title bar and resize borders. */
 export const NATIVE_FRAME = typeof navigator !== 'undefined' && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
@@ -71,7 +72,7 @@ export class Titlebar {
     this.arrowR.addEventListener('click', () => this.tabsEl.scrollBy({ left: 200, behavior: 'smooth' }));
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.afterLayout(false)).observe(this.el);
     // own caption buttons only where the window has no native frame (Windows); Linux keeps the system title bar
-    if ((inTauri && !NATIVE_FRAME) || PREVIEW_CAPTIONS) this.el.append(this.captionButtons());
+    if ((inTauri && !NATIVE_FRAME && !isMobile) || PREVIEW_CAPTIONS) this.el.append(this.captionButtons());
   }
 
   /** Show an arrow at an edge only while there is more to scroll to. */

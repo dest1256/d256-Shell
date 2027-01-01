@@ -370,8 +370,38 @@ impl Vault {
         Ok(v)
     }
 
+    /// The key of this vault (Argon2id of the master password and the salt of the file), for unlocking without typing
+    /// the password: Android keeps it encrypted by a fingerprint-bound key of the system. A new master password means a
+    /// new salt and key, so an old copy opens nothing.
+    pub fn quick_unlock_key(&self) -> Zeroizing<[u8; 32]> {
+        Zeroizing::new(*self.key)
+    }
+
+    /// Open the vault with [`Vault::quick_unlock_key`].
+    pub fn unlock_with_key(path: &Path, key: &[u8; 32]) -> Result<Vault, VaultError> {
+        let bytes = fs::read(path)?;
+        Self::decrypt(path, &bytes, |_, _| Ok(Zeroizing::new(*key)))
+    }
+
     fn open_bytes(path: &Path, bytes: &[u8], master: &str) -> Result<Vault, VaultError> {
-        if bytes.len() < HEADER_LEN + TAG_LEN || &bytes[..4] != MAGIC {
+        Self::decrypt(path, bytes, |salt, params| derive_key(master, salt, params))
+    }
+
+    fn decrypt(
+        path: &Path,
+        bytes: &[u8],
+        key: impl FnOnce(&[u8], KdfParams) -> Result<Zeroizing<[u8; 32]>, VaultError>,
+    ) -> Result<Vault, VaultError> {
+        Self::decrypt_as(MAGIC, path, bytes, key)
+    }
+
+    fn decrypt_as(
+        magic: &[u8],
+        path: &Path,
+        bytes: &[u8],
+        key: impl FnOnce(&[u8], KdfParams) -> Result<Zeroizing<[u8; 32]>, VaultError>,
+    ) -> Result<Vault, VaultError> {
+        if bytes.len() < HEADER_LEN + TAG_LEN || &bytes[..4] != magic {
             return Err(VaultError::Corrupt("invalid header".into()));
         }
         if bytes[4] != FORMAT_VERSION {
@@ -393,7 +423,7 @@ impl Vault {
         }
         let salt: [u8; SALT_LEN] = bytes[17..17 + SALT_LEN].try_into().expect("salt");
         let nonce = &bytes[17 + SALT_LEN..HEADER_LEN];
-        let key = derive_key(master, &salt, params)?;
+        let key = key(&salt, params)?;
         let cipher = XChaCha20Poly1305::new(&Key::from(*key));
         let nonce = XNonce::try_from(nonce).map_err(|_| VaultError::Corrupt("nonce".into()))?;
         let plain = Zeroizing::new(
@@ -420,10 +450,54 @@ impl Vault {
         })
     }
 
+    /// `data` encrypted under `password` in the layout of the vault, with a signature of its own (the export of
+    /// servers, see `exchange`).
+    pub(crate) fn seal(
+        magic: &[u8; 4],
+        data: &VaultData,
+        password: &str,
+        params: KdfParams,
+    ) -> Result<Vec<u8>, VaultError> {
+        let salt = random::<SALT_LEN>()?;
+        let v = Vault {
+            path: PathBuf::new(),
+            key: derive_key(password, &salt, params)?,
+            params,
+            salt,
+            data: data.clone(),
+            base: VaultData::default(),
+            notices: Vec::new(),
+        };
+        let mut out = v.encode_as(magic)?;
+        out.shrink_to_fit();
+        Ok(out)
+    }
+
+    /// Open what [`Vault::seal`] made, or a vault file itself (`vault.bin` of another computer).
+    pub(crate) fn unseal(
+        magic: &[u8; 4],
+        bytes: &[u8],
+        password: &str,
+    ) -> Result<VaultData, VaultError> {
+        let expect: &[u8] = if bytes.starts_with(magic) {
+            magic
+        } else {
+            MAGIC
+        };
+        let v = Self::decrypt_as(expect, Path::new(""), bytes, |salt, params| {
+            derive_key(password, salt, params)
+        })?;
+        Ok(v.data)
+    }
+
     fn encode(&self) -> Result<Vec<u8>, VaultError> {
+        self.encode_as(MAGIC)
+    }
+
+    fn encode_as(&self, magic: &[u8; 4]) -> Result<Vec<u8>, VaultError> {
         let nonce = random::<NONCE_LEN>()?; // fresh nonce for every write
         let mut out = Vec::with_capacity(HEADER_LEN + 256);
-        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(magic);
         out.push(FORMAT_VERSION);
         out.extend_from_slice(&self.params.m_cost_kib.to_le_bytes());
         out.extend_from_slice(&self.params.t_cost.to_le_bytes());
@@ -1222,5 +1296,31 @@ mod merge_tests {
             .map(|s| s.id.clone())
             .collect();
         assert_eq!(ids, ["b", "a", "s0"].map(String::from));
+    }
+
+    #[test]
+    fn the_key_of_the_vault_opens_it_until_the_master_password_changes() {
+        let d = std::env::temp_dir().join(format!("d256shell-quick-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join("vault.bin");
+        let kdf = KdfParams {
+            m_cost_kib: 8,
+            t_cost: 1,
+            p_cost: 1,
+        };
+        let mut v = Vault::create(&path, "long-enough-pw", kdf).unwrap();
+        let key = v.quick_unlock_key();
+        assert!(Vault::unlock_with_key(&path, &key).is_ok());
+        assert!(matches!(
+            Vault::unlock_with_key(&path, &[0; 32]),
+            Err(VaultError::AuthFailed)
+        ));
+        v.change_master("another-long-pw").unwrap();
+        assert!(matches!(
+            Vault::unlock_with_key(&path, &key),
+            Err(VaultError::AuthFailed)
+        ));
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

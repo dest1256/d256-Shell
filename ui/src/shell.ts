@@ -1442,6 +1442,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     }
   };
   window.addEventListener('focus', () => void syncExternal());
+  window.addEventListener('d256-servers', () => void reload().then(() => (void sections.folders.refresh(), renderHome())));
   document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void syncExternal());
   (window as unknown as { __syncExternal?: () => Promise<void> }).__syncExternal = () => ((lastSync = 0), syncExternal());
   const startup = getSettings().startup_profile;

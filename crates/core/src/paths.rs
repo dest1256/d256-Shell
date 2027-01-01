@@ -146,6 +146,11 @@ pub fn init() -> Result<DataDirs, DataDirError> {
     prepare(resolve_root(env.as_deref(), exe_dir.as_deref())?)
 }
 
+/// The data folder at a place the caller chose (Android: the private folder of the app).
+pub fn init_at(root: PathBuf) -> Result<DataDirs, DataDirError> {
+    prepare(root)
+}
+
 /// Remove everything inside `staging` (called at startup and exit).
 pub fn clear_staging(dirs: &DataDirs) -> io::Result<()> {
     let s = dirs.staging();

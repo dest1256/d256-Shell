@@ -6,7 +6,13 @@ import { inTauri, Native } from './api';
 import { promptDialog } from './dom';
 import { t } from './i18n';
 
-async function pick(kind: 'files' | 'folder'): Promise<string[]> {
+type Picker = (kind: 'files' | 'folder' | 'destination') => Promise<string[]>;
+let mobilePicker: Picker | null = null;
+/** Android has its own system chooser (and no paths): the mobile interface provides it. */
+export const setPicker = (f: Picker): void => void (mobilePicker = f);
+
+async function pick(kind: 'files' | 'folder' | 'destination'): Promise<string[]> {
+  if (mobilePicker) return mobilePicker(kind);
   if (inTauri) {
     const { open } = await import('@tauri-apps/plugin-dialog');
     const r = await open({ multiple: kind === 'files', directory: kind === 'folder' });

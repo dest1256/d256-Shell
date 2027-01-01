@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>d256 Shell для Android — демо 1.12.0</title>
+<meta name="claude:search" content="Clickable demo of an SSH client app for Android phones and tablets, with invented servers. Try the server list, terminal with extra keys, files, editor, task manager, vault import and settings. Dark and light themes, Russian interface.">
+<style>
+:root{--bg:#0c0c0c;--chrome:#202020;--chrome2:#2b2b2b;--side:#181818;--fg:#f2f2f2;--muted:#a0a0a0;--line:rgba(255,255,255,.09);--accent:#60cdff;--on:#00121f;--soft:rgba(96,205,255,.15);--danger:#ff99a4;--dbg:#c42b1c;--ok:#6ccb5f;--warn:#fce100;--folder:#f5c542;color-scheme:dark}
+html.light{--bg:#fff;--chrome:#f3f3f3;--chrome2:#e6e6e6;--side:#f7f7f7;--fg:#1b1b1b;--muted:#5c5c5c;--line:rgba(0,0,0,.1);--accent:#005fb8;--on:#fff;--soft:rgba(0,95,184,.12);--danger:#b3261e;--ok:#0f7b0f;--warn:#9d5d00;--folder:#d89b00;color-scheme:light}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:15px/1.35 'Segoe UI Variable Text','Segoe UI',Roboto,system-ui,-apple-system,sans-serif;background:#555a;color:var(--fg);user-select:none;-webkit-user-select:none}
+button,input,select,textarea{font:inherit;color:var(--fg)}
+button{min-width:48px;min-height:48px;border:0;border-radius:8px;background:var(--chrome2);display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 14px;cursor:pointer;flex:none}
+button:active{filter:brightness(1.25)}
+button.primary{background:var(--accent);color:var(--on);font-weight:600}
+button.flat{background:none}
+button.danger{background:var(--dbg);color:#fff}
+button.on{background:var(--soft);color:var(--accent)}
+input,select{width:100%;min-height:48px;border:1px solid var(--line);border-bottom:2px solid var(--muted);border-radius:6px;background:var(--chrome2);padding:0 12px;outline:0;user-select:text;-webkit-user-select:text;font-size:16px}
+input:focus{border-bottom-color:var(--accent)}
+svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#demo{position:fixed;top:0;left:0;right:0;z-index:50;display:flex;flex-wrap:wrap;gap:6px;padding:8px;background:var(--chrome);border-bottom:1px solid var(--line)}
+#demo button{padding:0 10px;font-size:13px}
+#demoBtn{display:none}
+#stage{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+#device{position:relative;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;border:8px solid #111;border-radius:28px;box-sizing:content-box;flex:none;transform-origin:center}
+#app{flex:1;min-height:0;display:flex;position:relative}
+#list{display:none}
+#main{flex:1;min-width:0;display:flex;flex-direction:column}
+.wide #list{display:flex;flex-direction:column;width:320px;flex:none;border-right:1px solid var(--line);background:var(--side)}
+#sys{flex:none;display:flex;justify-content:space-around;background:#000;color:#ccc}
+#sys button{background:none;color:#ccc;flex:1}
+#kbd{flex:none;display:none;background:var(--chrome2);padding:4px 2px}
+#kbd div{display:flex;justify-content:center;gap:3px;margin:3px 0}
+#kbd i{font-style:normal;flex:1;max-width:44px;height:38px;border-radius:5px;background:var(--bg);display:flex;align-items:center;justify-content:center;font-size:14px}
+.kb #kbd{display:block}.kb .nav{display:none!important}
+.land #kbd i{height:24px;max-width:56px;font-size:12px}.land #kbd div{margin:2px 0}
+.bar{flex:none;display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--chrome);min-height:56px}
+.title{flex:1;min-width:0;padding:0 6px}
+.title b,.title small,.t b,.t small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+small,.muted{color:var(--muted);font-size:12px}
+.scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.item{display:flex;align-items:center;gap:12px;min-height:60px;padding:6px 14px;border-bottom:1px solid var(--line);cursor:pointer;-webkit-touch-callout:none}
+.item:active{background:var(--soft)}
+.item.sel{background:var(--soft)}
+.t{flex:1;min-width:0}
+.folder{display:flex;align-items:center;gap:10px;min-height:48px;padding:0 14px;background:var(--side);font-weight:600;cursor:pointer}
+.folder svg{color:var(--folder)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--muted);opacity:.4;flex:none}.dot.up{background:var(--ok);opacity:1}
+.bottom{flex:none;display:flex;gap:8px;padding:8px;background:var(--chrome);align-items:center}
+.nav{flex:none;display:flex;background:var(--chrome);border-top:1px solid var(--line)}
+.nav button{flex:1;flex-direction:column;gap:2px;background:none;border-radius:0;font-size:11px;min-height:54px;padding:0;min-width:48px}
+.land:not(.wide) .session.tabs{display:grid;grid-template:auto minmax(0,1fr)/64px minmax(0,1fr);flex:1;min-height:0}
+.land:not(.wide) .session.tabs .nav{grid-area:1/1/3/2;flex-direction:column;border:0;border-right:1px solid var(--line);justify-content:flex-end}
+.land:not(.wide) .session.tabs .nav button{flex:none;min-height:50px}
+.land .bar{min-height:48px;padding:0 6px}.land .title small{display:none}
+.session{display:flex;flex-direction:column;flex:1;min-height:0}
+.body{display:flex;flex-direction:column;min-height:0;flex:1;position:relative}
+.count{min-width:26px;height:26px;border:2px solid currentColor;border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:700}
+#term{flex:1;min-height:0;overflow:auto;padding:8px 10px;font:13px/1.45 ui-monospace,'JetBrains Mono','Cascadia Mono',Menlo,monospace;white-space:pre-wrap;word-break:break-all;user-select:text;-webkit-user-select:text;background:var(--bg)}
+.g{color:var(--ok)}.a{color:var(--accent)}.r{color:var(--danger)}
+.line{display:flex;gap:6px;padding:4px 6px;background:var(--chrome)}
+.line input{font-family:ui-monospace,monospace}
+.keys{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;padding:4px;background:var(--chrome);flex:none}
+.keys button{min-width:0;padding:0;font:600 14px ui-monospace,monospace}
+.keys button.on{background:var(--accent);color:var(--on)}
+.land .keys,.wide .keys{grid-template-columns:repeat(12,1fr)}
+.land.kb .keys{display:flex;overflow-x:auto}.land.kb .keys button{min-width:56px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:6px 8px;flex:none;scrollbar-width:none}
+.chips button{border-radius:24px;white-space:nowrap}
+.seg{display:flex;flex:none;padding:6px 8px;gap:4px}.seg button{flex:1 1 auto;min-width:0;padding:0 6px;font-size:13px}
+.check{display:flex;align-items:center;justify-content:center;width:48px;height:48px;flex:none;color:var(--muted)}
+.form{padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.form label{display:flex;flex-direction:column;gap:4px;color:var(--muted);font-size:12px}
+.two{display:flex;gap:8px}.two>*{flex:1}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:8px}
+.card{background:var(--chrome);border-radius:10px;padding:10px}
+.card b{font-size:22px;display:block}
+.card svg.chart{width:100%;height:48px;color:var(--accent);fill:var(--soft);stroke-width:1.5}
+.meter{height:6px;border-radius:3px;background:var(--chrome2);overflow:hidden;margin-top:6px}.meter i{display:block;height:100%;background:var(--accent)}
+.veil{position:absolute;inset:0;background:#0009;z-index:20;display:flex;flex-direction:column;justify-content:flex-end}
+.veil.center{justify-content:center;padding:16px}
+.sheet{background:var(--chrome);border-radius:18px 18px 0 0;max-height:90%;overflow:auto;width:100%;max-width:560px;align-self:center;padding-bottom:8px}
+.sheet h3{margin:0;padding:14px 16px 8px;font-size:16px;word-break:break-all}
+.sheet p{margin:0;padding:0 16px 10px}
+.sheet .item{min-height:52px}
+.center .sheet{border-radius:16px}
+.acts{display:flex;gap:8px;justify-content:flex-end;padding:8px 12px;flex-wrap:wrap}
+.fp{margin:0 16px 10px;padding:10px;background:var(--bg);border-radius:8px;font:12px ui-monospace,monospace;word-break:break-all;user-select:text;-webkit-user-select:text}
+.lost{position:absolute;left:8px;right:8px;top:8px;z-index:10;background:var(--chrome2);border:1px solid var(--dbg);border-radius:12px;padding:10px}
+.toast{position:absolute;left:12px;right:12px;bottom:130px;z-index:30;background:var(--fg);color:var(--bg);padding:12px 14px;border-radius:10px;font-size:14px;pointer-events:none}
+.xfer{flex:none;padding:8px 14px;background:var(--chrome);display:flex;gap:10px;align-items:center}
+textarea{flex:1;min-height:0;width:100%;resize:none;border:0;outline:0;background:var(--bg);padding:10px;font:14px/1.5 ui-monospace,Menlo,monospace;white-space:pre;user-select:text;-webkit-user-select:text}
+.lock{flex:1;min-height:0;overflow:auto;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:14px;padding:20px}
+.lock .form{width:100%;max-width:360px;padding:0}
+.finger{width:84px;height:84px;border-radius:50%;background:var(--soft);color:var(--accent)}.finger svg{width:46px;height:46px}
+.land .lock{justify-content:flex-start;gap:6px;padding:8px}.land .finger{width:56px;height:56px}
+.placeholder{margin:auto;text-align:center;color:var(--muted);padding:20px}
+body.phone #demo{display:none;top:auto;bottom:0;max-height:60%;overflow:auto;padding-bottom:calc(8px + env(safe-area-inset-bottom))}
+body.phone.open #demo{display:flex}
+body.phone #stage{display:block;inset:auto;top:0;left:0;width:100%;height:var(--vh,100dvh)}
+body.phone #device{border:0;border-radius:0;width:100%!important;height:100%!important;transform:none!important;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+body.phone #sys,body.phone #kbd{display:none!important}
+body.phone .nav{padding-bottom:env(safe-area-inset-bottom)}
+body.phone #demoBtn{display:flex;position:fixed;right:0;top:40%;z-index:60;min-width:28px;width:28px;padding:0;opacity:.75;border-radius:10px 0 0 10px;background:var(--accent);color:var(--on)}
+body.clean #demoBtn{display:none}
+#term{user-select:none!important;-webkit-user-select:none!important;-webkit-touch-callout:none;touch-action:pan-y;word-break:normal;overflow-wrap:anywhere}
+#term.selecting{touch-action:none}
+#term .sel{background:var(--accent);color:var(--on)}
+.selbar{position:absolute;left:50%;transform:translateX(-50%);top:8px;z-index:12;display:flex;gap:4px;padding:4px;background:var(--chrome2);border-radius:12px;box-shadow:0 4px 16px #0008;white-space:nowrap}
+.slide{position:relative;height:64px;margin:4px 16px 8px;border-radius:32px;background:var(--bg);border:1px solid var(--dbg);display:flex;align-items:center;justify-content:center;padding-left:56px;color:var(--danger);font-size:13px;text-align:center;touch-action:none;overflow:hidden}
+.knob{position:absolute;left:3px;top:3px;width:56px;height:56px;border-radius:50%;background:var(--dbg);color:#fff;display:flex;align-items:center;justify-content:center;cursor:grab;touch-action:none;font-size:22px}
+.secure{flex:none;text-align:center;font-size:11px;padding:2px;background:var(--soft);color:var(--accent)}
+.err{color:var(--danger);font-size:13px;min-height:18px}
+.choice{padding:10px 14px;border-bottom:1px solid var(--line)}.choice .seg{padding:8px 0 0}
+.pre{margin:0 16px 10px;padding:10px;background:var(--bg);border-radius:8px;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;word-break:break-all;max-height:160px;overflow:auto}
+</style>
+</head>
+<body>
+<div id="demo"></div>
+<button id="demoBtn" aria-label="Панель демо">⋮</button>
+<div id="stage"><div id="device">
+ <div id="app"><div id="list"></div><div id="main"></div></div>
+ <div id="kbd"></div>
+ <div id="sys"><button data-a="back" aria-label="Назад">◁</button><button data-a="sysHome" aria-label="Домой">○</button><button data-a="sysRecent" aria-label="Недавние">□</button></div>
+</div></div>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const P={server:'M4 5h16v6H4zM4 13h16v6H4zM7 8h.01M7 16h.01',folder:'M3 7l2-2h5l2 2h9v12H3z',file:'M6 3h8l4 4v14H6zM14 3v4h4',term:'M4 5h16v14H4zM7 9l3 3-3 3M12 15h5',tasks:'M4 19h16M6 16l4-6 3 3 5-8',back:'M15 5l-7 7 7 7',more:'M12 5h.01M12 12h.01M12 19h.01',plus:'M12 5v14M5 12h14',gear:'M12 9a3 3 0 100 6 3 3 0 000-6M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',lock:'M6 11h12v9H6zM8 11V8a4 4 0 018 0v3',up:'M12 19V5M6 11l6-6 6 6',down:'M12 5v14M6 13l6 6 6-6',paste:'M9 4h6v3H9zM9 5H6v16h12V5h-3',save:'M5 4h12l2 2v14H5zM8 4v5h7V4M8 20v-6h8v6',search:'M11 4a7 7 0 100 14 7 7 0 000-14M16 16l4 4',finger:'M7 5c3-2 7-2 10 0M5 10c1-3 4-4 7-4s6 2 7 5v3M8 19c-1-3-1-5 0-7 1-3 7-3 8 0v3c0 2 1 3 2 3M12 12v3c0 3 1 5 3 6',close:'M6 6l12 12M18 6L6 18'};
+const ic=n=>`<svg viewBox="0 0 24 24"><path d="${P[n]}"/></svg>`;
+const btn=(a,label,cls='',arg='',aria='')=>`<button class="${cls}" data-a="${a}" data-v="${esc(arg)}"${aria?` aria-label="${aria}"`:''}>${label}</button>`;
+
+/* ---- invented data: no real servers ---- */
+const servers=[
+ {id:'nas',f:'Дом',name:'nas-home',user:'alex',host:'10.20.0.5',port:22,up:1},
+ {id:'media',f:'Дом',name:'media-box',user:'media',host:'10.20.0.8',port:22},
+ {id:'web',f:'Работа',name:'web-01',user:'deploy',host:'web-01.example.com',port:22,up:1},
+ {id:'db',f:'Работа',name:'db-01',user:'deploy',host:'db-01.example.com',port:2222,up:1},
+ {id:'stage',f:'Работа',name:'staging',user:'qa',host:'staging.example.org',port:22},
+ {id:'rt',f:'Сеть',name:'router-lab',user:'root',host:'10.20.0.1',port:22},
+];
+const S={open:['web','nas','db'],cur:'web',closed:{},q:'',mods:{},tab:'perf',master:false,theme:'dark',bio:false,noshot:false,font:13,clip:'sudo apt update\nsudo apt upgrade -y\nsudo reboot',err:'',dup:{web:'skip',nas:'skip'},imp:'first',sel:null};
+const srv=()=>servers.find(s=>s.id===S.cur)||servers[0];
+const terms={};
+const term=id=>terms[id]||(terms[id]=`<span class="a">Last login: Sat Jan  2 09:14 from 10.20.0.30</span>
+<span class="g">${esc(servers.find(s=>s.id===id).user)}@${esc(servers.find(s=>s.id===id).name)}</span>:~$ uptime
+ 09:41:07 up 23 days,  4:12,  1 user,  load average: 0.42, 0.37, 0.31
+<span class="g">${esc(servers.find(s=>s.id===id).user)}@${esc(servers.find(s=>s.id===id).name)}</span>:~$ df -h /
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda2        98G   61G   33G  66% /
+`);
+let files=[['..',1,'',''],['backups',1,'','deploy'],['logs',1,'','root'],['site',1,'','www-data'],['.bashrc',0,'3,5 КБ','deploy'],['deploy.sh',0,'1,2 КБ','deploy'],['nginx.conf',0,'2,4 КБ','root'],['report-2026.csv',0,'18 МБ','deploy'],['video-intro.mp4',0,'240 МБ','deploy']];
+let docs={'nginx.conf':`server {
+    listen 80;
+    server_name web-01.example.com;
+    root /var/www/site;
+
+    location / {
+        try_files $uri $uri/ =404;
+    }
+}
+`};
+let procs=[['nginx',812,'www-data',4.1,48],['postgres',901,'postgres',2.7,310],['node app.js',1440,'deploy',11.5,182],['sshd',655,'root',0.1,9],['tail -f access.log',2210,'deploy',0.0,2],['cron',702,'root',0.0,3]];
+let services=[['nginx','Веб-сервер',1],['postgresql','База данных',1],['docker','Контейнеры',1],['ssh','Удалённый доступ',1],['backup-timer','Ночные копии',0]];
+
+/* ---- navigation: every screen, sheet and dialog is a history entry, so the system “Back” closes it ---- */
+let stack=[{s:'welcome'}];
+/* inside the page of a link the History API belongs to the viewer: the demo keeps its own stack there */
+const framed=window.self!==window.parent;
+const hPush=d=>{if(!framed)history.pushState({d},'')},hReset=()=>{if(!framed)history.replaceState({d:1},'')},hBack=()=>{if(framed)setTimeout(()=>{if(stack.length>1){stack.pop();render()}},0);else history.back()};
+const peek=()=>stack[stack.length-1];
+function go(v){S.err='';S.sel=null;stack.push(v);hPush(stack.length);render()}
+function swap(v){stack[stack.length-1]=v;render()}
+function back(){if(S.sel){S.sel=null;render();return}if(stack.length>1)hBack();else toast('Здесь «Назад» свернёт приложение, сессии останутся открытыми')}
+addEventListener('popstate',e=>{const d=(e.state&&e.state.d)||1;if(d<stack.length){stack.length=d;render()}else if(d>stack.length)history.back()});
+const base=()=>{for(let i=stack.length-1;i>=0;i--)if(!stack[i].o)return stack[i]};
+let toastT;
+function toast(text){document.querySelectorAll('.toast').forEach(x=>x.remove());const d=document.createElement('div');d.className='toast';d.textContent=text;$('#device').append(d);clearTimeout(toastT);toastT=setTimeout(()=>d.remove(),2600)}
+
+/* ---- screens ---- */
+function rows(){const q=S.q.toLowerCase();let h='';for(const f of [...new Set(servers.map(s=>s.f))]){const l=servers.filter(s=>s.f===f&&(s.name+s.host+s.user).toLowerCase().includes(q));if(!l.length)continue;const c=S.closed[f]&&!q;h+=`<div class="folder" data-a="folder" data-v="${esc(f)}">${ic('folder')}<span class="t">${esc(f)}</span><small>${l.length}</small> ${c?'▸':'▾'}</div>`;if(!c)for(const s of l)h+=`<div class="item${s.id===S.cur&&wide?' sel':''}" data-a="open" data-v="${s.id}" data-long="srvMenu"><i class="dot${S.open.includes(s.id)?' up':''}"></i><div class="t"><b>${esc(s.name)}</b><small>${esc(s.user)}@${esc(s.host)}:${s.port}</small></div></div>`}return h||'<p class="placeholder">Ничего не найдено</p>'}
+const serverList=()=>`<div class="bar"><div class="title"><b>d256 Shell</b><small>Открыто сессий: ${S.open.length}</small></div>${S.open.length?btn('switch',`<span class="count">${S.open.length}</span>`,'flat','','Открытые серверы'):''}${btn('settings',ic('gear'),'flat','','Настройки')}${btn('lockNow',ic('lock'),'flat','','Заблокировать')}</div><div class="scroll" id="rows">${rows()}</div><div class="bottom"><input id="q" placeholder="Поиск по имени и адресу" value="${esc(S.q)}" data-kb>${btn('add',ic('plus'),'primary','','Добавить сервер')}</div>`;
+
+const head=(title,sub,extra='')=>`<div class="bar" id="head">${wide?'':btn('back',ic('back'),'flat','','Назад')}<div class="title" data-a="switch" role="button"><b>${title}</b><small>${sub}</small></div>${extra}</div>`;
+const nav=k=>`<div class="nav">${[['term','term','Терминал'],['files','folder','Файлы'],['tasks','tasks','Задачи']].map(([s,i,n])=>btn('tab',ic(i)+n,k===s?'on':'',s)).join('')}</div>`;
+function words(html){let i=0;return html.split(/(<[^>]*>)/).map(x=>x[0]==='<'?x:x.replace(/&(?:amp|lt|gt|quot);|\n|[^\s&]+|[^\S\n]+|&/g,w=>{if(w==='\n')return w;const n=i++;return `<span data-w="${n}"${S.sel&&n>=Math.min(...S.sel)&&n<=Math.max(...S.sel)?' class="sel"':''}>${w}</span>`})).join('')}
+const selBar=()=>S.sel?`<div class="selbar">${btn('copy','Копировать','primary')}${btn('selAll','Всё')}${btn('selOff',ic('close'),'flat','','Отменить выделение')}</div>`:'';
+function session(k,extra,body){const s=srv();return `<div class="session tabs">${head(esc(s.name)+' ▾',esc(s.user+'@'+s.host),extra+btn('switch',`<span class="count">${S.open.length}</span>`,'flat','','Открытые серверы'))}<div class="body">${S.lost===s.id?lostBox():''}${body}</div>${nav(k)}</div>`}
+const lostBox=()=>`<div class="lost"><b class="r">Связь потеряна</b><div class="muted">Сеть сменилась (Wi‑Fi → мобильная). Повтор через <span id="cd">5</span> с. Вывод терминала сохранён.</div><div class="acts">${btn('stay','Не повторять','flat')}${btn('reconnect','Переподключить','primary')}</div></div>`;
+
+const keys=['Ctrl','Alt','Esc','Tab','↑','Встав.','|','/','~','←','↓','→'];
+const termScreen=()=>session('term',btn('kb','⌨','flat','','Клавиатура'),`${selBar()}<div id="term" class="${S.sel?'selecting':''}" style="font-size:${S.font}px">${words(term(S.cur)+`<span class="g">${esc(srv().user+'@'+srv().name)}</span>:~$ `)}</div><div class="line"><input id="cmd" placeholder="Команда" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-kb>${btn('run','⏎','primary','','Выполнить')}</div><div class="keys">${keys.map(k=>btn('key',k,S.mods[k]?'on':'',k)).join('')}</div>`);
+
+const filesScreen=()=>session('files',btn('search',ic('search'),'flat','','Поиск'),`<div class="chips">${btn('none','/','')}${btn('none','home','')}${btn('none',esc(srv().user),'on')}</div><div class="scroll">${files.map(([n,d,z,o])=>`<div class="item" data-a="file" data-v="${esc(n)}" data-long="fileMenu"><span style="color:${d?'var(--folder)':'var(--muted)'}">${ic(d?'folder':'file')}</span><div class="t"><b>${esc(n)}</b><small>${d?o:z+' · '+o}</small></div>${n==='..'?'':btn('fileMenu',ic('more'),'flat',n,'Действия')}</div>`).join('')}</div>${S.xfer?`<div class="xfer"><div class="t"><b>${esc(S.xfer.name)}</b><div class="meter"><i id="xf" style="width:${S.xfer.p}%"></i></div></div>${btn('cancelX',ic('close'),'flat','','Отменить')}</div>`:''}<div class="bottom">${btn('upload',ic('up')+'Загрузить','primary')}<span class="t"></span>${btn('mkdir',ic('plus')+'Папка')}</div>`);
+
+function editor(){const n=peek().o?base().file:peek().file;return `<div class="session">${head(esc(n)+(S.dirty?' •':''),'UTF-8 · LF · '+esc(srv().name),btn('saveDoc',ic('save'),S.dirty?'primary':'flat','','Сохранить'))}<div class="body"><textarea id="ed" spellcheck="false" autocapitalize="off" autocorrect="off" data-kb>${esc(docs[n]??'#!/bin/sh\n# '+n+'\nset -e\necho "deploy"\n')}</textarea><div class="keys">${['Tab','↑','↓','←','→','Встав.','{','}','|','/','~','$'].map(k=>btn('edKey',k,'',k)).join('')}</div></div></div>`}
+
+function chart(seed){let p='',y=30;for(let i=0;i<=20;i++){y=Math.max(6,Math.min(44,y+Math.sin(i*seed)*9));p+=` L${i*5} ${y.toFixed(1)}`}return `<svg class="chart" viewBox="0 0 100 48" preserveAspectRatio="none"><path d="M0 48${p} L100 48Z"/></svg>`}
+function tasksBody(){if(S.tab==='perf')return `<div class="scroll"><div class="cards">${[['Процессор','18 %','4 ядра · 2,4 ГГц',1.7],['Память','3,1 ГБ','из 8 ГБ (39 %)',.9],['Диск sda','2,4 МБ/с','занято 66 %',2.3],['Сеть ens3','8,6 Мбит/с','приём 7,1 · отдача 1,5',3.1]].map(([n,v,s,k])=>`<div class="card" data-a="none"><small>${n}</small><b>${v}</b>${chart(k)}<small>${s}</small></div>`).join('')}<div class="card"><small>Место на /</small><b>33 ГБ</b><div class="meter"><i style="width:66%;background:var(--warn)"></i></div><small>свободно из 98 ГБ</small></div><div class="card"><small>Время работы</small><b>23 дн.</b><small>Нагрузка 0,42 0,37 0,31</small></div></div></div>`;
+ if(S.tab==='proc')return `<div class="scroll">${[...procs].sort((a,b)=>b[3]-a[3]).map(p=>`<div class="item" data-a="procMenu" data-v="${p[1]}"><div class="t"><b>${esc(p[0])}</b><small>PID ${p[1]} · ${p[2]}</small></div><div style="text-align:right"><b>${p[3]} %</b><br><small>${p[4]} МБ</small></div></div>`).join('')}</div>`;
+ return `<div class="scroll">${services.map((s,i)=>`<div class="item" data-a="svcMenu" data-v="${i}"><i class="dot${s[2]?' up':''}"></i><div class="t"><b>${s[0]}</b><small>${s[1]} · ${s[2]?'работает':'остановлена'}</small></div>${ic('more')}</div>`).join('')}</div>`}
+const tasksScreen=()=>session('tasks','',`<div class="seg">${[['perf','Производительность'],['proc','Процессы'],['svc','Службы']].map(([k,n])=>btn('ttab',n,S.tab===k?'on':'',k)).join('')}</div>${tasksBody()}`);
+
+const addScreen=()=>`<div class="session">${head('Новый сервер','Сохраняется в зашифрованном хранилище')}<div class="scroll"><div class="form"><label>Название<input placeholder="web-02" data-kb></label><div class="two"><label style="flex:3">Адрес<input id="fhost" placeholder="host.example.com" inputmode="url" autocapitalize="off" data-kb></label><label>Порт<input value="22" inputmode="numeric" data-kb></label></div><label>Пользователь<input autocapitalize="off" data-kb></label><label>Вход<select><option>Пароль</option><option>Ключ из хранилища</option></select></label><label>Пароль<input type="password" autocomplete="off" data-kb></label><label>Папка<select><option>Дом</option><option selected>Работа</option><option>Сеть</option></select></label><label>Через узел (jump)<select><option>Напрямую</option><option>router-lab</option></select></label>${btn('test','Проверить подключение')}</div></div><div class="bottom">${btn('back','Отмена','flat')}<span class="t"></span>${btn('saveSrv','Сохранить','primary')}</div></div>`;
+
+const setRow=(a,n,s,v='')=>`<div class="item" data-a="${a}"><div class="t"><b>${n}</b><small style="white-space:normal">${s}</small></div><span class="a">${v}</span></div>`;
+const settingsScreen=()=>`<div class="session">${head('Настройки','')}<div class="scroll">${setRow('theme','Тема','Тёмная или светлая',S.theme==='dark'?'Тёмная':'Светлая')}${setRow('none','Язык','8 языков, как на ПК','Русский')}${setRow('bio','Вход по отпечатку','Открывает хранилище без мастер-пароля. После перезагрузки телефона нужен пароль',S.bio?'Вкл':'Выкл')}${setRow('none','Блокировать через','Без действий в приложении','5 мин')}${setRow('none','Держать соединения в фоне','Постоянное уведомление; расходует батарею','Вкл')}<div class="item"><div class="t"><b>Шрифт терминала</b><small>Также щипком двумя пальцами</small></div>${btn('fontStep','A−','',-1)}<b>${S.font}</b>${btn('fontStep','A+','',1)}</div>${setRow('none','Ряд клавиш','Порядок и набор кнопок','12 кнопок')}${setRow('noshot','Запретить снимки экрана','Во всём приложении. На экранах с паролями запрещены всегда',S.noshot?'Вкл':'Выкл')}${setRow('importHere','Импортировать с ПК','Зашифрованный файл хранилища и его мастер-пароль','›')}${setRow('none','О программе','d256 Shell 1.12.0 (демо) · GPL-3.0-only','›')}</div></div>`;
+
+const pwField=(id,label)=>`<label>${label}<input id="${id}" type="password" autocomplete="off" data-kb></label>`;
+const lockScreen=()=>{const pw=!S.bio||S.master;return `<div class="lock"><h2 style="margin:0">d256 Shell</h2><span class="muted">Хранилище заблокировано</span>${pw?'':btn('unlock',ic('finger'),'finger','','Приложите палец')}<div class="form">${pw?pwField('m1','Мастер-пароль')+btn('unlock','Разблокировать','primary')+(S.bio?btn('master','По отпечатку','flat'):''):btn('master','Ввести мастер-пароль','flat')}</div></div>`};
+const welcomeScreen=()=>`<div class="lock"><h2 style="margin:0">d256 Shell</h2><p class="muted" style="text-align:center">Первый запуск. Серверы и пароли хранятся в зашифрованном хранилище на телефоне.</p><div class="form">${btn('create','Создать новое хранилище','primary')}${btn('importFirst',ic('down')+'Импортировать с ПК')}</div></div>`;
+const page=(title,sub,body,foot)=>`<div class="session">${head(title,sub)}<div class="scroll">${body}</div><div class="bottom">${btn('back','Назад','flat')}<span class="t"></span>${foot}</div></div>`;
+const createScreen=()=>page('Новое хранилище','Шаг 1 из 1',`<div class="form">${pwField('m1','Мастер-пароль (не короче 8 знаков)')}${pwField('m2','Повторите')}<div class="err">${esc(S.err)}</div><p class="muted">Восстановить забытый пароль нельзя. Вход по отпечатку включается потом в настройках. Это демо: не вводите настоящий пароль.</p></div>`,btn('doCreate','Создать','primary'));
+const importScreen=()=>page('Импорт с ПК',S.file?'Шаг 2 из 2':'Шаг 1 из 2',`<div class="form"><p class="muted">Скопируйте с компьютера зашифрованный файл хранилища (vault.bin из папки data) и выберите его здесь. На телефон он попадает только зашифрованным.</p>${btn('pickFile',ic('file')+(S.file?'vault.bin · 14 КБ':'Выбрать файл'))}${S.file?pwField('m1','Мастер-пароль этого файла')+'<div class="err">'+esc(S.err)+'</div>'+(S.imp==='first'?btn('dupDemo','Демо: а если серверы уже есть?','flat'):''):''}</div>`,S.file?btn('doImport','Расшифровать и импортировать','primary'):'');
+const DUP=[['skip','Пропустить'],['replace','Заменить'],['both','Оставить оба']];
+const dupScreen=()=>page('Серверы уже есть','Совпали пользователь, адрес и порт',`<div class="choice"><b>Для всех сразу</b><div class="seg">${DUP.map(([k,n])=>btn('dupAll',n,Object.values(S.dup).every(x=>x===k)?'on':'',k)).join('')}</div></div>${Object.keys(S.dup).map(id=>{const x=servers.find(q=>q.id===id);return `<div class="choice"><b>${esc(x.name)}</b><br><small>${esc(x.user)}@${esc(x.host)}:${x.port} · на телефоне изменён 28.12, в файле 30.12</small><div class="seg">${DUP.map(([k,n])=>btn('dupOne',n,S.dup[id]===k?'on':'',id+':'+k)).join('')}</div></div>`}).join('')}<p class="muted" style="padding:10px 14px">Остальные 4 сервера из файла новые и будут добавлены. «Заменить» берёт запись и пароль из файла, «Оставить оба» добавит вторую с пометкой «(ПК)».</p>`,btn('applyImport','Импортировать','primary'));
+
+/* ---- sheets and dialogs ---- */
+const act=(a,n,v='',cls='')=>`<div class="item ${cls}" data-a="${a}" data-v="${esc(v)}">${n}</div>`;
+function overlay(o){const v=o.v;let h='',center=false;
+ if(o.o==='switch')h=`<h3>Открытые серверы</h3>${S.open.map(id=>{const s=servers.find(x=>x.id===id);return `<div class="item${id===S.cur?' sel':''}" data-a="pick" data-v="${id}"><i class="dot up"></i><div class="t"><b>${s.name}</b><small>${s.user}@${s.host}</small></div>${btn('closeS',ic('close'),'flat',id,'Закрыть сессию')}</div>`}).join('')}${act('toList',ic('plus')+'Подключиться ещё')}<p class="muted">Быстрый переход: смахните по заголовку влево или вправо.</p>`;
+ if(o.o==='fileMenu'){const d=(files.find(f=>f[0]===v)||[])[1];h=`<h3>${esc(v)}</h3>${d?'':act('edit',ic('file')+'Изменить',v)}${act('download',ic('down')+'Скачать',v)}${act('none',ic('file')+'Переименовать')}${act('none',ic('lock')+'Права и владелец')}${act('who',ic('search')+'Кто использует',v)}${act('copyPath',ic('paste')+'Копировать путь',v)}${act('delAsk',ic('close')+'Удалить',v,'r')}`}
+ if(o.o==='srvMenu'){const s=servers.find(x=>x.id===v);h=`<h3>${s.name}</h3>${act('open','Подключиться',v)}${act('add','Изменить')}${act('none','Дублировать')}${act('none','Переместить в папку')}${act('srvDelAsk','Удалить',v,'r')}`}
+ if(o.o==='who')h=`<h3>Кто использует «${esc(v)}»</h3><div class="item"><div class="t"><b>nginx</b><small>PID 812 · www-data · открыт на чтение</small></div>${btn('killAsk','Завершить','',812)}</div><div class="item"><div class="t"><b>tail -f access.log</b><small>PID 2210 · deploy · рабочая папка здесь</small></div>${btn('killAsk','Завершить','',2210)}</div><p class="muted">Процессы других пользователей видны только с правами root.</p>`;
+ if(o.o==='upload')h=`<h3>Загрузить на сервер</h3>${act('doUpload',ic('file')+'Файлы с телефона',  'photo-rack.jpg')}${act('doUpload',ic('folder')+'Папку целиком','site-assets')}<p class="muted">Откроется системный выбор файлов Android.</p>`;
+ if(o.o==='procMenu'){const p=procs.find(x=>x[1]==v);if(!p)return'';h=`<h3>${esc(p[0])} · PID ${p[1]}</h3>${act('none','Свойства')}${act('none','Приостановить')}${act('none','Приоритет')}${act('killAsk','Завершить',v,'r')}`}
+ if(o.o==='svcMenu'){const s=services[v];h=`<h3>${s[0]}</h3>${act('svcAsk',s[2]?'Остановить':'Запустить',v)}${act('svcAsk','Перезапустить','r'+v)}<p class="muted">Нужны права root. sudo программа не вызывает.</p>`}
+ if(o.o==='hostkey'){center=true;h=`<h3>Ключ сервера неизвестен</h3><p>Первое подключение к <b>${esc(srv().host)}</b>. Сравните отпечаток с тем, что дал администратор.</p><div class="fp">ED25519<br>SHA256:Qm7cDEMOxP2fL9aKdEMOnotArealKey4sVt0Zr8wYhU</div><div class="acts">${btn('back','Отмена','flat')}${btn('trust','Доверять и подключиться','primary')}</div>`}
+ if(o.o==='confirm'){h=`<h3>${esc(o.title)}</h3><p>${esc(o.text)}</p><div class="slide" data-yes="${o.yes}" data-v="${esc(v)}">Сдвиньте вправо: ${esc(o.label.toLowerCase())}<div class="knob">»</div></div><div class="acts">${btn('back','Отмена','',``)}</div>`}
+ if(o.o==='paste'){center=true;const n=S.clip.replace(/\n+$/,'').split('\n').length;h=`<h3>Вставить несколько строк?</h3><p>Строк: ${n}. Каждая выполнится сразу, как команда.</p><div class="pre">${esc(S.clip)}</div><div class="acts">${btn('back','Отмена','flat')}${btn('pasteJoin','В одну строку')}${btn('pasteRun','Выполнить все','danger')}</div>`}
+ return `<div class="veil${center?' center':''}" data-a="veil"><div class="sheet" data-a="none">${h}</div></div>`}
+
+/* ---- render ---- */
+let wide=false;
+function render(){const dev=$('#device'),phone=document.body.classList.contains('phone');const w=dev.clientWidth,h=phone?innerHeight:dev.clientHeight;
+ wide=w>=700&&h>=500;dev.classList.toggle('wide',wide);dev.classList.toggle('land',w>h&&h<520);
+ const v=base();document.querySelectorAll('.veil').forEach(x=>x.remove());
+ const screens={welcome:welcomeScreen,create:createScreen,import:importScreen,dup:dupScreen,lock:lockScreen,add:addScreen,settings:settingsScreen,term:termScreen,files:filesScreen,tasks:tasksScreen,editor:editor,servers:()=>wide?'<p class="placeholder">Выберите сервер слева</p>':serverList()};
+ const keep=$('#main .scroll')&&$('#main').dataset.s===v.s?$('#main .scroll').scrollTop:0;
+ const secret=['lock','create','import','add'].includes(v.s);
+ $('#main').innerHTML=(secret||S.noshot?`<div class="secure">Снимки экрана запрещены${secret?': на экране пароли':''}</div>`:'')+screens[v.s]();$('#main').dataset.s=v.s;if(keep&&$('#main .scroll'))$('#main .scroll').scrollTop=keep;
+ const side=wide&&['servers','term','files','tasks','editor','settings','add'].includes(v.s);
+ $('#list').innerHTML=side?serverList():'';$('#list').style.display=side?'':'none';
+ if(peek().o)$('#app').insertAdjacentHTML('beforeend',overlay(peek()));
+ const t=$('#term');if(t)t.scrollTop=t.scrollHeight}
+function keyboard(on){if(document.body.classList.contains('phone'))return;$('#device').classList.toggle('kb',on);const t=$('#term');if(t)t.scrollTop=t.scrollHeight}
+$('#kbd').innerHTML=['йцукенгшщзх','фывапролджэ','ячсмитьбю⌫'].map(r=>`<div>${[...r].map(c=>`<i>${c}</i>`).join('')}</div>`).join('')+'<div><i>123</i><i style="max-width:200px">пробел</i><i data-a="hideKb">▾</i></div>';
+
+function connect(id){S.cur=id;if(!S.open.includes(id)){if(id==='stage'||id==='media'||id==='rt'){base().s!=='term'&&stack.push({s:'term'},{o:'hostkey'});hPush(stack.length-1);hPush(stack.length);render();return}S.open.push(id)}session_go('term')}
+/* a session screen is one step above the list: switching tabs and servers does not pile up history */
+function session_go(s){const v={s};if(base().s==='servers'){if(peek().o){stack[stack.length-1]=v;render()}else go(v)}else if(peek().o){hBack();setTimeout(()=>swap(v),30)}else swap(v)}
+function closeThen(fn){if(peek().o){hBack();setTimeout(()=>{fn();render()},30)}else{fn();render()}}
+function out(text){terms[S.cur]=term(S.cur)+text}
+const answers={ls:'backups  deploy.sh  logs  nginx.conf  site',pwd:'/home/deploy',whoami:'deploy'};
+function run(){const i=$('#cmd'),c=i.value.trim(),s=srv();out(`<span class="g">${esc(s.user+'@'+s.name)}</span>:~$ ${esc(c)}\n${c?esc(answers[c]||'демо: команда «'+c+'» не выполняется')+'\n':''}`);S.mods={};render();const n=$('#cmd');n.focus()}
+function progress(name){S.xfer={name,p:0};clearInterval(S.timer);S.timer=setInterval(()=>{if(!S.xfer)return clearInterval(S.timer);S.xfer.p+=8;const x=$('#xf');if(x)x.style.width=S.xfer.p+'%';if(S.xfer.p>=100){clearInterval(S.timer);toast('Готово: '+S.xfer.name);S.xfer=null;if(!peek().o)render()}},300)}
+function insert(el,t){const a=el.selectionStart,b=el.selectionEnd;el.setRangeText(t,a,b,'end');el.focus()}
+const A={
+ none(){},back,veil:back,hideKb(){document.activeElement.blur();keyboard(false)},
+ sysHome(){toast('Приложение свёрнуто. Уведомление: «3 сессии активны»')},sysRecent(){toast('В списке недавних содержимое скрыто')},
+ unlock(){const i=$('#m1');if(i&&!i.value){toast('Введите мастер-пароль (в демо любой)');return}S.master=false;stack=[{s:'servers'}];hReset();S.err='';keyboard(false);render()},
+ master(){S.master=!S.master;render()},
+ create(){go({s:'create'})},importFirst(){S.file=false;S.imp='first';go({s:'import'})},importHere(){S.file=false;S.imp='more';go({s:'import'})},
+ doCreate(){const a=$('#m1').value,b=$('#m2').value;if(a.length<8||a!==b){S.err=a.length<8?'Пароль короче 8 знаков':'Пароли не совпадают';render();return}stack=[{s:'servers'}];hReset();S.open=[];S.err='';render();toast('Хранилище создано')},
+ pickFile(){S.file=true;render()},dupDemo(){swap({s:'dup'})},
+ doImport(){if(!$('#m1').value){S.err='Неверный пароль: файл не расшифрован';render();return}S.err='';if(S.imp==='more')swap({s:'dup'});else{stack=[{s:'servers'}];hReset();render();toast('Импортировано серверов: 6')}},
+ dupAll(k){for(const i in S.dup)S.dup[i]=k;render()},dupOne(x){const [i,k]=x.split(':');S.dup[i]=k;render()},
+ applyImport(){const c=Object.values(S.dup),n=k=>c.filter(x=>x===k).length;stack=[{s:'servers'}];hReset();render();toast(`Добавлено 4, заменено ${n('replace')}, пропущено ${n('skip')}, вторых копий ${n('both')}`)},
+ fontStep(d){S.font=Math.max(10,Math.min(24,S.font+Number(d)));render()},noshot(){S.noshot=!S.noshot;render()},
+ copy(){const t=[...document.querySelectorAll('#term .sel')];let o='',prev;for(const e of t){if(prev){const r=document.createRange();r.setStartAfter(prev);r.setEndBefore(e);o+=r.toString()}o+=e.textContent;prev=e}S.clip=o;S.sel=null;render();try{navigator.clipboard.writeText(o).catch(()=>{})}catch{}toast('Скопировано: '+o.length+' зн.')},
+ selAll(){S.sel=[0,document.querySelectorAll('#term [data-w]').length-1];render()},selOff(){S.sel=null;render()},
+ pasteJoin(){closeThen(()=>setTimeout(()=>{insert($('#cmd'),S.clip.trim().split('\n').join('; '));toast('Не выполнено: проверьте и нажмите ⏎')},0))},
+ pasteRun(){closeThen(()=>{for(const c of S.clip.trim().split('\n'))out(`<span class="g">${esc(srv().user+'@'+srv().name)}</span>:~$ ${esc(c)}\nдемо: не выполняется\n`)})},lockNow(){S.master=false;go({s:'lock'})},
+ folder(f){S.closed[f]=!S.closed[f];render()},open(id){connect(id)},
+ add(){if(peek().o)swap({s:'add'});else go({s:'add'})},settings(){go({s:'settings'})},
+ saveSrv(){toast('Демо: сервер сохранён');back()},test(){toast($('#fhost').value?'Соединение установлено (демо)':'Укажите адрес')},
+ switch(){if(S.open.length)go({o:'switch'})},
+ pick(id){S.cur=id;session_go(['term','files','tasks'].includes(base().s)?base().s:'term')},
+ toList(){closeThen(()=>{while(stack.length>1&&peek().s!=='servers'){stack.pop()}})},
+ closeS(id){S.open=S.open.filter(x=>x!==id);delete terms[id];if(S.cur===id)S.cur=S.open[0]||'web';if(!S.open.length){hBack();setTimeout(()=>{stack=[{s:'servers'}];render()},30)}else render()},
+ tab(s){swap({s})},ttab(k){S.tab=k;render()},
+ trust(){if(!S.open.includes(S.cur))S.open.push(S.cur);hBack();toast('Ключ записан в known_hosts программы')},
+ kb(){const on=!$('#device').classList.contains('kb');if(on){$('#cmd').focus();keyboard(true)}else A.hideKb()},
+ run,
+ key(k){const i=$('#cmd');if(k==='Ctrl'||k==='Alt'){S.mods[k]=!S.mods[k];document.querySelectorAll(`.keys [data-v="${k}"]`).forEach(b=>b.classList.toggle('on',S.mods[k]));return}
+  if(k==='Встав.'){if(S.clip.trim().includes('\n')){i.blur();keyboard(false);go({o:'paste'});return}insert(i,S.clip.trim());toast('Вставлено из буфера. Не выполнено: нажмите ⏎')}
+  else if(k==='Esc'){i.value='';S.mods={};toast('Esc')}
+  else if(k==='Tab'){if(i.value&&'nginx.conf'.startsWith(i.value.split(' ').pop()))i.value=i.value.replace(/\S*$/,'nginx.conf');else toast('Tab: дополнение')}
+  else if(k==='↑')i.value='df -h /';else if(k==='↓')i.value='';
+  else if(k==='←'||k==='→'){const p=i.selectionStart+(k==='←'?-1:1);i.focus();i.setSelectionRange(p,p)}
+  else insert(i,k)},
+ edKey(k){const e=$('#ed');if(k.length===1&&!'↑↓←→'.includes(k))insert(e,k);else if(k==='Tab')insert(e,'    ');else if(k==='Встав.')insert(e,S.clip);else{let p=e.selectionStart;if(k==='←')p--;if(k==='→')p++;if(k==='↑')p=e.value.lastIndexOf('\n',p-1);if(k==='↓'){p=e.value.indexOf('\n',p)+1||e.value.length}e.focus();p=Math.max(0,p);e.setSelectionRange(p,p);return}S.dirty=true},
+ saveDoc(){docs[peek().file]=$('#ed').value;S.dirty=false;render();toast('Сохранено на сервере')},
+ file(n){const f=files.find(x=>x[0]===n);if(f[1])toast('Демо: открыта папка '+n);else if(/mp4|csv/.test(n))go({o:'fileMenu',v:n});else go({s:'editor',file:n})},
+ fileMenu(n){if(n!=='..')go({o:'fileMenu',v:n})},srvMenu(id){go({o:'srvMenu',v:id})},
+ edit(n){swap({s:'editor',file:n})},
+ download(n){closeThen(()=>progress('Скачивание '+n+' → Загрузки'))},
+ upload(){go({o:'upload'})},doUpload(n){closeThen(()=>{if(!files.some(f=>f[0]===n))files.push([n,n.includes('.')?0:1,'4,1 МБ',srv().user]);progress('Загрузка '+n)})},
+ cancelX(){S.xfer=null;render()},mkdir(){toast('Демо: имя новой папки')},search(){toast('Демо: поиск по папке')},
+ copyPath(n){toast('/home/'+srv().user+'/'+n);back()},
+ who(n){swap({o:'who',v:n})},
+ delAsk(n){swap({o:'confirm',title:'Удалить «'+n+'»?',text:'Файл на сервере будет удалён без корзины.',yes:'del',label:'Удалить',v:n})},
+ del(n){closeThen(()=>{files=files.filter(f=>f[0]!==n);toast('Удалено: '+n)})},
+ procMenu(p){go({o:'procMenu',v:p})},
+ killAsk(p){const x=procs.find(q=>q[1]==p);if(!x)return toast('Процесса уже нет');const v={o:'confirm',title:'Завершить '+x[0]+'?',text:'PID '+p+'. Несохранённые данные процесса пропадут.',yes:'kill',label:'Завершить',v:p};peek().o==='procMenu'?swap(v):go(v)},
+ kill(p){procs=procs.filter(x=>x[1]!=p);back();toast('Процесс завершён')},
+ svcMenu(i){go({o:'svcMenu',v:i})},
+ svcAsk(v){const again=String(v)[0]==='r',x=services[String(v).replace('r','')];if(!again&&!x[2]){A.svc(v);return}swap({o:'confirm',title:(again?'Перезапустить ':'Остановить ')+x[0]+'?',text:'Служба «'+x[1]+'» на сервере '+srv().name+' перестанет отвечать'+(again?' на время перезапуска.':'.'),yes:'svc',label:again?'Перезапустить':'Остановить',v})},
+ srvDelAsk(id){const x=servers.find(q=>q.id===id);swap({o:'confirm',title:'Удалить сервер '+x.name+'?',text:'Запись и сохранённый пароль будут удалены из хранилища.',yes:'srvDel',label:'Удалить',v:id})},
+ srvDel(id){closeThen(()=>{servers.splice(servers.findIndex(q=>q.id===id),1);S.open=S.open.filter(x=>x!==id);if(S.cur===id)S.cur=S.open[0]||servers[0].id;toast('Сервер удалён')})},
+ svc(v){const again=String(v)[0]==='r',s=services[String(v).replace('r','')];s[2]=again?1:1-s[2];back();toast(s[0]+': '+(again?'перезапущена':s[2]?'запущена':'остановлена'))},
+ theme(){setTheme(S.theme==='dark'?'light':'dark')},bio(){S.bio=!S.bio;render();toast(S.bio?'Демо: здесь Android спросит палец, а программа мастер-пароль':'Вход по отпечатку выключен')},
+ stay(){S.lost=null;clearInterval(S.cdT);render();toast('Сессия оставлена отключённой')},
+ reconnect(){S.lost=null;clearInterval(S.cdT);out('<span class="a">— переподключено, запущена новая оболочка —</span>\n');render()},
+};
+function setTheme(t){S.theme=t;document.documentElement.classList.toggle('light',t==='light');render()}
+function drop(){if(!['term','files','tasks'].includes(base().s)){stack=[{s:'servers'},{s:'term'}];hReset();hPush(2)}S.lost=S.cur;render();let n=5;clearInterval(S.cdT);S.cdT=setInterval(()=>{const c=$('#cd');if(--n<=0)A.reconnect();else if(c)c.textContent=n},1000)}
+/* jump to a screen from the demo panel */
+function show(k){S.master=false;S.lost=null;clearInterval(S.cdT);keyboard(false);
+ if(['lock','welcome'].includes(k))stack=[{s:k}];else if(k==='dup'){S.imp='more';stack=[{s:'servers'},{s:'settings'},{s:'dup'}]}else if(k==='paste'){S.clip='sudo apt update\nsudo apt upgrade -y\nsudo reboot';stack=[{s:'servers'},{s:'term'},{o:'paste'}]}else if(k==='confirm')stack=[{s:'servers'},{s:'files'},{o:'confirm',title:'Удалить «nginx.conf»?',text:'Файл на сервере будет удалён без корзины.',yes:'del',label:'Удалить',v:'nginx.conf'}];else{stack=[{s:'servers'}];if(k==='editor')stack.push({s:'files'},{s:'editor',file:'nginx.conf'});else if(k==='menu')stack.push({s:'files'},{o:'fileMenu',v:'nginx.conf'});else if(k==='hostkey'){S.cur='stage';stack.push({s:'term'},{o:'hostkey'})}else if(k!=='servers')stack.push({s:k})}
+ hReset();for(let i=2;i<=stack.length;i++)hPush(i);S.err='';S.sel=null;render()}
+
+const SIZES={'360×740':[360,740],'412×892':[412,892],'Альбомная 740×360':[740,360],'Планшет 1180×760':[1180,760],'Планшет книжный 800×1180':[800,1180]};
+let size='412×892';
+function fit(){const phone=Math.min(screen.width,screen.height)<600&&Math.min(innerWidth,innerHeight)<600||innerWidth<500;document.body.classList.toggle('phone',phone);const d=$('#device');
+ if(!phone){const [w,h]=SIZES[size];const H=h+48;d.style.width=w+'px';d.style.height=h+'px';const top_=$('#demo').offsetHeight;$('#stage').style.top=top_+'px';d.style.transform=`scale(${Math.min(1,(innerWidth-40)/(w+16),(innerHeight-top_-24)/(h+16))})`}else $('#stage').style.top=''}
+$('#demo').innerHTML=Object.keys(SIZES).map(n=>`<button data-size="${n}">${n}</button>`).join('')+[['welcome','Первый запуск'],['dup','Импорт: повторы'],['paste','Вставка строк'],['confirm','Опасное действие'],['lock','Блокировка'],['servers','Серверы'],['add','Добавить'],['term','Терминал'],['files','Файлы'],['menu','Меню файла'],['editor','Редактор'],['tasks','Задачи'],['settings','Настройки'],['hostkey','Ключ сервера']].map(([k,n])=>`<button data-show="${k}">${n}</button>`).join('')+'<button data-drop>Обрыв связи</button><button data-theme>Тема</button>';
+$('#demo').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;document.body.classList.remove('open');if(b.dataset.size){size=b.dataset.size;keyboard(false);fit();render()}else if(b.dataset.show)show(b.dataset.show);else if(b.hasAttribute('data-drop'))drop();else A.theme()});
+$('#demoBtn').onclick=()=>document.body.classList.toggle('open');
+
+/* tap, long press, swipe over the session title */
+let lp,longed=false,sx=0,sy=0,onHead=false;
+const dev=$('#device');
+dev.addEventListener('click',e=>{if(longed){longed=false;return}const el=e.target.closest('[data-a]');if(!el)return;if(el.dataset.a==='veil'&&e.target!==el)return;A[el.dataset.a](el.dataset.v,e)});
+dev.addEventListener('pointerdown',e=>{longed=false;sx=e.clientX;sy=e.clientY;onHead=!!e.target.closest('#head');const el=e.target.closest('[data-long]');if(e.target.closest('button'))return;if(el)lp=setTimeout(()=>{longed=true;navigator.vibrate&&navigator.vibrate(20);A[el.dataset.long](el.dataset.v)},500)});
+dev.addEventListener('pointermove',e=>{if(Math.abs(e.clientX-sx)>10||Math.abs(e.clientY-sy)>10)clearTimeout(lp)});
+['pointerup','pointercancel'].forEach(n=>addEventListener(n,e=>{clearTimeout(lp);if(longed)setTimeout(()=>longed=false,350);const dx=e.clientX-sx;if(n==='pointerup'&&onHead&&Math.abs(dx)>60&&S.open.length>1){let i=S.open.indexOf(S.cur);S.cur=S.open[(i+(dx<0?1:S.open.length-1))%S.open.length];longed=true;setTimeout(()=>longed=false,100);render();toast(srv().name)}onHead=false}));
+dev.addEventListener('contextmenu',e=>{const el=e.target.closest('[data-long]');if(el){e.preventDefault();clearTimeout(lp);if(!peek().o){longed=true;A[el.dataset.long](el.dataset.v)}}});
+/* terminal: pinch for the font, long press and drag to select; danger: slide to the end */
+const fingers=new Map();let pinch=0,selDrag=false,slide=null,hold;
+const wordAt=(x,y)=>{const e=document.elementFromPoint(x,y);return e&&e.dataset.w!==undefined&&e.closest('#term')?Number(e.dataset.w):null};
+function paint(){const [a,b]=[Math.min(...S.sel),Math.max(...S.sel)];document.querySelectorAll('#term [data-w]').forEach(e=>{const n=Number(e.dataset.w);e.classList.toggle('sel',n>=a&&n<=b)})}
+dev.addEventListener('pointerdown',e=>{const k=e.target.closest('.knob');if(k){const t=k.parentElement;slide={k,t,x:e.clientX,s:t.getBoundingClientRect().width/t.offsetWidth,d:0};e.preventDefault();return}
+ if(!e.target.closest('#term'))return;fingers.set(e.pointerId,e);
+ if(fingers.size===2){clearTimeout(hold);const [p,q]=[...fingers.values()];pinch={d:Math.hypot(p.clientX-q.clientX,p.clientY-q.clientY),f:S.font};selDrag=false;return}
+ const w=wordAt(e.clientX,e.clientY);
+ if(S.sel){if(w!==null){const lo=Math.min(...S.sel),hi=Math.max(...S.sel);S.sel=[Math.abs(w-lo)<Math.abs(w-hi)?hi:lo,w];selDrag=true;paint()}return}
+ const x=e.clientX,y=e.clientY;hold=setTimeout(()=>{if(w===null)return;navigator.vibrate&&navigator.vibrate(20);document.activeElement.blur();keyboard(false);S.sel=[w,w];selDrag=true;render()},450);sx=x;sy=y});
+addEventListener('pointermove',e=>{if(slide){const max=slide.t.clientWidth-62;slide.d=Math.max(0,Math.min(max,(e.clientX-slide.x)/slide.s));slide.k.style.left=3+slide.d+'px';slide.max=max;return}
+ if(!fingers.has(e.pointerId))return;fingers.set(e.pointerId,e);
+ if(pinch&&fingers.size===2){const [p,q]=[...fingers.values()];S.font=Math.max(10,Math.min(24,Math.round(pinch.f*Math.hypot(p.clientX-q.clientX,p.clientY-q.clientY)/pinch.d)));const t=$('#term');if(t)t.style.fontSize=S.font+'px';return}
+ if(Math.abs(e.clientX-sx)>10||Math.abs(e.clientY-sy)>10)clearTimeout(hold);
+ if(selDrag&&S.sel){const w=wordAt(e.clientX,e.clientY);if(w!==null){S.sel[1]=w;paint()}}});
+['pointerup','pointercancel'].forEach(n=>addEventListener(n,e=>{clearTimeout(hold);
+ if(slide){const done=n==='pointerup'&&slide.max&&slide.d>=slide.max*.92,t=slide.t;slide.k.style.left='3px';slide=null;if(done)A[t.dataset.yes](t.dataset.v);return}
+ if(fingers.delete(e.pointerId)&&pinch&&fingers.size<2){pinch=0;toast('Шрифт: '+S.font)}selDrag=false}));
+dev.addEventListener('touchmove',e=>{if(e.target.closest('#term')&&(S.sel||e.touches.length>1))e.preventDefault()},{passive:false});
+document.addEventListener('gesturestart',e=>e.preventDefault());
+dev.addEventListener('paste',e=>{if(e.target.id!=='cmd')return;const t=e.clipboardData.getData('text');if(t.trim().includes('\n')){e.preventDefault();S.clip=t;e.target.blur();keyboard(false);go({o:'paste'})}});
+/* a tap on a key must not take the focus away from the input: the keyboard stays */
+dev.addEventListener('mousedown',e=>{if(e.target.closest('.keys,.line button,#kbd'))e.preventDefault()});
+dev.addEventListener('focusin',e=>{if(e.target.matches('[data-kb]')){keyboard(true);setTimeout(()=>e.target.scrollIntoView({block:'nearest'}),50)}});
+dev.addEventListener('focusout',()=>setTimeout(()=>{if(!document.activeElement.matches('[data-kb]'))keyboard(false)},150));
+dev.addEventListener('input',e=>{if(e.target.id==='q'){S.q=e.target.value;$('#rows').innerHTML=rows()}if(e.target.id==='ed')S.dirty=true});
+dev.addEventListener('keydown',e=>{if(e.target.id==='cmd'&&e.key==='Enter')run()});
+const vv=window.visualViewport;const vh=()=>document.documentElement.style.setProperty('--vh',(vv?vv.height:innerHeight)+'px');
+vv&&vv.addEventListener('resize',()=>{vh();scrollTo(0,0)});
+addEventListener('resize',()=>{vh();const a=document.activeElement;fit();if(!a.matches('[data-kb]'))render();else $('#device').classList.toggle('land',innerWidth>innerHeight&&innerHeight<520)});
+hReset();vh();fit();
+const q=new URLSearchParams(location.search);if(q.has('clean'))document.body.classList.add('clean');if(q.get('theme'))S.theme=q.get('theme'),document.documentElement.classList.toggle('light',S.theme==='light');
+render();if(q.get('show'))show(q.get('show'));
+</script>
+</body>
+</html>

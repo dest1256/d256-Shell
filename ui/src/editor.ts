@@ -1,7 +1,7 @@
 // Built-in editor (CodeMirror 6). Ctrl+S writes back through the backend's safe save (conflict check,
 // temp file + atomic replace). Line endings / BOM / final newline are restored exactly by the backend:
 // the editor only ever sees "\n".
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab, cursorCharLeft, cursorCharRight, cursorLineUp, cursorLineDown, indentMore } from '@codemirror/commands';
 import { css } from '@codemirror/lang-css';
 import { html } from '@codemirror/lang-html';
 import { javascript } from '@codemirror/lang-javascript';
@@ -210,6 +210,17 @@ export class EditorPane {
 
   focus(): void {
     this.view?.focus();
+  }
+
+  /** A key of the touch row under the editor: arrows move, Tab indents, anything else is typed. */
+  touchKey(k: string): void {
+    const v = this.view;
+    if (!v) return;
+    const moves: Record<string, typeof cursorCharLeft> = { '←': cursorCharLeft, '→': cursorCharRight, '↑': cursorLineUp, '↓': cursorLineDown };
+    if (k in moves) moves[k](v);
+    else if (k === 'Tab') indentMore(v);
+    else v.dispatch(v.state.replaceSelection(k), { scrollIntoView: true });
+    v.focus();
   }
 
   private toggleWrap(btn: HTMLElement): void {

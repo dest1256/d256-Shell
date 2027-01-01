@@ -1,3 +1,6 @@
+import { exportFlow, importFlow } from './exchange';
+import { icon } from './icons';
+import { isMobile } from './platform';
 import { api, ServerView, Settings, SshInfo } from './api';
 import { connectFlow } from './connect';
 import { clear, h, modal, toast } from './dom';
@@ -83,7 +86,7 @@ export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = '
         err.textContent = errText(e);
       }
     } }, t('Load into the vault…'));
-    const keyBox = h('div', { class: 'col key-box', 'data-testid': 'key-box' }, h('div', { class: 'row' }, keyPath, browse), h('div', { class: 'row' }, h('span', { class: 'muted small grow' }, t('The file stays where it is. Or take the key into the program:')), load), keyText, keyNote, keyPass, h('p', { class: 'muted small' }, t('PuTTY files (.ppk) are not supported: export the key to OpenSSH format. The password, if given, is used only if the server rejects the key.')));
+    const keyBox = h('div', { class: 'col key-box', 'data-testid': 'key-box' }, isMobile ? null : h('div', { class: 'row' }, keyPath, browse), h('div', { class: 'row' }, h('span', { class: 'muted small grow' }, isMobile ? t('The key is kept inside the program, encrypted with the vault.') : t('The file stays where it is. Or take the key into the program:')), load), keyText, keyNote, keyPass, h('p', { class: 'muted small' }, t('PuTTY files (.ppk) are not supported: export the key to OpenSSH format. The password, if given, is used only if the server rejects the key.')));
     const syncKey = () => (keyBox.style.display = useKey.checked ? '' : 'none');
     useKey.addEventListener('change', syncKey);
     syncKey();
@@ -572,6 +575,14 @@ export async function settingsDialog(): Promise<void> {
         field(t('Fill in the password automatically'), mode),
         h('h4', {}, t('Vault')),
         field(t('Auto-lock, minutes (0 = off)'), autoLock),
+        isMobile
+          ? null
+          : h(
+              'div',
+              { class: 'row' },
+              h('button', { type: 'button', 'data-testid': 'set-export', onclick: () => void exportFlow() }, icon('upload', 14), t('Export servers')),
+              h('button', { type: 'button', 'data-testid': 'set-import', onclick: () => void importFlow().then((ok) => ok && window.dispatchEvent(new Event('d256-servers'))) }, icon('download', 14), t('Import servers')),
+            ),
       ),
       tabs.panel('about', h('p', {}, t('Portable SSH client for Windows and Linux: terminal, SFTP file explorer and built-in editor. Data is stored in the data folder next to the program (in Linux, when installed from a package, in ~/.local/share/d256shell).')), h('button', { type: 'button', onclick: () => void aboutDialog(), 'data-testid': 'open-about' }, t('About'))),
       ),

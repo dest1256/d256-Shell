@@ -8,8 +8,9 @@ target/
 /releases/
 ci-logs/
 
-# made by tauri-build
-/src-tauri/gen/
+# made by tauri-build; the Android project is kept
+/src-tauri/gen/*
+!/src-tauri/gen/android/
 
 # limits of this machine: D256_CPUS, D256_MEMORY, D256_JOBS, E2E_WORKERS
 /.devcontainer/.env

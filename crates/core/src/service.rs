@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use std::sync::Mutex;
 
 mod engines;
+mod exchange;
 mod folders;
 mod holders;
 mod layers;
@@ -133,6 +134,8 @@ pub struct Service {
         Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::atomic::AtomicBool>>>,
     dirsizes: crate::dirsize::Jobs,
     localspace: Mutex<crate::space::LocalSpace>,
+    /// An export file that was opened and waits for the choices of the user.
+    importing: Mutex<Option<crate::vault::VaultData>>,
 }
 
 /// A line in the log of the data folder (never put secrets in `msg`).
@@ -219,6 +222,7 @@ impl Service {
             searches: Default::default(),
             dirsizes: crate::dirsize::Jobs::with_log(log),
             localspace: Default::default(),
+            importing: Default::default(),
         }
     }
 
@@ -406,6 +410,18 @@ impl Service {
         json!({ "state": state, "backup_exists": self.dirs.vault_bak().exists() })
     }
 
+    /// The key of the unlocked vault (see [`Vault::quick_unlock_key`]). Not part of `call`: the window never gets it.
+    pub fn quick_unlock_key(&self) -> Result<zeroize::Zeroizing<[u8; 32]>, ApiError> {
+        self.with_vault(|v| Ok(v.quick_unlock_key()))
+    }
+
+    /// Unlock with that key instead of the master password.
+    pub fn unlock_with_key(&self, key: &[u8; 32]) -> Result<Value, ApiError> {
+        let v = Vault::unlock_with_key(&self.dirs.vault(), key)?;
+        *self.lock()? = Some(v);
+        Ok(self.status())
+    }
+
     /// One call of the API. Notices left by merging the vault with another copy's changes travel with the answer of the next call
     /// that returns an object (`"notices": [{msg, args}]`).
     pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
@@ -488,6 +504,7 @@ impl Service {
                 Ok(self.status())
             }
             "lock" => {
+                self.forget_import();
                 *self.lock()? = None;
                 Ok(self.status())
             }
@@ -783,6 +800,7 @@ impl Service {
                 self.hub.term_context_cancel(&need("token")?);
                 Ok(json!({}))
             }
+            m if m.starts_with("exchange_") => self.exchange_call(m, &params),
             m if m.starts_with("tasks_") => self.tasks_call(m, &params),
             m if m.starts_with("holders_") => self.holders_call(m, &params),
             "monitor_gpu_stop" => {
@@ -1181,7 +1199,9 @@ impl Service {
 /// build and the kind of package ("zip", "deb", "tar.gz", "pkgbuild"; "" when it cannot be told).
 fn build_target() -> Value {
     let exe = std::env::current_exe().unwrap_or_default();
-    let package = if cfg!(windows) {
+    let package = if cfg!(target_os = "android") {
+        "apk"
+    } else if cfg!(windows) {
         "zip"
     } else if !exe.starts_with("/usr") {
         "tar.gz"

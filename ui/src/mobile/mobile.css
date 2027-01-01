@@ -1,0 +1,128 @@
+/* The arrangement of the touch interface (mockups/android.html). Colours, fonts, buttons, dialogs, lists and charts
+ * are those of style.css; here is only where things are and how big they are for a finger. */
+.is-mobile { font-size: 15px; }
+.is-mobile body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; }
+.is-mobile #app { height: 100vh; height: 100dvh; }
+.is-mobile button { min-height: 44px; cursor: pointer; }
+.is-mobile input:not([type='checkbox']), .is-mobile select { min-height: 44px; font-size: 16px; }
+.is-mobile input[type='checkbox'] { width: 22px; height: 22px; flex: none; }
+
+.m-app { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); grid-template-areas: 'main' 'nav'; }
+.m-main { grid-area: main; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.m-list, .m-app > .titlebar { display: none; }
+.m-nav { grid-area: nav; display: flex; background: var(--chrome); border-top: 1px solid var(--line); }
+.m-nav:empty, .m-app:not(.in-session) .m-main > .m-head { display: none; }
+.m-nav button { flex: 1; flex-direction: column; gap: 2px; background: transparent; border: 0; border-radius: 0; color: var(--muted); font-size: 11px; min-height: 54px; padding: 2px; }
+.m-nav button.on { color: var(--accent); background: var(--accent-soft); }
+.m-head { flex: none; display: flex; align-items: center; gap: 4px; min-height: 52px; padding: 2px 6px; background: var(--chrome); border-bottom: 1px solid var(--line); }
+.m-head .grow { padding: 0 6px; min-width: 0; }
+.m-ib { min-width: 44px; min-height: 44px; padding: 0 8px; flex: none; }
+.m-head .m-ib { background: transparent; border: 0; }
+.m-count > span { min-width: 24px; height: 24px; border: 2px solid currentColor; border-radius: 6px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; }
+.m-brand { display: flex; align-items: center; gap: 8px; color: var(--accent); font-weight: 600; padding-left: 8px; white-space: nowrap; }
+.m-wideseg { display: none; }
+.m-stage { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.m-home, .m-session, .m-listview { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.m-empty { margin: auto; }
+
+.m-listview { background: var(--side); }
+.m-listview .servers, .m-page .servers { padding: 0 6px 8px; flex: 1; }
+.is-mobile .srv { min-height: 56px; cursor: pointer; }
+.is-mobile .srv .sub, .is-mobile .srv-name { font-size: inherit; }
+.is-mobile .srv .sub { font-size: 12px; }
+.is-mobile button.m-phone { margin: 6px; justify-content: flex-start; background: transparent; border: 1px solid var(--line); flex: none; }
+.m-folder { display: flex; align-items: center; gap: 10px; min-height: 44px; padding-right: 10px; font-weight: 600; list-style: none; }
+.m-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: none; }
+.m-bottom { display: flex; gap: 6px; padding: 8px; background: var(--chrome); border-top: 1px solid var(--line); flex: none; }
+.m-bottom input { flex: 1; min-width: 0; }
+
+/* ---------- a session: terminal, files, task manager; all stay, one is shown ---------- */
+.m-files, .m-term, .m-tasks { flex: 1; min-height: 0; min-width: 0; display: none; flex-direction: column; position: relative; }
+.m-session[data-view='term'] .m-term, .m-session[data-view='files'] .m-files, .m-session[data-view='tasks'] .m-tasks { display: flex; }
+.m-term .term-wrap { flex: 1; min-height: 0; }
+.m-term .term-host { touch-action: none; }
+.m-keys { flex: none; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; padding: 4px; background: var(--chrome); border-top: 1px solid var(--line); }
+.m-keys button { min-width: 0; padding: 0; font: 600 13px ui-monospace, monospace; }
+.is-mobile .m-keys button.on { background: var(--accent); color: var(--accent-fg); }
+.m-selbar { display: none; position: absolute; left: 50%; transform: translateX(-50%); top: 8px; z-index: 5; gap: 4px; padding: 4px; background: var(--chrome-2); border: 1px solid var(--line); border-radius: var(--r-m); box-shadow: 0 8px 24px rgba(0, 0, 0, .5); white-space: nowrap; }
+.m-selbar.on { display: flex; }
+.m-lost { display: none; position: absolute; left: 8px; right: 8px; top: 8px; z-index: 6; background: var(--chrome-2); border: 1px solid var(--danger-bg); border-radius: var(--r-m); padding: 12px; }
+.m-lost.on { display: block; }
+.m-session { position: relative; }
+
+.m-files .explorer { flex: 1; min-height: 0; }
+.m-files .ex-head { display: none; }
+.is-mobile .vrow { height: 52px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 1fr 1fr; column-gap: 10px; padding: 0 10px; }
+.is-mobile .vrow .c-name { grid-column: 1 / -1; align-self: end; font-size: 15px; }
+.is-mobile .vrow .c-size { grid-column: 2; grid-row: 2; align-self: start; font-size: 12px; text-align: right; }
+.is-mobile .vrow .c-time { grid-column: 1; grid-row: 2; align-self: start; font-size: 12px; padding-left: 23px; }
+.is-mobile .vrow .c-owner, .is-mobile .vrow .c-mode { display: none; }
+.is-mobile .ex-bar .icon-btn { width: 44px; height: 44px; min-width: 40px; }
+.is-mobile .crumb { min-height: 36px; }
+.is-mobile .ctx-menu { max-height: calc(100dvh - 16px); overflow: auto; }
+.is-mobile .ctx-item { min-height: 44px; }
+.is-mobile .ctx-item kbd { display: none; }
+
+.m-tasks .mp { flex: 1; min-height: 0; }
+
+/* ---------- sheets, pages, settings ---------- */
+.m-veil { position: fixed; inset: 0; z-index: 9; background: rgba(0, 0, 0, .55); display: flex; flex-direction: column; justify-content: flex-end; }
+.m-sheet { background: var(--chrome-2); border-top: 1px solid var(--line); border-radius: 14px 14px 0 0; max-height: 85%; overflow: auto; width: 100%; max-width: 560px; align-self: center; padding-bottom: 8px; }
+.m-sheet h3 { margin: 0; padding: 14px 16px 8px; word-break: break-all; }
+.m-sheet .srv { margin: 0 6px; }
+.is-mobile button.m-act { width: 100%; justify-content: flex-start; gap: 14px; background: transparent; border: 0; border-radius: 0; min-height: 50px; padding: 0 18px; text-align: left; }
+.m-act.m-danger { color: var(--danger); }
+.m-noico { width: 20px; }
+.m-page { position: fixed; inset: 0; z-index: 8; background: var(--term-bg); display: flex; flex-direction: column; }
+.m-page-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.m-page-body > .editor { flex: 1; min-height: 0; }
+.m-pad { padding: 8px 14px; }
+.m-wrap { white-space: normal; }
+.is-mobile button.m-wide { margin: 10px; flex: none; }
+.is-mobile button.m-setting { width: 100%; flex: none; justify-content: flex-start; gap: 12px; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; min-height: 60px; padding: 8px 14px; }
+.m-setting .grow { display: flex; flex-direction: column; gap: 2px; }
+.m-setting .sub { white-space: normal; }
+.m-value { color: var(--accent); flex: none; }
+.m-note { flex: 1; min-height: 40vh; resize: none; margin: 8px; font: 14px/1.5 ui-monospace, monospace; color: var(--fg); background: var(--chrome-2); border: 1px solid var(--line); border-radius: var(--r-s); padding: 10px; }
+.m-page-body > input { margin: 8px 8px 0; width: auto; }
+.m-slide { position: relative; height: 56px; border-radius: 28px; background: var(--term-bg); border: 1px solid var(--danger-bg); display: flex; align-items: center; justify-content: center; padding: 0 12px 0 60px; color: var(--danger); font-size: 13px; text-align: center; touch-action: none; overflow: hidden; flex: none; }
+.is-mobile button.m-knob { position: absolute; left: 3px; top: 3px; width: 48px; height: 48px; min-height: 48px; border-radius: 50%; background: var(--danger-bg); color: #fff; font-size: 22px; touch-action: none; }
+.m-cover { position: fixed; inset: 0; z-index: 9; display: flex; flex-direction: column; background: var(--term-bg); overflow: auto; }
+.is-mobile button.m-finger { align-self: center; width: 72px; height: 72px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.m-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; padding: 0 8px; }
+.m-tiles .mt { min-width: 0; }
+.m-tiles canvas.mt-chart { width: 100%; height: 72px; display: block; }
+
+/* the shared dialogs, on a narrow screen */
+.is-mobile .modal { max-height: calc(100dvh - 16px); }
+@media (max-width: 599px) {
+  .is-mobile .modal { width: 100vw; max-width: 100vw; border-radius: 0; padding: 14px; }
+  .is-mobile .auth-card { padding: 18px; }
+}
+.is-mobile .toast { left: 12px; right: 12px; bottom: 80px; max-width: none; }
+/* settings of things a phone does not have */
+.is-mobile label:has(#set-engine), .is-mobile label:has(#set-sftp-engine), .is-mobile label:has(#set-monitor-engine), .is-mobile label:has(#set-ssh-path), .is-mobile label:has(#set-auto), .is-mobile label:has(#set-tabs), .is-mobile label:has(#set-startup), .is-mobile label:has(#set-ssh-multiplex) { display: none; }
+
+/* ---------- a phone on its side: the switch moves to the left ---------- */
+@media (max-width: 899px) and (orientation: landscape) and (max-height: 520px) {
+  .m-app.in-session { grid-template: minmax(0, 1fr) / 64px minmax(0, 1fr); grid-template-areas: 'nav main'; }
+  .m-nav { flex-direction: column; justify-content: flex-end; border-top: 0; border-right: 1px solid var(--line); }
+  .m-nav button { flex: none; }
+  .m-head { min-height: 46px; }
+  .m-head .sub { display: none; }
+  .m-keys { grid-template-columns: repeat(12, 1fr); }
+}
+
+/* ---------- a tablet or a wide screen: as on the computer ---------- */
+@media (min-width: 900px) {
+  .m-app { grid-template: auto minmax(0, 1fr) / 300px minmax(0, 1fr); grid-template-areas: 'bar bar' 'list main'; }
+  .m-app > .titlebar { display: flex; grid-area: bar; }
+  .m-list { grid-area: list; display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+  .m-nav, .m-back, .m-head .m-count { display: none; }
+  .m-wideseg { display: inline-flex; }
+  .m-home > .m-listview { display: none; }
+  .m-session[data-view='term'], .m-session[data-view='files'] { flex-direction: row; }
+  .m-session[data-view='term'] .m-files, .m-session[data-view='files'] .m-files { display: flex; flex: 0 0 360px; border-right: 1px solid var(--line); }
+  .m-session[data-view='term'] .m-term, .m-session[data-view='files'] .m-term { display: flex; }
+  .m-keys { grid-template-columns: repeat(12, 1fr); }
+}

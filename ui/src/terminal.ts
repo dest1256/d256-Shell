@@ -15,6 +15,7 @@ import { schemeById } from './schemes';
 import { getSettings, onSettings, updateSettings } from './settings';
 import type { Settings } from './api';
 import { decimal, t } from './i18n';
+import { isMobile } from './platform';
 
 export type TermState = 'busy' | 'ok' | 'off';
 
@@ -33,6 +34,8 @@ export interface TerminalHooks {
   onState: (s: TermState) => void;
   /** Which client runs this SSH terminal (for the badge of the tab). */
   onEngine?: (engine: 'openssh' | 'builtin') => void;
+  /** The shell ended (before the message in the terminal). */
+  onExit?: (code: number) => void;
   /** The user started the terminal again (Enter after it ended, or from the menu). */
   onRestart?: () => void;
 }
@@ -95,7 +98,15 @@ async function confirmPaste(text: string, lines: number): Promise<string | null>
       title,
       warn,
       ta,
-      h('div', { class: 'row end wrap' }, h('span', { class: 'muted small paste-hint' }, 'Ctrl+Enter pastes'), h('button', { onclick: () => close(null), 'data-testid': 'paste-cancel' }, t('Cancel')), h('button', { class: 'primary', onclick: done, 'data-testid': 'paste-ok' }, t('Paste'))),
+      h(
+        'div',
+        { class: 'row end wrap' },
+        isMobile ? null : h('span', { class: 'muted small paste-hint' }, 'Ctrl+Enter pastes'),
+        h('button', { onclick: () => close(null), 'data-testid': 'paste-cancel' }, t('Cancel')),
+        // a phone: the lines joined into one command that is not run yet
+        isMobile && lines > 1 ? h('button', { 'data-testid': 'paste-join', onclick: () => close(ta.value.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean).join('; ')) }, t('Into one line')) : null,
+        h('button', { class: 'primary', onclick: done, 'data-testid': 'paste-ok' }, t('Paste')),
+      ),
     );
   });
   return r;
@@ -358,7 +369,16 @@ export class TerminalView {
     this.silenceTimer = 0;
   }
 
+  /** After a reconnect: the next start opens the terminal in the new session. */
+  setSession(id: string): void {
+    this.sessionId = id;
+  }
+
+  /** Changes what is typed before it is sent (the sticky Ctrl and Alt of the touch key row). */
+  transform: ((data: string) => string) | null = null;
+
   private onExit(code: number): void {
+    this.hooks.onExit?.(code);
     this.heard();
     this.exited = true;
     this.stopPrompts?.();
@@ -524,6 +544,7 @@ export class TerminalView {
   }
 
   private onInput(d: string): void {
+    if (this.transform) d = this.transform(d);
     if (this.exited) {
       if (this.starting) return;
       if (d === '\r') void this.start().then(() => void (this.exited || this.hooks.onRestart?.()));

@@ -1,0 +1,47 @@
+# syntax=docker/dockerfile:1
+# Android build (target `build`) and Android emulator (target `emulator`). A separate image: the dev image stays as it is.
+# The Android SDK licence has to be accepted by whoever builds the image (the owner of the project accepted it).
+FROM node:22.23.4-bookworm@sha256:63538dfe497cc29dfafdda25ada09b46db68a3f4cc205abf1f5d6bf0913f3384 AS node
+
+FROM rust:1.99.1-bookworm@sha256:48b7f435b8fc6378ce43b44f15e3a47fd8919b2825f835c39bd4bd3da50af5b8 AS build
+ENV DEBIAN_FRONTEND=noninteractive
+# JDK of the distribution (Gradle and the Android Gradle plugin need 17); cmake/clang: aws-lc-sys (crypto of russh)
+RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip zip cmake clang pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm
+
+ENV ANDROID_HOME=/opt/android-sdk JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+# command-line tools 20.0, then everything else by its exact package name
+RUN curl -fsSL -o /tmp/cmd.zip https://dl.google.com/android/repository/commandlinetools-linux-14742923_latest.zip \
+ && echo "04453066b540409d975c676d781da1477479dde3761310f1a7eb92a1dfb15af7  /tmp/cmd.zip" | sha256sum -c - \
+ && mkdir -p $ANDROID_HOME/cmdline-tools && unzip -q /tmp/cmd.zip -d $ANDROID_HOME/cmdline-tools \
+ && mv $ANDROID_HOME/cmdline-tools/cmdline-tools $ANDROID_HOME/cmdline-tools/latest && rm /tmp/cmd.zip
+RUN yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null \
+ && $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "platform-tools" "platforms;android-36" \
+      "build-tools;35.0.0" "build-tools;36.0.0" "ndk;28.2.13676358" >/dev/null
+ENV NDK_HOME=/opt/android-sdk/ndk/28.2.13676358 ANDROID_NDK_HOME=/opt/android-sdk/ndk/28.2.13676358
+
+ENV CARGO_INSTALL_ROOT=/opt/tools
+RUN rustup target add aarch64-linux-android x86_64-linux-android \
+ && cargo install --locked -j 3 tauri-cli --version 2.13.1 \
+ && rm -rf /usr/local/cargo/registry
+
+RUN useradd -m -s /bin/bash -u 1000 dev \
+ && mkdir -p /build/target /home/dev/.cargo /home/dev/.gradle /home/dev/.android /workspaces/shellport/ui/node_modules \
+ && chown -R dev:dev /build /home/dev /workspaces
+ENV PATH=/opt/tools/bin:/opt/android-sdk/platform-tools:$PATH \
+    CARGO_HOME=/home/dev/.cargo CARGO_TARGET_DIR=/build/target GRADLE_USER_HOME=/home/dev/.gradle
+USER dev
+WORKDIR /workspaces/shellport
+
+FROM build AS emulator
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends libpulse0 libnss3 libxkbfile1 libgl1 libx11-6 libxcb1 \
+      libxdamage1 libxcomposite1 libxcursor1 libxi6 libxtst6 libasound2 openssh-server openssh-sftp-server \
+ && rm -rf /var/lib/apt/lists/*
+# Android 7.0 is the oldest supported system, 14 a current one
+RUN $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --install "emulator" \
+      "system-images;android-24;default;x86_64" "system-images;android-34;default;x86_64" >/dev/null
+USER dev

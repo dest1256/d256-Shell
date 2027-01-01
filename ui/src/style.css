@@ -780,3 +780,11 @@ body.ordering, body.ordering * { cursor: grabbing !important; user-select: none;
 }
 .io-why { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .io-install { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; } .io-install code { user-select: text; overflow-wrap: anywhere; }
+
+/* ---------- export / import of servers ---------- */
+.ex-list { max-height: 220px; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-s); padding: 4px 8px; flex: none; }
+.ex-list .check, .modal > form > .check { flex-direction: row; align-items: center; gap: 8px; margin: 4px 0; color: var(--fg); flex: none; }
+.ex-list input { width: auto; }
+.im-dups { display: flex; flex-direction: column; gap: 6px; }
+.im-dup { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--line); padding-top: 6px; }
+.im-dup > b { flex: 1; }
