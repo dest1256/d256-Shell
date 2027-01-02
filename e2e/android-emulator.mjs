@@ -646,7 +646,12 @@ const steps = {
    * The fourth death within a minute is not answered by itself. */
   async renderer() {
     await session();
-    await inShell('MARK=same-shell; echo before-$((20+3))');
+    await id('view-term').click();
+    // not through the phone keyboard: this step is about the screen, and the keyboard of the emulator now and then puts a
+    // word typed before into a later line (docs/STATUS-1.12.0.md, "Known")
+    const put = (command) =>
+      page.evaluate((c) => [...document.querySelectorAll('.m-session')].find((x) => x.style.display !== 'none').querySelector('[data-testid="terminal"]').__term.input(`${c}\r`), command);
+    await put('MARK=same-shell; echo before-$((20+3))');
     await inTerminal('before-23');
     const pid = sh(`pidof ${PKG}`).trim();
     await sleep(1500); // what is open is written down every second
@@ -666,7 +671,7 @@ const steps = {
     await returned();
     shot('16-after-crash');
     if (await page.getByTestId('prompt-dialog').count()) throw new Error('a question after the crash');
-    await inShell('echo $MARK-$((30+3))');
+    await put('echo $MARK-$((30+3))');
     await inTerminal('same-shell-33');
     for (let i = 0; i < 2; i++) {
       await sleep(1500);
@@ -676,9 +681,8 @@ const steps = {
     await crash();
     await tap(/try again|повторить/i);
     await returned();
-    await inShell('echo once-more-$((40+4))');
+    await put('echo once-more-$((40+4))');
     await inTerminal('once-more-44');
-    sh('input keyevent KEYCODE_BACK'); // the keyboard
   },
 
   async logcat() {

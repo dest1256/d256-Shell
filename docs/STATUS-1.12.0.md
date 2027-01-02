@@ -80,6 +80,9 @@ Stuck for over an hour: write why, go on.
 
 ## Known
 - A render process of the PC's web view that dies is not restored (decision 31).
+- Android, on-screen keyboard: now and then a word typed before is sent again into a later line of the terminal
+  (seen on the emulator's keyboard, 1 of 8 identical lines, without any crash or reconnection: `echo $MARK-$((30+3))`
+  arrived as `echo $MARK-$((30+3) MARK)`). Not looked into yet; not tried on a real phone.
 
 ## Next
 The owner's check; then the release on "выпускай 1.12.0" (release key and APK in `release.yml` first).
