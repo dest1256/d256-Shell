@@ -60,6 +60,8 @@ export class TaskSource {
   os: 'linux' | 'windows' = 'linux';
   /** False: only looking. */
   actions = true;
+  /** Commands are turned off for this server. */
+  off = false;
   cores = 1;
   ram = 0;
   error: string | null = null;
@@ -154,6 +156,7 @@ export class TaskSource {
   private take(s: TaskSnapshot): void {
     this.os = s.os;
     this.actions = s.actions;
+    this.off = s.off;
     this.cores = s.cores;
     this.ram = s.ram;
     if (s.full) this.facts.clear();

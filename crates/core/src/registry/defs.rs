@@ -561,6 +561,19 @@ pub static DEFS: &[Def] = &[
     },
     // ---- Security
     Def {
+        scopes: Scopes::HOST,
+        store: Store::V2,
+        keywords: &["command", "exec", "ssh", "server", "sftp"],
+        hint: "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.",
+        ..row(
+            "server_commands",
+            Kind::Bool,
+            Dv::Bool(true),
+            "Allow running commands on servers",
+            Section::Security,
+        )
+    },
+    Def {
         keywords: &["vault", "lock", "idle"],
         ..row(
             "auto_lock_minutes",

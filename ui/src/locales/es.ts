@@ -1496,5 +1496,15 @@ const catalog: Record<string, string> = {
   "The output of the terminal is kept.": "La salida del terminal se conserva.",
   "Reconnecting…": "Reconectando…",
   "Unsaved changes are kept: the file opens again after the reconnection.": "Los cambios sin guardar se conservan: el archivo se abrirá de nuevo tras la reconexión.",
+  "Turn off running commands on servers?": "¿Desactivar la ejecución de comandos en los servidores?",
+  "The program will stop running commands on servers. Not available: services, what starts with the system, the load of NVIDIA video cards, SMART of disks, ending processes and changing their priority. The list of processes is refreshed less often, “Who uses it” will not find everything, folder sizes are counted more slowly. The terminal, files, the editor and the graphs go on working.": "El programa dejará de ejecutar comandos en los servidores. No estarán disponibles: los servicios, el inicio automático, la carga de las tarjetas NVIDIA, SMART de los discos, finalizar procesos y cambiar su prioridad. La lista de procesos se actualizará con menos frecuencia, «Quién lo usa» no lo encontrará todo y el tamaño de las carpetas se calculará más despacio. El terminal, los archivos, el editor y los gráficos seguirán funcionando.",
+  "Turn off": "Desactivar",
+  "Running commands on this server is turned off.": "La ejecución de comandos en este servidor está desactivada.",
+  "Commands on servers": "Comandos en los servidores",
+  "Allow running commands on servers": "Permitir ejecutar comandos en los servidores",
+  "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.": "Desactivado: el programa no ejecuta ningún comando en el servidor, ni por sí solo ni al hacer clic. No afecta al terminal que abre usted.",
+  "As in the general settings": "Como en los ajustes generales",
+  "Allow": "Permitir",
+  "Forbid": "Prohibir",
 };
 export default catalog;

@@ -63,6 +63,8 @@ pub struct Found {
     /// The path is on a network drive: it may be held on another computer.
     pub remote: bool,
     pub cancelled: bool,
+    /// Commands are turned off for this server: only what its files tell was looked at.
+    pub commands_off: bool,
     /// Parent of every process, for finding the tab a holder belongs to.
     #[serde(skip)]
     pub parents: HashMap<u32, u32>,

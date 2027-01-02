@@ -442,6 +442,18 @@ impl Service {
     /// that returns an object (`"notices": [{msg, args}]`).
     pub fn call(&self, method: &str, params: Value) -> Result<Value, ApiError> {
         let mut r = self.call_inner(method, params);
+        // whatever may have changed "Allow running commands on servers": open sessions follow at once
+        if matches!(
+            method,
+            "set_settings"
+                | "settings_reset"
+                | "settings_import_apply"
+                | "layer_set"
+                | "layer_reset"
+                | "sync_external"
+        ) {
+            self.apply_commands();
+        }
         if let (Ok(Value::Object(o)), false) = (
             &mut r,
             matches!(
@@ -680,6 +692,25 @@ impl Service {
             "settings_file_read" => self.settings_file_read(&params),
             "settings_import_preview" => self.settings_import_preview(&params),
             "settings_import_apply" => self.settings_import_apply(&params),
+            // which setting turned commands off for this session: its server's own or the general one
+            "commands_state" => {
+                let server = self.hub.session_server_id(&need("session_id")?);
+                let own = server.as_deref().is_some_and(|id| {
+                    self.layer_get(&json!({"kind": "host", "id": id}))
+                        .ok()
+                        .and_then(|v| v["items"].as_array().cloned())
+                        .is_some_and(|items| {
+                            items
+                                .iter()
+                                .any(|i| i["key"] == "server_commands" && i["own"] == true)
+                        })
+                });
+                Ok(json!({
+                    "allowed": self.commands_allowed(server.as_deref()),
+                    "own": own,
+                    "server_id": server,
+                }))
+            }
             "ssh_info" => Ok(self.ssh_info()),
             "ssh_args_check" => {
                 Ok(json!({ "error": engines::check_ssh_args(&p("value").unwrap_or_default()) }))
@@ -1178,6 +1209,7 @@ impl Service {
         let (sftp_ssh, monitor_via) = self.component_ctx(&plan)?;
         let interactive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let ok = self.hub.connect(ConnectArgs {
+            commands: self.commands_allowed(server_id.as_deref()),
             builtin_needed: plan.builtin_needed(),
             fallback: self.fallback_ctx(&plan),
             fallback_used: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),

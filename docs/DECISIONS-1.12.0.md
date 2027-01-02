@@ -97,3 +97,9 @@ Each is the safer choice; change any of them later.
     `\r`; in longer cases the whole word went again.
     No delays, no filtering of repeats. The PC is as it was. Text fields of the phone have `autocapitalize` and
     `autocorrect` off (`h` in `ui/src/dom.ts`).
+36. "Allow running commands on servers": one gate in every connection (`crates/core/src/commands.rs`), set from the
+    general value or the server's own (no folder level: the task asked for general and server). Quick connections follow
+    the general value. Tabs of one server share a connection and so the gate. Reading commands are ended on switch-off by
+    a wrapper that kills their process group when the channel input closes; actions already sent (a service restart, a
+    signal) are left to finish. The owner's wording of the warning was corrected from the code: the Users page and folder
+    sizes keep working over SFTP, "Who uses it" finds less, and priority and affinity are unavailable too.

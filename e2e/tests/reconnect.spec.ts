@@ -137,6 +137,8 @@ test.describe('phone', () => {
     await content.click();
     await page.keyboard.press('Control+End');
     await page.keyboard.type('unsaved-words');
+    // tells a fault of the typing from a fault of what is taken over after the reload
+    await expect(content).toContainText('unsaved-words');
     await page.waitForTimeout(1500); // what is open is written down every second
 
     await page.reload(); // what Android does after the renderer of the web view died

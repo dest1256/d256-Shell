@@ -79,6 +79,8 @@ pub struct Snapshot {
     pub os: &'static str,
     /// False: only looking (no command can be run over this login).
     pub actions: bool,
+    /// Commands are turned off for this server: the reason `actions` is false.
+    pub off: bool,
     pub cores: usize,
     pub ram: u64,
     /// True: the facts of every process are given anew, what the window holds is to be forgotten.
@@ -616,6 +618,7 @@ impl Linux {
         Snapshot {
             os: "linux",
             actions,
+            off: false,
             cores: tick.cores,
             ram: tick.ram,
             full: false,

@@ -35,6 +35,7 @@ const DEFAULTS: Settings = {
   monitor_cols: {}, monitor_order: {}, monitor_side_order: {},
   monitor_col_target: 'auto',
   confirm_restart: true,
+  server_commands: true,
   sftp_log: true,
   sftp_trees: true,
   sftp_keys: true,

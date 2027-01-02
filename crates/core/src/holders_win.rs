@@ -608,6 +608,7 @@ pub fn find(paths: &[String], cancel: &AtomicBool) -> Found {
         .collect();
     Found {
         os: "windows",
+        commands_off: false,
         holders,
         reason: None,
         incomplete: !denied.is_empty(),

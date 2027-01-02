@@ -258,6 +258,11 @@ export class MonitorSource {
     return this.intervalOverride ?? getSettings().monitor_interval_ms;
   }
 
+  /** The connection this target is asked through now; `null` for this computer. */
+  currentSession(): string | null {
+    return this.local ? null : this.session();
+  }
+
   /** SMART of a disk of this target; `null`: this computer has no such disk to ask. */
   smart(disk: string): Promise<SmartReport | null> {
     return this.local ? api.localDiskSmart(disk) : api.diskSmart(this.session(), disk);

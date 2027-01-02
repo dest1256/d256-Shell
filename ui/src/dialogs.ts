@@ -15,6 +15,7 @@ import { fetchLatest, openRelease } from './updates';
 import type { Sample } from './monitor';
 import { sourceNow } from './winsource';
 import { exportSettings, importSettings, layerPanel, resetSections, searchResults } from './layers';
+import { confirmCommandsOff } from './commandsoff';
 
 export async function serverForm(existing?: ServerView, kind: 'ssh' | 'sftp' = 'ssh'): Promise<boolean> {
   /** A connection for files only: no terminal, no ssh arguments. */
@@ -322,6 +323,14 @@ export async function settingsDialog(): Promise<void> {
   const dragLimit = num('set-dragout', cur.drag_out_limit_mb);
   const editLimit = num('set-editlimit', cur.editor_limit_mb);
   const autoLock = num('set-autolock', cur.auto_lock_minutes);
+  const commands = h('input', { type: 'checkbox', id: 'set-commands', 'data-testid': 'set-commands' }) as HTMLInputElement;
+  commands.checked = cur.server_commands;
+  commands.addEventListener('change', async () => {
+    if (commands.checked) return;
+    // it goes off only when confirmed
+    commands.checked = true;
+    if (await confirmCommandsOff()) commands.checked = false;
+  });
   const monInterval = num('set-mon-interval', cur.monitor_interval_ms);
   const monOn = h('input', { type: 'checkbox', id: 'set-mon', 'data-testid': 'set-mon' }) as HTMLInputElement;
   monOn.checked = cur.monitor_enabled;
@@ -462,6 +471,7 @@ export async function settingsDialog(): Promise<void> {
               drag_out_limit_mb: Number(dragLimit.value),
               editor_limit_mb: Number(editLimit.value),
               auto_lock_minutes: Number(autoLock.value),
+              server_commands: commands.checked,
               keep_mtime: keepMtime.checked,
               monitor_enabled: monOn.checked,
               monitor_windows_source: winSource.value as Settings['monitor_windows_source'],
@@ -577,6 +587,9 @@ export async function settingsDialog(): Promise<void> {
         h('p', { class: 'muted small' }, t('Added to every ssh process of the program, in front of the arguments of the server (the same checks: -o, -J, -i, -L … are allowed; -F, -E, -S … are not).')),
         ...(isMobile ? [] : [h('h4', {}, t('System ssh')), h('pre', { class: 'detail', style: 'display:block', 'data-testid': 'ssh-info' }, sshLine), field(t('Path to ssh (ssh.exe on Windows)'), sshPath)]),
         field(t('Fill in the password automatically'), mode),
+        h('h4', {}, t('Commands on servers')),
+        h('label', { class: 'check' }, commands, ' ' + t('Allow running commands on servers')),
+        h('p', { class: 'muted small' }, t('Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.')),
         h('h4', {}, t('Vault')),
         field(t('Auto-lock, minutes (0 = off)'), autoLock),
         isMobile

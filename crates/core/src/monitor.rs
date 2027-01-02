@@ -715,9 +715,12 @@ impl SftpConnection {
         self.find_cards(g).await;
         let mut gpus: Vec<Gpu> = Vec::new();
         let mut procs = Vec::new();
+        let off = !self.commands_allowed();
         if !g.nvidia.is_empty() {
             let waiting = g.silent.is_some_and(|at| at.elapsed() < SILENT_WAIT);
-            if !waiting && g.smi.as_ref().is_none_or(SmiWatch::retry) {
+            if off {
+                g.smi = None;
+            } else if !waiting && g.smi.as_ref().is_none_or(SmiWatch::retry) {
                 let program = g.program.clone().unwrap_or_else(|| "nvidia-smi".into());
                 g.smi = Some(self.start_smi(&program).await);
             }
@@ -739,7 +742,9 @@ impl SftpConnection {
                             ..Default::default()
                         })
                         .collect();
-                    if let Some(Err(t)) = other {
+                    if off {
+                        v["why"] = json!({ "gpu": "off" });
+                    } else if let Some(Err(t)) = other {
                         v["why"] = json!({ "gpu": t.code() });
                     }
                 }

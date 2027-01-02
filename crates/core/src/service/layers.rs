@@ -388,6 +388,27 @@ impl Service {
         Ok(self.get_settings_all())
     }
 
+    /// May the program run commands on the server of this id (`None`: a quick connection, the general setting)?
+    pub(super) fn commands_allowed(&self, server_id: Option<&str>) -> bool {
+        let ctx = match (server_id, self.names()) {
+            (Some(id), Ok(n)) => Ctx {
+                folders: self.host_chain(&n, id),
+                host: Some(id.to_owned()),
+            },
+            _ => Ctx::default(),
+        };
+        let mut st = self.layers();
+        st.reload();
+        st.get("server_commands", &ctx)
+            .and_then(|r| r.value.as_bool())
+            .unwrap_or(true)
+    }
+
+    /// Open sessions follow the setting as it is now.
+    pub(super) fn apply_commands(&self) {
+        self.hub.apply_commands(|id| self.commands_allowed(id));
+    }
+
     /// The engine of one component (`terminal_engine`, `sftp_engine`, `monitor_engine`).
     pub(super) fn engine_for(&self, key: &str, server_id: Option<&str>) -> String {
         let ctx = match (server_id, self.names()) {

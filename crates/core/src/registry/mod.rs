@@ -44,6 +44,8 @@ impl Scopes {
     pub const GLOBAL: Scopes = Scopes(1);
     /// Global and per folder.
     pub const FOLDER: Scopes = Scopes(1 | 2);
+    /// Global and per host.
+    pub const HOST: Scopes = Scopes(1 | 4);
     /// Global, folder and host.
     pub const ALL: Scopes = Scopes(1 | 2 | 4);
 

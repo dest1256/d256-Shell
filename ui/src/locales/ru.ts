@@ -1496,5 +1496,15 @@ const catalog: Record<string, string> = {
   "The output of the terminal is kept.": "Вывод терминала сохранён.",
   "Reconnecting…": "Переподключение…",
   "Unsaved changes are kept: the file opens again after the reconnection.": "Несохранённые изменения сохранены: файл откроется снова после переподключения.",
+  "Turn off running commands on servers?": "Отключить выполнение команд на серверах?",
+  "The program will stop running commands on servers. Not available: services, what starts with the system, the load of NVIDIA video cards, SMART of disks, ending processes and changing their priority. The list of processes is refreshed less often, “Who uses it” will not find everything, folder sizes are counted more slowly. The terminal, files, the editor and the graphs go on working.": "Программа перестанет выполнять команды на серверах. Будут недоступны: службы, автозагрузка, загрузка видеокарт NVIDIA, SMART дисков, завершение процессов и изменение их приоритета. Список процессов будет обновляться реже, «Кто использует» найдёт не всё, размер папок будет считаться медленнее. Терминал, файлы, редактор и графики продолжат работать.",
+  "Turn off": "Отключить",
+  "Running commands on this server is turned off.": "Выполнение команд на этом сервере отключено.",
+  "Commands on servers": "Команды на серверах",
+  "Allow running commands on servers": "Разрешить выполнение команд на серверах",
+  "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.": "Выключено: программа не выполняет на сервере ни одной команды — ни сама, ни по нажатию. Терминала, который вы открыли сами, это не касается.",
+  "As in the general settings": "Как в общих настройках",
+  "Allow": "Разрешить",
+  "Forbid": "Запретить",
 };
 export default catalog;

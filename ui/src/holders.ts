@@ -1,5 +1,6 @@
 // "Who uses it": the processes that hold a file or anything inside a folder, and what can be done about it. Opened from
 // the menu of a file panel, or from the message of a delete, rename or overwrite that did not work.
+import { offButton } from './commandsoff';
 import { api, ApiError, Holder, HoldersFound } from './api';
 import { clear, h, modal, toast } from './dom';
 import { t } from './i18n';
@@ -102,6 +103,10 @@ export function openWhoUses(o: WhoOptions): Promise<unknown> {
       if (f.holders.length) list.append(table(f));
       if (f.timed_out) note(t('The search was stopped after its time limit: the list may be incomplete.'));
       if (f.incomplete) note(f.os === 'windows' ? t('Without administrator rights processes of the system and of other users may be missing.') : t('Without root only your processes are seen: the list may be incomplete.'));
+      if (f.commands_off) {
+        note(t('Running commands on this server is turned off.'));
+        notes.append(offButton(() => o.session));
+      }
       if (f.remote) note(t('This is a network drive: the file may also be held on another computer.'));
     };
 
@@ -116,7 +121,7 @@ export function openWhoUses(o: WhoOptions): Promise<unknown> {
         const reveal = host?.showProcess(o.session, p.pid, p.start);
         if (reveal) button('who-show', t('Show'), () => (leave(), reveal()));
         if (p.own === 'tab' && tab) button('who-close-tab', t('Close the tab'), () => (tab.close(), setTimeout(() => void search(), 1000)));
-        else if (!p.own) {
+        else if (!p.own && !f.commands_off) {
           button('who-close-app', t('Close the program'), () => void end(f, p, false), f.os === 'windows' && !p.window);
           button('who-end', t('End by force'), () => void end(f, p, true));
         }

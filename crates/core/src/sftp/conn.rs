@@ -435,6 +435,7 @@ impl SftpConnection {
                 tokio::select! {
                     r = self.du(&job.paths[i]) => r,
                     _ = job.stop.notified() => return,
+                    _ = self.forbidden() => None,
                 }
             } else {
                 None
@@ -458,6 +459,9 @@ impl SftpConnection {
     /// `Some(None)`: `du` ran and gave no total for this folder.
     /// The command ends when its input is closed: on cancel, and on a lost connection (see `dirsize::du_command`).
     async fn du(&self, path: &str) -> Option<Option<(u64, bool)>> {
+        if !self.commands_allowed() {
+            return None;
+        }
         let handle = self.handle.as_ref()?;
         let ch = handle.channel_open_session().await.ok()?;
         let (mut answers, channel) = ch.split();
@@ -502,7 +506,7 @@ impl SftpConnection {
 
     /// `nvidia-smi` for the monitor, over a channel of this login (none through a system `ssh`).
     pub(crate) async fn start_smi(&self, program: &str) -> SmiWatch {
-        let started = match &self.handle {
+        let started = match self.handle.as_ref().filter(|_| self.commands_allowed()) {
             Some(h) => tokio::time::timeout(COMMAND_WAIT, SmiWatch::start(h, program))
                 .await
                 .ok()
@@ -645,6 +649,8 @@ pub struct SftpConnection {
     pub(crate) mon: tokio::sync::Mutex<crate::monitor::MonState>,
     /// The task manager of the server: its reading command and the previous sample.
     pub(crate) tasks: tokio::sync::Mutex<crate::tasks_remote::State>,
+    /// May commands be run on the server (see `crate::commands`).
+    pub(crate) commands: tokio::sync::watch::Sender<bool>,
     /// A command over the login this system `ssh` shares (`ControlMaster`); `None`: it shares none.
     pub(crate) shared: Option<crate::sftp::proc::Shared>,
 }
@@ -849,6 +855,7 @@ impl SftpConnection {
             light: tokio::sync::OnceCell::new(),
             mon: Default::default(),
             tasks: Default::default(),
+            commands: tokio::sync::watch::Sender::new(true),
             shared: None,
             names: Default::default(),
             space: Default::default(),

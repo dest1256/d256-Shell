@@ -1496,5 +1496,15 @@ const catalog: Record<string, string> = {
   "The output of the terminal is kept.": "终端输出已保留。",
   "Reconnecting…": "正在重新连接…",
   "Unsaved changes are kept: the file opens again after the reconnection.": "未保存的更改已保留：重新连接后文件会再次打开。",
+  "Turn off running commands on servers?": "关闭在服务器上执行命令？",
+  "The program will stop running commands on servers. Not available: services, what starts with the system, the load of NVIDIA video cards, SMART of disks, ending processes and changing their priority. The list of processes is refreshed less often, “Who uses it” will not find everything, folder sizes are counted more slowly. The terminal, files, the editor and the graphs go on working.": "本程序将不再在服务器上执行命令。不可用：服务、开机启动项、NVIDIA 显卡负载、磁盘 SMART、结束进程和更改优先级。进程列表刷新频率降低，“谁在使用”无法找全，文件夹大小统计变慢。终端、文件、编辑器和图表照常工作。",
+  "Turn off": "关闭",
+  "Running commands on this server is turned off.": "此服务器上的命令执行已关闭。",
+  "Commands on servers": "服务器命令",
+  "Allow running commands on servers": "允许在服务器上执行命令",
+  "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.": "关闭后：本程序不在服务器上执行任何命令，无论自动还是点击。您自己打开的终端不受影响。",
+  "As in the general settings": "跟随通用设置",
+  "Allow": "允许",
+  "Forbid": "禁止",
 };
 export default catalog;

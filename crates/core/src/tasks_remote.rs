@@ -187,6 +187,9 @@ fn service_command(script: &str) -> Option<String> {
 impl SftpConnection {
     /// Start the reading command. `Err(())`: no command can be run over this login.
     async fn start_watch(&self) -> Result<Option<(Watch, tasks::Hello)>, ()> {
+        if !self.commands_allowed() {
+            return Err(());
+        }
         let mut watch = if let Some(handle) = self.handle() {
             let Ok(Ok(ch)) = tokio::time::timeout(WAIT, handle.channel_open_session()).await else {
                 // the connection may be gone or busy: try again next time
@@ -219,7 +222,24 @@ impl SftpConnection {
 
     /// One sample of the processes of the server. `full`: the window holds nothing yet.
     pub async fn tasks_sample(&self, full: bool) -> Option<Snapshot> {
+        loop {
+            if !self.commands_allowed() {
+                return self.sample_processes(full).await;
+            }
+            tokio::select! {
+                s = self.sample_processes(full) => return s,
+                // turned off while the server was being asked: read the files instead
+                _ = self.forbidden() => {}
+            }
+        }
+    }
+
+    async fn sample_processes(&self, full: bool) -> Option<Snapshot> {
+        let off = !self.commands_allowed();
         let mut st = self.tasks.lock().await;
+        if off && st.watch.is_some() {
+            *st = State::default();
+        }
         let fresh = full || !st.started;
         if full {
             st.linux.tracker.forget_sent();
@@ -253,6 +273,7 @@ impl SftpConnection {
         };
         st.started = true;
         snapshot.full = fresh;
+        snapshot.off = off;
         Some(snapshot)
     }
 
@@ -320,6 +341,8 @@ impl SftpConnection {
                 * 1024,
             list,
         };
+        let mut tick = tick;
+        self.disk_figures(&mut tick.list).await;
         if st.linux.viewer.users.is_empty() {
             let passwd = self.read_small("/etc/passwd", 1 << 20).await;
             st.linux.viewer.users = tasks::parse_passwd(passwd.as_deref().unwrap_or_default());
@@ -365,6 +388,29 @@ impl SftpConnection {
             }
         }
         Some(st.linux.snapshot(tick, &read, false))
+    }
+
+    /// What each process has read and written, where `/proc/<pid>/io` may be read: own processes, all for root.
+    async fn disk_figures(&self, list: &mut [tasks::Raw]) {
+        for part in list.chunks_mut(READS) {
+            let jobs = part
+                .iter()
+                .map(|p| {
+                    let path = format!("/proc/{}/io", p.pid);
+                    Box::pin(async move { self.read_small(&path, 4096).await })
+                        as Pin<Box<dyn Future<Output = Option<String>> + Send>>
+                })
+                .collect();
+            for (p, text) in part.iter_mut().zip(together(jobs).await) {
+                for line in text.as_deref().unwrap_or_default().lines() {
+                    if let Some(v) = line.strip_prefix("read_bytes:") {
+                        p.read = v.trim().parse().ok();
+                    } else if let Some(v) = line.strip_prefix("write_bytes:") {
+                        p.write = v.trim().parse().ok();
+                    }
+                }
+            }
+        }
     }
 
     /// One section of a process. `None`: nothing to ask with just now.
@@ -522,11 +568,14 @@ impl SftpConnection {
 
     /// SMART of one disk: one short script (see `smart`); its output goes nowhere but into the answer.
     pub async fn disk_smart(&self, disk: &str) -> crate::smart::Report {
+        if !self.commands_allowed() {
+            return crate::smart::report(crate::smart::Life::default(), "off", None);
+        }
         let command = format!(
             "sh -c {}",
             crate::dirsize::quote(&crate::smart::script(disk))
         );
-        self.run_one(command, Duration::from_secs(20))
+        self.run_read(command, Duration::from_secs(20))
             .await
             .and_then(|out| crate::smart::parse_script(disk, &out))
             .unwrap_or_else(|| {
@@ -535,7 +584,19 @@ impl SftpConnection {
     }
 
     /// Run one command to its end and give what it wrote. `None`: no command can be run over this login.
+    /// A command that only reads: ended when commands are turned off.
+    pub(crate) async fn run_read(&self, command: String, limit: Duration) -> Option<String> {
+        tokio::select! {
+            out = self.run_one(crate::commands::watched(&command), limit) => out,
+            // dropped with its channel: `watched` ends the command on the server
+            _ = self.forbidden() => None,
+        }
+    }
+
     pub(crate) async fn run_one(&self, command: String, limit: Duration) -> Option<String> {
+        if !self.commands_allowed() {
+            return None;
+        }
         let mut watch = if let Some(handle) = self.handle() {
             let ch = tokio::time::timeout(WAIT, handle.channel_open_session())
                 .await
@@ -570,7 +631,7 @@ impl SftpConnection {
     #[doc(hidden)]
     pub async fn tasks_services_in(&self, root: &str, before: &str) -> Option<Services> {
         let command = service_command(&format!("{before}{}", services::list_script(root)))?;
-        let text = self.run_one(command, LIST_LIMIT).await?;
+        let text = self.run_read(command, LIST_LIMIT).await?;
         services::parse_list(&text)
     }
 

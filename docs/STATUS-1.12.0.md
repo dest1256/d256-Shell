@@ -82,6 +82,13 @@ Stuck for over an hour: write why, go on.
   rotation and background in the middle of a word. Paste through the button. The editor: the keyboard's typing,
   Cyrillic, composition, rotation.
 
+## One intermittent failure, cause not found (2027-01-02)
+
+`reconnect.spec.ts`, "a page that is loaded again…" (phone), failed once in a full run: the editor held
+`unsaed-wordsv` for the typed `unsaved-words`, one letter at the end. The editor was not changed with it. Not seen again
+in over 250 runs of that test alone (an event log was on). The test now also checks the text right after typing, so the
+next failure tells whether the typing or the takeover did it. It may be a real fault of the editor on the phone.
+
 ## Not checked
 - A real phone or tablet, a real fingerprint sensor, a real Android keyboard of another maker (Gboard, Samsung), a
   real Japanese keyboard, real voice typing.

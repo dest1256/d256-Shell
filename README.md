@@ -128,7 +128,7 @@ The app is not in the releases yet: CI offers a **test build** (artifact `d256Sh
 |---|---|
 | **Host keys** | Always verified. A changed key means refusal; replacing it requires an explicit double confirmation. |
 | **Passwords** | Never written to logs, `ssh` arguments or environment variables (only a one-time askpass token is passed). |
-| **Server** | No `sudo`. Files and the monitor work over SFTP, the terminal is your own shell. The program runs a command of its own in three places only: `du` when you ask for the size of a folder (built-in client), `nvidia-smi` while the figures of an NVIDIA card are on screen, and in the task manager (one reading command while it is on screen, plus the actions you confirm). |
+| **Server** | No `sudo`. Files and the monitor work over SFTP, the terminal is your own shell. The program runs commands of its own for the task manager (processes, services, ending a process), SMART of disks, “Who uses it”, folder sizes and NVIDIA video cards: [every one of them, with when it runs](docs/COMMANDS.md). “Allow running commands on servers” (general, or for one server) turns all of them off. |
 | **Network** | SSH to your servers, plus one optional HTTPS request to `api.github.com` at start to see whether a newer release exists (Settings → Updates; nothing about you is sent, nothing is downloaded or installed by itself). No telemetry. |
 | **Dependencies** | crates.io and npm only, pinned versions; `cargo audit`, `cargo deny` and `npm audit` report no issues. |
 | **UI** | Fully bundled into the program — no CDNs or remote fonts, strict CSP. |

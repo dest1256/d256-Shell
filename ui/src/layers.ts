@@ -5,6 +5,7 @@ import { api, ImportPreviewView, LayerItem, SettingDef, SettingSource, Settings 
 import { clear, confirmDialog, h, modal, toast } from './dom';
 import { isMobile, PC_ONLY_SETTINGS } from './platform';
 import { t, tm } from './i18n';
+import { confirmCommandsOff } from './commandsoff';
 import { native } from './native';
 import { SCHEMES } from './schemes';
 import { reloadSettings, updateSettings } from './settings';
@@ -68,7 +69,14 @@ function control(d: SettingDef, value: unknown, onChange: (v: unknown) => void):
   if (d.kind.type === 'bool') {
     const c = h('input', { type: 'checkbox', 'data-testid': id }) as HTMLInputElement;
     c.checked = value === true;
-    c.addEventListener('change', () => onChange(c.checked));
+    c.addEventListener('change', async () => {
+      if (d.key === 'server_commands' && !c.checked) {
+        c.checked = true;
+        if (!(await confirmCommandsOff())) return;
+        c.checked = false;
+      }
+      onChange(c.checked);
+    });
     return c;
   }
   if (d.widget === 'scheme_cards') {
@@ -135,6 +143,23 @@ function row(d: SettingDef, value: unknown, o: RowOpts): HTMLElement {
   );
 }
 
+/** A server answers for itself in three ways: as in the general settings, allow, forbid. */
+function commandsRow(d: SettingDef, it: LayerItem, onChange: (v: boolean | null) => void, redraw: () => void): HTMLElement {
+  const now = it.own ? (it.value ? 'allow' : 'forbid') : 'general';
+  const s = h('select', { 'data-testid': 'ov-in-server_commands' }) as HTMLSelectElement;
+  for (const [v, label] of [['general', t('As in the general settings')], ['allow', t('Allow')], ['forbid', t('Forbid')]]) s.append(h('option', { value: v, selected: v === now }, label));
+  s.addEventListener('change', async () => {
+    if (s.value === 'forbid' && !(await confirmCommandsOff())) return redraw();
+    onChange(s.value === 'general' ? null : s.value === 'allow');
+  });
+  return h(
+    'div',
+    { class: 'ov-row' + (it.own ? ' own' : ''), 'data-testid': `ov-${d.key}`, 'data-own': String(it.own) },
+    h('label', { class: 'ov-main' }, h('span', { class: 'ov-label' }, tm(d.label)), s),
+    h('div', { class: 'ov-meta' }, d.hint ? h('small', { class: 'muted' }, tm(d.hint)) : null),
+  );
+}
+
 // ------------------------------------------------------------------------------------------------ panel of a folder / host
 
 /** The "Settings" tab of a folder or a server: every setting that may be set there, with where it comes from. */
@@ -178,6 +203,10 @@ export function layerPanel(kind: 'folder' | 'host', id: string): HTMLElement {
       );
       for (const d of list) {
         const it = byKey.get(d.key) as LayerItem;
+        if (d.key === 'server_commands') {
+          box.append(commandsRow(d, it, (v) => void (v === null ? reset({ key: d.key }) : set(d.key, v)), () => void draw()));
+          continue;
+        }
         box.append(row(d, it.value, { own: it.own, source: it.inherited?.source, onSet: (v) => void set(d.key, v), onReset: () => void reset({ key: d.key }), resetLabel: t('Reset to inherited') }));
       }
     }

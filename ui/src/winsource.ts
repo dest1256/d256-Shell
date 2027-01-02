@@ -6,6 +6,7 @@ import type { Sample, WinGroup } from './monitor';
 export function whyText(why: string | undefined): string {
   if (!why) return '';
   // the video card of a server
+  if (why === 'off') return t('Running commands on this server is turned off.');
   if (why === 'no_command') return t('The program cannot run commands on this server here. Choose the built-in engine for Task Manager: “Task Manager engine” on the “Settings” tab of the server (or Settings → Security).');
   if (why === 'no_program') return t('nvidia-smi was not found on the server.');
   if (why === 'failed') return t('nvidia-smi on the server ended with an error. It is started again in a minute.');

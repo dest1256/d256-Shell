@@ -1496,5 +1496,15 @@ const catalog: Record<string, string> = {
   "The output of the terminal is kept.": "La sortie du terminal est conservée.",
   "Reconnecting…": "Reconnexion…",
   "Unsaved changes are kept: the file opens again after the reconnection.": "Les modifications non enregistrées sont conservées : le fichier se rouvrira après la reconnexion.",
+  "Turn off running commands on servers?": "Désactiver l’exécution de commandes sur les serveurs ?",
+  "The program will stop running commands on servers. Not available: services, what starts with the system, the load of NVIDIA video cards, SMART of disks, ending processes and changing their priority. The list of processes is refreshed less often, “Who uses it” will not find everything, folder sizes are counted more slowly. The terminal, files, the editor and the graphs go on working.": "Le programme n’exécutera plus de commandes sur les serveurs. Indisponibles : les services, le démarrage automatique, la charge des cartes NVIDIA, le SMART des disques, l’arrêt des processus et la modification de leur priorité. La liste des processus sera actualisée moins souvent, « Qui l’utilise » ne trouvera pas tout, la taille des dossiers sera calculée plus lentement. Le terminal, les fichiers, l’éditeur et les graphiques continuent de fonctionner.",
+  "Turn off": "Désactiver",
+  "Running commands on this server is turned off.": "L’exécution de commandes sur ce serveur est désactivée.",
+  "Commands on servers": "Commandes sur les serveurs",
+  "Allow running commands on servers": "Autoriser l’exécution de commandes sur les serveurs",
+  "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.": "Désactivé : le programme n’exécute aucune commande sur le serveur, ni de lui-même ni sur un clic. Le terminal que vous ouvrez vous-même n’est pas concerné.",
+  "As in the general settings": "Comme dans les réglages généraux",
+  "Allow": "Autoriser",
+  "Forbid": "Interdire",
 };
 export default catalog;

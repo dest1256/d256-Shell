@@ -8,6 +8,7 @@ import { COLORS, drawChart, fmtBits, fmtBytes, fmtDuration, fmtRate, MonitorSour
 import { countersDown, whyText } from './winsource';
 import { attachReorder, Grouping, keepFocus, mergeOrder, moveKeys } from './reorder';
 import { t, locale } from './i18n';
+import { offButton } from './commandsoff';
 import { countedText, factsOf, kindName, linkText, NET, netMenu, netsPage, NetStore, realName, stateName } from './nets';
 
 /** Resource colours, as in the task manager: blue CPU, purple memory, green disks, orange network. */
@@ -237,7 +238,7 @@ function diskView(name: string, history: SpaceHistory, src: MonitorSource): View
   optional(6, false);
   const space = h('div', { class: 'tm-pane', 'data-testid': 'md-disk-space' });
   let drawn = '';
-  const session = ioTable(src.local);
+  const session = ioTable(src.local, () => src.currentSession());
   // the counters name a disk of Windows by its number alone
   const device = windows ? name.split(' ')[0] : name;
   const el = h('div', { class: 'tm-pane' }, hd.el, act.el, io.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, active.el, resp.el, rd.el, wr.el), tb.el), session.el, space);
@@ -396,7 +397,7 @@ function gpuView(id: string): View {
 }
 
 /** The video card of a server: what `nvidia-smi` (or `/sys`) says and the processes that hold its memory. */
-function serverGpuView(id: string): View {
+function serverGpuView(id: string, session: () => string | null): View {
   const hd = head('GPU', '');
   const load = chartBox(`gpu-${id}-load`, t('Load'), C.gpu, 180);
   const mem = chartBox(`gpu-${id}-vram`, t('Video memory (VRAM)'), C.vram, 110);
@@ -413,7 +414,8 @@ function serverGpuView(id: string): View {
   const procs = h('table', { class: 'tm-procs', 'data-testid': 'md-gpu-procs' }, h('thead', {}, h('tr', {}, h('th', {}, t('Name')), h('th', {}, 'PID'), h('th', {}, t('VRAM')))), body);
   const figures = h('div', { class: 'tm-pane' }, load.el, mem.el, tmp.el, h('div', { class: 'tm-stats' }, h('div', { class: 'tm-sgrid' }, ld.el, vr.el, tp.el, pw.el, ck.el, fn.el), tb.el), cap, procs);
   const why = h('p', { class: 'muted', 'data-testid': 'md-gpu-why' });
-  const none = h('div', { class: 'tm-pane', 'data-testid': 'md-gpu-none' }, h('p', {}, t('No data')), why);
+  const to = offButton(session);
+  const none = h('div', { class: 'tm-pane', 'data-testid': 'md-gpu-none' }, h('p', {}, t('No data')), why, to);
   none.style.display = 'none';
   return {
     el: h('div', { class: 'tm-pane' }, hd.el, none, figures),
@@ -427,6 +429,7 @@ function serverGpuView(id: string): View {
       none.style.display = off ? '' : 'none';
       figures.style.display = off ? 'none' : '';
       setText(why, off ? whyText(s.why?.gpu) : '');
+      to.style.display = s.why?.gpu === 'off' ? '' : 'none';
       if (off) return;
       const gp = (p: Point | undefined) => p?.gpus.find((x) => x.id === id);
       const ser = (f: (x: NonNullable<ReturnType<typeof gp>>) => number | null) => pts.map((p) => (gp(p) ? f(gp(p)!) : null));
@@ -693,7 +696,7 @@ export class MonitorDetail {
         this.schedule();
       }, this.src);
     if (key.startsWith('none:')) return noneView(key === 'none:net' ? t('Network') : t('Disks'), key.slice(5) as 'disks' | 'net');
-    if (key.startsWith('gpu:')) return this.src.local ? gpuView(key.slice(4)) : serverGpuView(key.slice(4));
+    if (key.startsWith('gpu:')) return this.src.local ? gpuView(key.slice(4)) : serverGpuView(key.slice(4), () => this.src.currentSession());
     if (key.startsWith('disk:')) return diskView(key.slice(5), this.src.space, this.src);
     return netView(key.slice(4), this.nets);
   }

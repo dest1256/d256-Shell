@@ -660,6 +660,7 @@ impl WinTasks {
         Snapshot {
             os: "windows",
             actions: true,
+            off: false,
             cores: self.cores,
             ram: memory.ullTotalPhys,
             full,

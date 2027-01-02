@@ -716,7 +716,7 @@ fn search_finds_by_caption_hint_key_keyword_and_section() {
         !keys("saved_tabs").contains(&"saved_tabs"),
         "data keys are not on the screen"
     );
-    assert_eq!(r.section(Section::Security).count(), 1);
+    assert_eq!(r.section(Section::Security).count(), 2);
 }
 
 // ------------------------------------------------------------------------------------------------ scopes

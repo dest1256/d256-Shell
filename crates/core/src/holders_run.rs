@@ -23,16 +23,18 @@ impl SftpConnection {
                 None => self.holders_by_sftp(paths).await,
             }
         };
-        tokio::select! {
+        let mut found = tokio::select! {
             found = work => found,
             () = given_up(cancel) => Found { os: "linux", cancelled: true, ..Default::default() },
             () = tokio::time::sleep(LIMIT) => Found { os: "linux", timed_out: true, incomplete: true, ..Default::default() },
-        }
+        };
+        found.commands_off = !self.commands_allowed();
+        found
     }
 
     /// `None`: no command can be run over this login.
     async fn holders_by_command(&self, paths: &[String]) -> Option<Found> {
-        let answer = self.run_one(holders::search_command(paths), LIMIT).await?;
+        let answer = self.run_read(holders::search_command(paths), LIMIT).await?;
         let search = holders::parse_search(&answer)?;
         let pids: Vec<u32> = search.how.keys().copied().collect();
         // also without a find: the reason needs no processes
@@ -40,7 +42,7 @@ impl SftpConnection {
             Default::default()
         } else {
             let answer = self
-                .run_one(holders::describe_command(&pids), LIMIT)
+                .run_read(holders::describe_command(&pids), LIMIT)
                 .await?;
             holders::parse_describe(&answer)?
         };

@@ -190,9 +190,12 @@ struct Session {
     link: Option<crate::sftp::Link>,
     sftp_error: Option<String>,
     info: Arc<SessionInfo>,
+    /// May commands be run on the server (the setting, general or of this server).
+    commands: bool,
 }
 
 pub struct ConnectArgs {
+    pub commands: bool,
     pub attempt: String,
     pub server_id: Option<String>,
     pub name: String,
@@ -970,6 +973,11 @@ impl Hub {
         };
         let monitor_ssh = monitor_via.is_some();
         let id = new_id();
+        if let Some(c) = &sftp {
+            // before anything can ask it; a shared connection follows the newest answer
+            self.rt.block_on(c.set_commands(a.commands));
+        }
+        let commands = a.commands;
         let info = Arc::new(SessionInfo {
             server_id: a.server_id,
             name: a.name,
@@ -1007,6 +1015,7 @@ impl Hub {
                 link,
                 sftp_error: sftp_error.clone(),
                 info,
+                commands,
             },
         );
         Ok(ConnectOk {
@@ -1365,12 +1374,17 @@ impl Hub {
     /// The connection the monitor reads `/proc` through: the file connection, or (engine OpenSSH) a long-lived
     /// `ssh -s sftp` process of its own that is started on first use and again after it died.
     fn monitor_conn(&self, session_id: &str) -> Result<Arc<SftpConnection>, ApiError> {
-        let (via, slot, info) = {
+        let (via, slot, info, commands) = {
             let g = self.sessions.lock().expect("lock");
             let s = g
                 .get(session_id)
                 .ok_or_else(|| api_err("no_session", "The session is closed."))?;
-            (s.monitor_via.clone(), s.mon_slot.clone(), s.info.clone())
+            (
+                s.monitor_via.clone(),
+                s.mon_slot.clone(),
+                s.info.clone(),
+                s.commands,
+            )
         };
         let Some(via) = via else {
             return self.sftp(session_id);
@@ -1402,8 +1416,39 @@ impl Hub {
                 api_err("monitor_unavailable", text)
             })?;
         let c = Arc::new(c);
+        self.rt.block_on(c.set_commands(commands));
         *g = Some(c.clone());
         Ok(c)
+    }
+
+    /// The setting or a server's own answer changed: every open session follows, and what runs there ends.
+    pub fn apply_commands(&self, allowed: impl Fn(Option<&str>) -> bool) {
+        let mut conns = Vec::new();
+        for s in self.sessions.lock().expect("lock").values_mut() {
+            s.commands = allowed(s.info.server_id.as_deref());
+            conns.extend(s.sftp.clone().map(|c| (c, s.commands)));
+            // a monitor being connected just now takes `commands` when it is done (`monitor_conn`)
+            if let Ok(slot) = s.mon_slot.try_lock() {
+                conns.extend(slot.clone().map(|c| (c, s.commands)));
+            }
+        }
+        self.rt.block_on(async {
+            for (c, on) in conns {
+                c.set_commands(on).await;
+            }
+        });
+    }
+
+    /// `commands_off` when commands may not be run for this session.
+    fn may_command(conn: &SftpConnection) -> Result<(), ApiError> {
+        if conn.commands_allowed() {
+            Ok(())
+        } else {
+            Err(api_err(
+                "commands_off",
+                "Running commands on this server is turned off.",
+            ))
+        }
     }
 
     /// The disks of the server; `volumes: null` when it cannot say (no `/proc` or no `statvfs` over SFTP).
@@ -1568,6 +1613,7 @@ impl Hub {
         session_id: &str,
     ) -> Result<Option<crate::services::Services>, ApiError> {
         let conn = self.monitor_conn(session_id)?;
+        Self::may_command(&conn)?;
         Ok(self.rt.block_on(conn.tasks_services()))
     }
 
@@ -1578,6 +1624,7 @@ impl Hub {
         name: &str,
     ) -> Result<Option<crate::services::Done>, ApiError> {
         let conn = self.monitor_conn(session_id)?;
+        Self::may_command(&conn)?;
         Ok(self.rt.block_on(conn.tasks_service_act(op, name)))
     }
 
@@ -1596,6 +1643,7 @@ impl Hub {
         targets: &[crate::tasks::Target],
     ) -> Result<Vec<crate::tasks::Outcome>, ApiError> {
         let conn = self.monitor_conn(session_id)?;
+        Self::may_command(&conn)?;
         self.rt
             .block_on(conn.tasks_act(action, targets))
             .ok_or_else(|| {

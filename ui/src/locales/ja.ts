@@ -1496,5 +1496,15 @@ const catalog: Record<string, string> = {
   "The output of the terminal is kept.": "ターミナルの出力は保持されます。",
   "Reconnecting…": "再接続しています…",
   "Unsaved changes are kept: the file opens again after the reconnection.": "保存していない変更は保持されています。再接続後にファイルが再び開きます。",
+  "Turn off running commands on servers?": "サーバーでのコマンド実行をオフにしますか？",
+  "The program will stop running commands on servers. Not available: services, what starts with the system, the load of NVIDIA video cards, SMART of disks, ending processes and changing their priority. The list of processes is refreshed less often, “Who uses it” will not find everything, folder sizes are counted more slowly. The terminal, files, the editor and the graphs go on working.": "プログラムはサーバーでコマンドを実行しなくなります。使えなくなるもの: サービス、自動起動、NVIDIA グラフィックカードの負荷、ディスクの SMART、プロセスの終了と優先度の変更。プロセス一覧の更新間隔は長くなり、「使用中のプロセス」はすべてを見つけられず、フォルダーサイズの計算は遅くなります。ターミナル、ファイル、エディター、グラフは引き続き使えます。",
+  "Turn off": "オフにする",
+  "Running commands on this server is turned off.": "このサーバーでのコマンド実行はオフになっています。",
+  "Commands on servers": "サーバー上のコマンド",
+  "Allow running commands on servers": "サーバーでのコマンド実行を許可する",
+  "Off: the program runs no command on the server, neither by itself nor on a click. The terminal you open yourself is not affected.": "オフ: プログラムはサーバーでコマンドを実行しません。自動でもクリックでも同じです。ご自身で開いたターミナルには影響しません。",
+  "As in the general settings": "全般設定に従う",
+  "Allow": "許可",
+  "Forbid": "禁止",
 };
 export default catalog;

@@ -1,6 +1,7 @@
 // The task manager inside the "Monitor" tab of a session: the simple view (applications, background and system
 // processes; details) and the advanced one (tree or table, columns, actions). Nothing is done to a process without
 // the user's word, and every action names the process by its number AND the time it started.
+import { offNotice } from './commandsoff';
 import { api } from './api';
 import type { TaskConn } from './api';
 import { openWhoUses } from './holders';
@@ -136,7 +137,9 @@ export class TaskView {
   private search = h('input', { type: 'search', class: 'tk-search', 'data-testid': 'tk-search', placeholder: t('Search: name, PID, user'), spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
   private pause = h('button', { type: 'button', class: 'tool-sm', 'data-testid': 'tk-pause' }, t('Pause'));
   private bar = h('div', { class: 'tk-bar' });
-  private banner = h('div', { class: 'tk-banner', 'data-testid': 'tk-banner' });
+  private bannerText = h('span', {});
+  private offNote = offNotice(() => this.src.target);
+  private banner = h('div', { class: 'tk-banner', 'data-testid': 'tk-banner' }, this.bannerText, this.offNote.el);
   private sub = h('div', { class: 'tk-sub' });
   private page = h('div', { class: 'tk-page' });
   private perfBox = h('div', { class: 'tk-perf' });
@@ -401,9 +404,13 @@ export class TaskView {
     if (shape !== this.shape) this.build(shape);
     this.pause.classList.toggle('on', this.src.monitor.paused);
     setText(this.pause, this.src.monitor.paused ? t('Resume') : t('Pause'));
-    const notes = [this.src.error, this.src.ready && !this.src.actions ? t('View only: commands cannot be run over this login. Processes cannot be ended or changed.') : null].filter(Boolean).join(' · ');
-    setText(this.banner, notes);
-    this.banner.hidden = !notes;
+    const notes = [this.src.error, this.src.ready && !this.src.actions && !this.src.off ? t('View only: commands cannot be run over this login. Processes cannot be ended or changed.') : null].filter(Boolean).join(' · ');
+    // the pages of services and of what starts with the system say it themselves, in place of their list
+    const ownNote = this.mode === 'simple' ? this.saved.tab === 'svc' || this.saved.tab === 'start' : this.saved.atab === 'svc';
+    const off = this.src.ready && this.src.off && !ownNote;
+    setText(this.bannerText, notes);
+    this.offNote.show(off);
+    this.banner.hidden = !notes && !off;
     this.banner.classList.toggle('error', !!this.src.error);
     this.redraw();
     for (const w of this.windows) w.detail.show(w.key, this.proc(w.key));

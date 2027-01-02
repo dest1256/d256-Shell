@@ -1,6 +1,7 @@
 // What the disks have read and written since the connection (for this computer: since the program started). The core
 // gives the raw counters; the subtracting happens here, one `DiskSession` per monitored computer. It lives as long as
 // a tab is connected: a broken connection does not reset it, a restart of the server does.
+import { offButton } from './commandsoff';
 import { api, DiskIo, SmartReport } from './api';
 import { h, toast } from './dom';
 import { locale, t } from './i18n';
@@ -253,6 +254,7 @@ function smartOf(session: DiskSession, disk: string, read: () => Promise<SmartRe
     read().then(
       (r) => {
         entry.report = r;
+        if (r?.why === 'off') entry.next = Date.now() + SMART_RETRY / 5;
         changed();
       },
       () => {
@@ -267,6 +269,8 @@ function smartOf(session: DiskSession, disk: string, read: () => Promise<SmartRe
 
 function whyLine(r: SmartReport): string {
   switch (r.why) {
+    case 'off':
+      return t('Running commands on this server is turned off.');
     case 'root':
       return t('Over the whole life of the disk: root is needed.');
     case 'tools':
@@ -288,7 +292,7 @@ export interface IoTable {
 }
 
 /** "Read and written" of the page of one disk: this session, since the computer started, over the life of the disk. */
-export function ioTable(local: boolean): IoTable {
+export function ioTable(local: boolean, commands: () => string | null): IoTable {
   const testid = 'md-disk-session';
   let current: DiskSession | null = null;
   let again: () => void = () => {};
@@ -308,7 +312,8 @@ export function ioTable(local: boolean): IoTable {
   const command = h('code', { 'data-testid': `${testid}-install` });
   const copy = h('button', { type: 'button', class: 'sp-reset', onclick: () => void navigator.clipboard.writeText(command.textContent ?? '').then(() => toast(t('Copied'))) }, t('Copy'));
   const install = h('span', { class: 'io-install' }, command, copy);
-  const note = h('div', { class: 'muted sp-boot io-why' }, why, install);
+  const to = offButton(commands);
+  const note = h('div', { class: 'muted sp-boot io-why' }, why, install, to);
   const none = h('div', { class: 'muted', 'data-testid': `${testid}-none` }, t('No data'));
   const gone = h('div', { class: 'muted sp-boot', 'data-testid': `${testid}-gone` });
   const reset = h('button', { type: 'button', class: 'sp-reset', 'data-testid': `${testid}-reset`, title: t('Count this session anew, for all disks'), onclick: () => (current?.reset(), again()) }, t('Reset session'));
@@ -343,6 +348,7 @@ export function ioTable(local: boolean): IoTable {
     );
     set(life.cells[3], '—');
     set(why, r ? whyLine(r) : '');
+    to.style.display = r?.why === 'off' ? '' : 'none';
     set(command, r?.install ?? '');
     install.style.display = r?.install ? '' : 'none';
     note.style.display = why.textContent ? '' : 'none';

@@ -157,6 +157,8 @@ export interface Settings {
   monitor_side_order: Record<string, string[]>;
   monitor_col_target: string;
   confirm_restart: boolean;
+  /** "Allow running commands on servers": general; a server may have its own answer. */
+  server_commands: boolean;
   sftp_log: boolean;
   sftp_trees: boolean;
   sftp_keys: boolean;
@@ -230,6 +232,7 @@ export interface HoldersFound {
   timed_out: boolean;
   remote: boolean;
   cancelled: boolean;
+  commands_off?: boolean;
 }
 
 export interface TaskFacts {
@@ -271,6 +274,8 @@ export interface TaskRow {
 export interface TaskSnapshot {
   os: 'linux' | 'windows';
   actions: boolean;
+  /** Commands are turned off for this server: why `actions` is false. */
+  off: boolean;
   cores: number;
   ram: number;
   full: boolean;
@@ -471,6 +476,7 @@ export const api = {
   changeMaster: (old: string, nw: string) => call<object>('change_master', { old, new: nw }),
   /** Picks up changes other copies of the program made to settings.json / the vault. */
   syncExternal: () => call<{ settings: boolean; vault: boolean; notices: Notice[] }>('sync_external'),
+  commandsState: (session_id: string) => call<{ allowed: boolean; own: boolean; server_id: string | null }>('commands_state', { session_id }),
   listServers: () => call<ServerView[]>('list_servers'),
   exportServers: (dir: string, password: string, ids: string[], include_keys: boolean) => call<{ path: string; count: number }>('exchange_export', { dir, password, ids, include_keys }),
   importOpen: (path: string, password: string) =>

@@ -1,5 +1,6 @@
 // The pages of the task manager that are not lists of processes: services, what starts with the system, users.
 // Nothing is changed without the user's word; for the login, the network and the firewall a box is ticked too.
+import { offNotice } from './commandsoff';
 import { api, ApiError } from './api';
 import type { TaskDone, TaskService, TaskServices, TaskStartup, UserSession } from './api';
 import { h, modal, popupMenu, MenuItem, setText, toast } from './dom';
@@ -49,6 +50,10 @@ export class TaskLists {
     this.sel = '';
   }
 
+  /** Commands are turned off for this server: there is nothing to ask for the list with. */
+  private off = false;
+  private offNote: ReturnType<typeof offNotice> | null = null;
+
   private load(): void {
     if (this.asking || performance.now() - this.asked < EVERY) return;
     this.asking = true;
@@ -56,10 +61,15 @@ export class TaskLists {
     void api
       .tasksServices(this.host.src.target)
       .then((got) => {
+        this.off = false;
         this.data = got.services;
         this.unavailable = !got.services;
       })
-      .catch(() => undefined)
+      .catch((e) => {
+        if (!(e instanceof ApiError) || e.code !== 'commands_off') return;
+        this.off = true;
+        this.data = null;
+      })
       .finally(() => {
         this.asking = false;
         this.host.redraw();
@@ -81,7 +91,8 @@ export class TaskLists {
     const note = h('span', { class: 'muted tk-grow', 'data-testid': 'tk-note' });
     foot.append(note, ...buttons);
     foot.hidden = false;
-    body.append(grid);
+    this.offNote = offNotice(() => this.host.src.target);
+    body.append(this.offNote.el, grid);
     return note;
   }
 
@@ -90,6 +101,9 @@ export class TaskLists {
   }
 
   private missing(): string {
+    this.offNote?.show(this.off);
+    // said above the list, with the way to the setting
+    if (this.off) return '';
     if (this.unavailable) return t('Commands cannot be run over this login: there is nothing to list.');
     if (!this.data) return t('Reading…');
     return this.data.system ? '' : t('Neither systemd nor /etc/init.d scripts were found on this system.');
@@ -140,7 +154,7 @@ export class TaskLists {
       stop.disabled = restart.disabled = !s || s.state === 'stopped';
       kind.hidden = !windows;
       kind.disabled = !s;
-      setText(note, this.missing() || (this.data!.system === 'initd' ? t('No systemd: /etc/init.d scripts and procd.') : t('Services: {0}', list.length)));
+      setText(note, this.missing() || (!this.data ? '' : this.data.system === 'initd' ? t('No systemd: /etc/init.d scripts and procd.') : t('Services: {0}', list.length)));
     };
   }
 
@@ -284,7 +298,7 @@ export class TaskLists {
       const s = current();
       setText(toggle, s && !s.enabled ? t('Enable') : t('Disable'));
       toggle.disabled = !s?.changeable;
-      setText(note, this.missing() || (s && !s.changeable ? t('Lines of crontab are only shown.') : t('What starts with the system. Entries are switched off and on, never removed.')));
+      setText(note, this.missing() || (this.off ? '' : s && !s.changeable ? t('Lines of crontab are only shown.') : t('What starts with the system. Entries are switched off and on, never removed.')));
     };
   }
 

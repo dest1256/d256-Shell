@@ -2,6 +2,10 @@
 
 ## 1.12.0 — 2027-01-01
 **Added**
+- “Allow running commands on servers” (Settings → Security, on by default; each server: as in the general settings,
+  allow, forbid). Off: no command is run on the server, what was running is ended, processes, disks and the graphs are
+  read over SFTP, and the pages and buttons that need a command say so, with the way to the setting. The terminal you
+  open yourself is not affected. The list of commands is in `docs/COMMANDS.md`.
 - Android app (Android 7+, arm64 and x86_64), the same core and interface in a touch arrangement: servers and folders,
   terminal with a row of extra keys, files, editor, task manager of a server, notes, settings in the 8 languages; phone
   and tablet layouts; "Back"; sessions kept through rotation and in the background (a notification shows them).

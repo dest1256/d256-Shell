@@ -359,6 +359,8 @@ h4 { margin: 10px 0 2px; font-size: 12px; color: var(--muted); text-transform: u
 .tm-sgrid { display: grid; grid-template-columns: repeat(2, minmax(150px, auto)); gap: 8px 26px; }
 .tm-stat { display: flex; flex-direction: column; } .tm-stat.bar { border-left: 2px solid; padding-left: 8px; } .tm-stat.bar.dashed { border-left-style: dashed; }
 .tm-sl { font-size: 11px; color: var(--muted); } .tm-sv { font-size: 22px; font-variant-numeric: tabular-nums; }
+.cmd-off { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 13px; }
+.tk-body > .cmd-off { padding: 8px 12px; }
 .tm-table { display: grid; grid-template-columns: auto auto; gap: 3px 14px; font-size: 12px; align-content: start; }
 .tm-tk { color: var(--muted); } .tm-tv { font-variant-numeric: tabular-nums; user-select: text; }
 .tm-peak { color: var(--muted); }
