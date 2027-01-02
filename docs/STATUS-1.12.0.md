@@ -43,20 +43,39 @@ Stuck for over an hour: write why, go on.
 - Stage 5: find by window, publisher, Store startup tasks (Windows), desktop autostart (Linux), disconnect session
   (Windows).
 
+## Second and third night
+- Test gate: every suite runs through a counter (found = passed + listed skips), CI too. Why the e2e run of the first
+  night had 28 tests is not known (decision 23).
+- Test APK: `com.dest1256.d256shell.test`, "d256 Shell Test", a permanent test-only key (decision 25).
+- Found on the emulator and fixed: "Who uses it" did not fit a phone; cut texts in Russian and in the task manager;
+  sharing into itself did nothing; copies made for an upload stayed in the cache; a language change left shells running
+  on the server; the export of the settings was lost in a temporary copy; the copy of a key file stayed in the cache;
+  messages of a wrong password and a broken export file; deleting a folder with a non-UTF-8 name.
+- Added after comparing with the demo: count of open sessions, "⋮" on file rows, font size, editor of the key row.
+
 ## Checked
-- `check-all.sh` on stage 5: green (309 unit tests of the core, 61 terminal tests, 224 e2e and 1 skipped).
-- CI on `4df03f0`: `build` and `arm64` green, Windows clippy and unit tests included.
-- Emulator, Android 14 (`scripts/android-test.sh 34`): vault, server, connect, terminal, rotation, background, files,
-  tablet layout, upload, download, editor, network loss, Back, "This phone", export/import, replaced window, log.
-- Emulator, Android 7: starts and asks for a newer WebView (the image has 52). The interface there is not checked.
+- `check-all.sh` with the counters: green (core 312; integration 93: 91 and 2 listed skips; terminal 61; old OpenSSH
+  clients 33; e2e 225: 224 and 1 listed skip).
+- CI on `c880eeb`: `build` (Linux, Android, Windows x64) and `arm64` green.
+- The APK built by CI on `c880eeb` on the emulator (Android 14): the whole of `scripts/android-test.sh`, 20 steps of
+  20. Getting there took fixes of the scenario only (several open sessions, the chooser's preview button, waiting for
+  the layout, questions asked again at a reconnection); no fault of the app showed in those runs.
+- `.d256x`: the files of Windows (written by CI), Linux and Android open in the unit tests of the core; on the Android
+  emulator the Linux file was imported, the Windows file opened. A wrong password, a cut and a changed file give an
+  error and change nothing.
+- Emulator, Android 14: keys (with and without passphrase), jump host, "who uses it", Russian interface, Cyrillic from
+  the on-screen keyboard, the 8 languages on a phone, fingerprint (right and wrong finger, after a restart), "Share"
+  both ways, 1 GB up and down (SHA-256 equal; app memory about 100 MB, WebView under 100 MB), tablet screens.
 
 ## Not checked
-- A real phone or tablet; fingerprint; "Share" to and from other apps; keys and jump hosts on Android; the
-  release-type APK of CI on a device.
+- A real phone or tablet, a real fingerprint sensor, a real Android keyboard of another maker.
 - Windows by hand: find by window, publisher, Store tasks, disconnect session, export/import.
-- The first `check-all.sh` of the night printed only 28 e2e tests as passed and no failure; the next full run printed
-  224. Why the first was short is not known (its log was overwritten). `check-all.sh` does not count the tests it
-  expects: worth adding.
+- Android 7: only the start (the image's WebView is too old for the interface). arm64 APK: built, never run.
+- The 8 languages on the tablet layout.
+
+## Known
+- After a reconnection every session asks again for what is not saved (a jump host's password, a key's passphrase),
+  one dialog over another; not changed.
 
 ## Next
 The owner's check; then the release on "выпускай 1.12.0" (release key and APK in `release.yml` first).

@@ -83,13 +83,16 @@ async function attach() {
   page.setDefaultTimeout(20_000);
 }
 
-const id = (t) => page.getByTestId(t).first();
+// several sessions may be open (keys, jump, who): the hidden ones stay in the page, only what is shown is used
+const id = (t) => page.locator(`[data-testid="${t}"]:visible`).first();
 /** Back to the open session when the list of servers is shown. */
 const session = async () => {
   await attach();
-  if (await page.getByTestId('view-term').first().isVisible()) return;
-  await id('server-item').click();
-  await page.getByTestId('view-term').first().waitFor();
+  // right after a change of the screen's size neither may be there yet
+  await until('a session or the list', async () => (await id('view-term').isVisible()) || (await id('server-item').isVisible()), 30_000);
+  if (await id('view-term').isVisible()) return;
+  await serverItem('Test server').click();
+  await id('view-term').waitFor();
 };
 
 /** A finger on an element of the page, through Android (the phone keyboard only opens to a real touch). `hold`: ms. */
@@ -235,7 +238,7 @@ const moreSteps = {
   async who() {
     await toList();
     await serverItem('Test server').click();
-    if (!(await page.getByTestId('view-term').first().isVisible())) await open('Test server');
+    if (!(await id('view-term').isVisible())) await open('Test server');
     await inShell('mkdir -p ~/d256-held && : > ~/d256-held/log && (setsid sleep 7791 < ~/d256-held/log > /dev/null 2>&1 &)');
     await sleep(1000);
     await id('view-files').click();
@@ -306,7 +309,7 @@ const steps = {
 
   async terminal() {
     await attach();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     await until('the phone keyboard', keyboardShown);
     run('echo mob-$((6*7))');
     await inTerminal('mob-42');
@@ -356,10 +359,10 @@ const steps = {
   async files() {
     await attach();
     await id('view-files').click();
-    await page.locator('[data-testid="explorer-row"][data-name="zone"]').first().waitFor();
+    await page.locator('.m-session:visible [data-testid="explorer-row"][data-name="zone"]').first().waitFor();
     shot('05-files');
     await id('view-tasks').click();
-    await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks').first().innerText()), 30_000);
+    await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks:visible').first().innerText()), 30_000);
     await sleep(6000);
     shot('06-tasks');
     await id('view-term').click();
@@ -377,14 +380,15 @@ const steps = {
       await attach();
       await page.getByTestId('m-list').waitFor();
       await id('wide-term').click();
-      await page.locator('[data-testid="explorer-row"]').first().waitFor();
+      await page.locator('.m-session:visible [data-testid="explorer-row"]').first().waitFor();
       await inTerminal('after-2');
       // the keyboard left from the phone layout would cover the screen
-      if (keyboardShown()) sh('input keyevent KEYCODE_BACK');
+      // not with Back: Android may still report a keyboard that is gone, and Back would then leave the session
+      await page.evaluate(() => document.activeElement?.blur());
       await sleep(1500);
       shot('10-tablet');
       await id('wide-tasks').click();
-      await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks').first().innerText()), 30_000);
+      await until('the task manager', async () => /CPU/.test(await page.locator('.m-tasks:visible').first().innerText()), 30_000);
       await sleep(6000);
       shot('11-tablet-tasks');
       await id('wide-term').click();
@@ -394,6 +398,7 @@ const steps = {
       sh('wm density reset');
     }
     await until('the phone layout', () => page.evaluate(() => window.innerWidth < 900), 30_000);
+    await id('view-term').waitFor();
     await inTerminal('after-2');
   },
 
@@ -401,27 +406,27 @@ const steps = {
     await session();
     // an earlier run may have left the files on the test server
     await id('view-term').click();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     enter(); // whatever is left on the line goes first
     run('rm -f ~/d256-up.txt ~/d256-down.txt');
     await sleep(1000);
     sh('mkdir -p /sdcard/Download && echo uploaded-from-the-phone > /sdcard/Download/d256-up.txt');
     sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/d256-up.txt >/dev/null');
     await id('view-files').click();
-    await page.locator('[data-testid="explorer-row"][data-name="zone"]').first().waitFor();
+    await page.locator('.m-session:visible [data-testid="explorer-row"][data-name="zone"]').first().waitFor();
     await page.getByRole('button', { name: /^Upload/ }).first().click();
     await sleep(500);
     await tapIfThere(/^Files$|^Upload files/);
     await until('the system chooser', () => /documentsui/.test(focused()));
-    if (!find(/d256-up\.txt/)) {
+    if (!find(/^d256-up\.txt$/)) {
       await tap(/Show roots/);
       await tap(/^Downloads$/);
     }
-    await tap(/d256-up\.txt/);
+    await tap(/^d256-up\.txt$/);
     await tapIfThere(/^(Select|Open)$/i);
-    await page.locator('[data-testid="explorer-row"][data-name="d256-up.txt"]').first().waitFor({ timeout: 30_000 });
+    await page.locator('.m-session:visible [data-testid="explorer-row"][data-name="d256-up.txt"]').first().waitFor({ timeout: 30_000 });
     await id('view-term').click();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     run('cat ~/d256-up.txt');
     await inTerminal('uploaded-from-the-phone');
   },
@@ -433,7 +438,7 @@ const steps = {
     sh('rm -rf /sdcard/Download/d256-got; mkdir -p /sdcard/Download/d256-got');
     await id('view-files').click();
     await page.getByRole('button', { name: /^Refresh/ }).first().click();
-    const row = page.locator('[data-testid="explorer-row"][data-name="d256-down.txt"]').first();
+    const row = page.locator('.m-session:visible [data-testid="explorer-row"][data-name="d256-down.txt"]').first();
     await sleep(2000); // the list is drawn again after "Refresh"
     await row.scrollIntoViewIfNeeded();
     await sleep(500);
@@ -453,13 +458,13 @@ const steps = {
   async editor() {
     await session();
     await id('view-term').click();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     enter();
     run('echo first-line > ~/d256-edit.txt');
     await sleep(800);
     await id('view-files').click();
     await page.getByRole('button', { name: /^Refresh/ }).first().click();
-    const row = page.locator('[data-testid="explorer-row"][data-name="d256-edit.txt"]').first();
+    const row = page.locator('.m-session:visible [data-testid="explorer-row"][data-name="d256-edit.txt"]').first();
     await sleep(2000);
     await row.scrollIntoViewIfNeeded();
     await sleep(500);
@@ -477,9 +482,9 @@ const steps = {
     sh('input keyevent KEYCODE_BACK'); // the keyboard
     await sleep(500);
     if (await page.getByTestId('editor').first().isVisible()) sh('input keyevent KEYCODE_BACK');
-    await page.getByTestId('view-term').first().waitFor();
+    await id('view-term').waitFor();
     await id('view-term').click();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     run('cat ~/d256-edit.txt; rm ~/d256-edit.txt');
     await inTerminal('first-line-edited');
   },
@@ -489,6 +494,8 @@ const steps = {
     const password = 'export-file-pw'; // of a file that lives as long as the emulator
     await attach();
     if (await page.getByTestId('back').first().isVisible()) await id('back').click();
+    await id('server-item').waitFor();
+    const servers = await page.getByTestId('server-item').count(); // all are exported, all come back as duplicates
     await id('settings').click();
     await id('set-export').click();
     await id('ex-pw1').fill(password);
@@ -517,7 +524,7 @@ const steps = {
     await id('dup').waitFor();
     shot('15-import');
     await id('im-apply').click();
-    await until('the summary', async () => /skipped: 1/.test(await page.locator('body').innerText()));
+    await until('the summary', async () => (await page.locator('body').innerText()).includes(`Added: 0, replaced: 0, skipped: ${servers}.`));
     sh('rm -rf /sdcard/Download/d256-got');
     sh('input keyevent KEYCODE_BACK');
     await page.getByTestId('server-item').first().waitFor();
@@ -536,15 +543,30 @@ const steps = {
       sh('svc wifi enable; svc data enable');
     }
     await until('reconnected', () => page.evaluate(() => !document.querySelector('.m-lost.on')), 60_000);
-    await sleep(3000);
-    run('echo again-$((6+6))');
+    // every open session reconnects, and what is not saved (the jump host, a passphrase) is asked again: answer before
+    // typing, or the command would go into the question
+    for (let quiet = 0, end = Date.now() + 90_000; quiet < 5; ) {
+      if (Date.now() > end) throw new Error('the questions of the reconnection did not end');
+      await sleep(1000);
+      if (await page.getByTestId('prompt-dialog').count()) {
+        const dialog = page.getByTestId('prompt-dialog').last(); // several may be stacked: the top one
+        const text = await dialog.getByTestId('prompt-text').innerText();
+        console.log('  asked again:', text);
+        await dialog.getByTestId('prompt-input').fill(/passphrase/i.test(text) ? 'keypass' : 'testpass');
+        await dialog.getByTestId('prompt-ok').click();
+        quiet = 0;
+      } else if (await page.getByTestId('connecting').count()) quiet = 0;
+      else quiet++;
+    }
+    if (await page.getByTestId('error-dialog').count()) throw new Error(await id('error-message').innerText());
+    await inShell('echo again-$((6+6))'); // a tap first: a closed question leaves the terminal without focus
     await inTerminal('again-12', 30_000);
     await inTerminal('after-2');
   },
 
   async back() {
     await attach();
-    await finger(page.locator('.m-session .term-host').first());
+    await finger(page.locator('.m-session:visible .term-host').first());
     if (keyboardShown()) sh('input keyevent KEYCODE_BACK');
     await sleep(500);
     sh('input keyevent KEYCODE_BACK');
@@ -617,7 +639,7 @@ for (const name of process.argv.slice(2)) {
     console.log(`ok   ${name}`);
   } catch (e) {
     failed++;
-    console.log(`FAIL ${name}: ${e.message.split('\n')[0]}`);
+    console.log(`FAIL ${name}: ${e.message.split('\n').slice(0, 6).join('\n    ')}`);
     try {
       shot(`fail-${name}`);
     } catch {}
