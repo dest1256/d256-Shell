@@ -75,12 +75,28 @@ const tapIfThere = async (re) => {
 
 // ------------------------------------------------------------------ the page
 
-const [device] = await _android.devices({ omitDriverInstall: true });
+const connectDevice = async () => (await _android.devices({ omitDriverInstall: true }))[0];
+let device = await connectDevice();
 let page;
+/** The page that is on the screen. A window made again has a new one, which the connection to the old does not show. */
 async function attach() {
-  const view = await device.webView({ pkg: PKG }, { timeout: 30_000 });
-  page = await view.page();
-  page.setDefaultTimeout(20_000);
+  await until(
+    'the page of the app',
+    async () => {
+      const view = await device.webView({ pkg: PKG }, { timeout: 30_000 });
+      const p = await view.page();
+      const shown = p.evaluate(() => document.visibilityState === 'visible').catch(() => false);
+      if (!p.isClosed() && (await Promise.race([shown, sleep(3000).then(() => false)]))) {
+        page = p;
+        page.setDefaultTimeout(20_000);
+        return true;
+      }
+      await device.close();
+      device = await connectDevice();
+      return false;
+    },
+    60_000,
+  );
 }
 
 // several sessions may be open (keys, jump, who): the hidden ones stay in the page, only what is shown is used
@@ -542,20 +558,21 @@ const steps = {
     } finally {
       sh('svc wifi enable; svc data enable');
     }
-    await until('reconnected', () => page.evaluate(() => !document.querySelector('.m-lost.on')), 60_000);
-    // every open session reconnects, and what is not saved (the jump host, a passphrase) is asked again: answer before
-    // typing, or the command would go into the question
+    // every open session reconnects, and what is not saved (the jump host, a passphrase) is asked again, one question
+    // at a time with the name of its server: answer before typing, or the command would go into the question
     for (let quiet = 0, end = Date.now() + 90_000; quiet < 5; ) {
       if (Date.now() > end) throw new Error('the questions of the reconnection did not end');
       await sleep(1000);
-      if (await page.getByTestId('prompt-dialog').count()) {
-        const dialog = page.getByTestId('prompt-dialog').last(); // several may be stacked: the top one
+      const questions = await page.getByTestId('prompt-dialog').count();
+      if (questions > 1) throw new Error(`${questions} questions lie on each other`);
+      if (questions) {
+        const dialog = page.getByTestId('prompt-dialog');
         const text = await dialog.getByTestId('prompt-text').innerText();
-        console.log('  asked again:', text);
+        console.log('  asked again:', await dialog.getByTestId('prompt-server').innerText(), '|', text);
         await dialog.getByTestId('prompt-input').fill(/passphrase/i.test(text) ? 'keypass' : 'testpass');
         await dialog.getByTestId('prompt-ok').click();
         quiet = 0;
-      } else if (await page.getByTestId('connecting').count()) quiet = 0;
+      } else if (await page.evaluate(() => !!document.querySelector('.m-lost.on, [data-testid="connecting"]'))) quiet = 0;
       else quiet++;
     }
     if (await page.getByTestId('error-dialog').count()) throw new Error(await id('error-message').innerText());
@@ -621,7 +638,47 @@ const steps = {
       console.log('  page after the replacement:', await page.evaluate(() => (document.querySelector('[data-testid="master"]') ? 'locked' : 'open')));
     } finally {
       sh(`cmd overlay disable ${overlay}`);
+      await sleep(5000); // the window is replaced once more
     }
+  },
+
+  /** The render process of the WebView dies: the program stays, the screen is made again and takes the shells over.
+   * The fourth death within a minute is not answered by itself. */
+  async renderer() {
+    await session();
+    await inShell('MARK=same-shell; echo before-$((20+3))');
+    await inTerminal('before-23');
+    const pid = sh(`pidof ${PKG}`).trim();
+    await sleep(1500); // what is open is written down every second
+    const crash = async () => {
+      const cdp = await page.context().newCDPSession(page);
+      cdp.send('Page.crash').catch(() => undefined); // it never answers
+      await sleep(5000);
+      if (sh(`pidof ${PKG} || true`).trim() !== pid) throw new Error('the program did not survive');
+    };
+    const returned = async () => {
+      await until('the new page', async () => {
+        await attach();
+        return (await terminalText()).includes('before-23');
+      }, 40_000);
+    };
+    await crash();
+    await returned();
+    shot('16-after-crash');
+    if (await page.getByTestId('prompt-dialog').count()) throw new Error('a question after the crash');
+    await inShell('echo $MARK-$((30+3))');
+    await inTerminal('same-shell-33');
+    for (let i = 0; i < 2; i++) {
+      await sleep(1500);
+      await crash();
+      await returned();
+    }
+    await crash();
+    await tap(/try again|повторить/i);
+    await returned();
+    await inShell('echo once-more-$((40+4))');
+    await inTerminal('once-more-44');
+    sh('input keyevent KEYCODE_BACK'); // the keyboard
   },
 
   async logcat() {

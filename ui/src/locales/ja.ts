@@ -1488,5 +1488,13 @@ const catalog: Record<string, string> = {
   "Open the file again.": "ファイルを開き直してください。",
   "The stored key is damaged.": "保存された鍵が壊れています。",
   "Unknown method.": "不明なメソッドです。",
+  "The passphrase was not accepted.": "パスフレーズは受け付けられませんでした。",
+  "The password was not accepted.": "パスワードは受け付けられませんでした。",
+  "Change the language now?": "今すぐ言語を変更しますか？",
+  "The window has to be loaded again: the open sessions will be closed, the programs running in them interrupted, unsaved changes lost. After “Cancel” the language changes when these tabs are closed.": "ウィンドウを読み込み直す必要があります。開いているセッションは閉じられ、実行中のプログラムは中断され、保存していない変更は失われます。「キャンセル」を選ぶと、これらのタブを閉じたときに言語が変わります。",
+  "Close and change": "閉じて変更",
+  "The output of the terminal is kept.": "ターミナルの出力は保持されます。",
+  "Reconnecting…": "再接続しています…",
+  "Unsaved changes are kept: the file opens again after the reconnection.": "保存していない変更は保持されています。再接続後にファイルが再び開きます。",
 };
 export default catalog;

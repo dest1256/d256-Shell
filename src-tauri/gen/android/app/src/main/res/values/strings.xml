@@ -3,4 +3,8 @@
     <string name="main_activity_title">"d256 Shell"</string>
     <string name="webview_old_title">Update Android System WebView</string>
     <string name="webview_old_text">d256 Shell needs Android System WebView %1$d or newer. This phone has %2$s. Update it in the app store.</string>
+    <string name="screen_failed_title">The screen stopped working</string>
+    <string name="screen_failed_text">It has failed several times in a row. Your sessions are still running.</string>
+    <string name="screen_failed_retry">Try again</string>
+    <string name="screen_failed_background">Later</string>
 </resources>

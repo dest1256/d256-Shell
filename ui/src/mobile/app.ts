@@ -3,10 +3,10 @@
 import './mobile.css';
 import { aboutDialog } from '../about';
 import { api, ApiError, Connected, onNotices, ServerView } from '../api';
-import { ConnectOpts, connectFlow } from '../connect';
+import { ConnectOpts, connectFlow, holdAnswers, serverKeyOf, setAskGate } from '../connect';
 import { changeMasterDialog, serverForm, settingsDialog } from '../dialogs';
 import { clear, confirmDialog, h, modal, promptDialog, toast } from '../dom';
-import { EditorPane } from '../editor';
+import { EditorDraft, EditorPane } from '../editor';
 import { exportFlow, importFlow } from '../exchange';
 import { Explorer, useTouchRows } from '../explorer';
 import { setWhoHost } from '../holders';
@@ -43,6 +43,15 @@ interface Session {
   banner: HTMLElement;
   retry: number;
   state: 'busy' | 'ok' | 'off';
+  /** While the connection is lost: what is typed for this server is kept (see `holdAnswers`). */
+  release: (() => void) | null;
+  reconnecting: Promise<boolean> | null;
+  /** Gives up the attempt that runs now. */
+  abort: (() => void) | null;
+  /** Folder to open first (a session taken over after the page was loaded again). */
+  startPath?: string;
+  /** Unsaved files that could not be shown again yet: opened after the reconnection. */
+  drafts: { path: string; draft: EditorDraft }[];
 }
 
 const wideScreen = matchMedia('(min-width: 900px)');
@@ -266,14 +275,14 @@ async function connect(s: ServerView, another = false): Promise<void> {
   if (info) await openSession(opts, info, s);
 }
 
-async function openSession(opts: ConnectOpts, info: Connected, s: ServerView): Promise<void> {
+async function openSession(opts: ConnectOpts, info: Connected, s: Pick<ServerView, 'id' | 'kind'>, saved?: SavedSession, live?: Live): Promise<void> {
   const key = `m${++counter}`;
   const filesOnly = s.kind === 'sftp';
-  const session = { key, info, opts, view: filesOnly ? 'files' : 'term', listed: false, tasks: null, unregister: null, retry: 0, state: 'busy' } as unknown as Session;
+  const session = { key, info, opts, view: saved?.view ?? (filesOnly ? 'files' : 'term'), listed: false, tasks: null, unregister: null, retry: 0, state: 'busy', release: null, reconnecting: null, abort: null, startPath: saved?.path, drafts: [] } as unknown as Session;
   const explorer = new Explorer(info.session_id, {
     onOpenFile: (path) => void editFile(session, path, false),
     onNewFile: (path) => void editFile(session, path, true),
-    onReconnect: () => reconnect(session),
+    onReconnect: () => reconnect(session, true),
     extraItems: (items) => (items.every((i) => i.entry.kind === 'file') ? [{ label: t('Share…'), icon: 'link' as const, run: () => void shareFiles(session, items.map((i) => i.path)) }] : []),
   });
   session.explorer = explorer;
@@ -285,8 +294,8 @@ async function openSession(opts: ConnectOpts, info: Connected, s: ServerView): P
     onClose: () => closeSession(session),
     // the shell ended by itself with an error: most often the network went away
     onExit: (code) => code !== 0 && lost(session),
-    onRestart: () => hideBanner(session),
-  });
+    onRestart: () => back(session),
+  }, { label: info.name });
   session.term = term;
   const selBar = h('div', { class: 'm-selbar', 'data-testid': 'selbar' });
   const keys = keyRow(() => term);
@@ -305,9 +314,13 @@ async function openSession(opts: ConnectOpts, info: Connected, s: ServerView): P
   show(session);
   gestures(term, selBar);
   if (info.sftp_error) explorer.showUnavailable(info.sftp_error);
-  if (!filesOnly) {
+  // taken over: the connection may be gone meanwhile; then the text is empty and a reconnection is offered
+  const gone = !!live && !live.sessions.includes(info.session_id);
+  if (gone) dead(session);
+  else if (!filesOnly) {
     requestAnimationFrame(() => {
-      void term.start().then(() => keys.dispatchEvent(new Event('d256-attach')));
+      const running = saved?.term && live?.terms.some((x) => x.id === saved.term) ? saved.term : null;
+      void (running ? term.attach(running).catch(() => term.start()) : term.start()).then(() => keys.dispatchEvent(new Event('d256-attach')));
     });
   }
   keepAlive();
@@ -363,7 +376,7 @@ function setView(s: Session, view: View): void {
   s.el.dataset.view = view;
   if ((view === 'files' || wideScreen.matches) && !s.listed && !s.info.sftp_error) {
     s.listed = true;
-    void s.explorer.load(s.info.home ?? undefined);
+    void s.explorer.load(s.startPath ?? s.info.home ?? undefined);
   }
   if (view === 'tasks') openTasks(s);
   else if (view === 'term') setTimeout(() => s.term.show(), 0);
@@ -410,6 +423,9 @@ function closeSession(s: Session): void {
   if (i < 0) return;
   sessions.splice(i, 1);
   clearTimeout(s.retry);
+  s.abort?.();
+  s.release?.();
+  s.release = null;
   s.explorer.cancelSizes();
   s.tasks?.pane.dispose();
   s.tasks?.release();
@@ -436,39 +452,75 @@ function hideBanner(s: Session): void {
   s.banner.classList.remove('on');
 }
 
-/** The connection went away: say so and try again after a countdown (the output stays on the screen). */
-function lost(s: Session, left = 5): void {
-  if (!sessions.includes(s)) return;
+function banner(s: Session, text: string, buttons: Node[]): void {
   clearTimeout(s.retry);
+  s.retry = 0;
   clear(s.banner);
   s.banner.classList.add('on');
-  s.banner.append(
-    h('b', {}, t('The connection is lost')),
-    h('p', {}, navigator.onLine ? t('Trying again in {0} s. The output of the terminal is kept.', left) : t('No network. The output of the terminal is kept.')),
-    h(
-      'div',
-      { class: 'row end' },
-      h('button', { type: 'button', 'data-testid': 'lost-stay', onclick: () => hideBanner(s) }, t('Do not retry')),
-      h('button', { type: 'button', class: 'primary', 'data-testid': 'lost-reconnect', onclick: () => void reconnect(s) }, t('Reconnect')),
-    ),
-  );
+  s.banner.append(h('b', {}, t('The connection is lost')), h('p', { 'data-testid': 'lost-text' }, text), h('div', { class: 'row end' }, ...buttons));
+}
+
+const stayButton = (s: Session) =>
+  h('button', { type: 'button', 'data-testid': 'lost-stay', onclick: () => (s.abort?.(), (s.abort = null), hideBanner(s), s.release?.(), (s.release = null)) }, t('Do not retry'));
+const againButton = (s: Session) => h('button', { type: 'button', class: 'primary', 'data-testid': 'lost-reconnect', onclick: () => void reconnect(s, true) }, t('Reconnect'));
+
+/** Working again: nothing is kept for its sake, a moment later (ssh of a new terminal may still ask). */
+function back(s: Session): void {
+  hideBanner(s);
+  const release = s.release;
+  s.release = null;
+  if (release) window.setTimeout(release, 60_000);
+}
+
+/** No reconnection by itself any more; the button stays. */
+function dead(s: Session, why?: string): void {
+  banner(s, why ?? t('The output of the terminal is kept.'), [stayButton(s), againButton(s)]);
+}
+
+/** The connection went away: say so and try again after a countdown (the output stays on the screen). */
+function lost(s: Session, left = 5): void {
+  if (!sessions.includes(s) || s.reconnecting) return;
+  s.release ??= holdAnswers(serverKeyOf(s.opts));
+  banner(s, navigator.onLine ? t('Trying again in {0} s. The output of the terminal is kept.', left) : t('No network. The output of the terminal is kept.'), [stayButton(s), againButton(s)]);
   if (!navigator.onLine) return;
   s.retry = window.setTimeout(() => (left > 1 ? lost(s, left - 1) : void reconnect(s)), 1000);
 }
 
-async function reconnect(s: Session): Promise<boolean> {
-  hideBanner(s);
-  const info = await connectFlow(s.opts);
-  if (!info || !sessions.includes(s)) return false;
-  const old = s.info.session_id;
-  s.info = info;
-  s.explorer.setSession(info.session_id);
-  s.term.setSession(info.session_id);
-  void api.disconnect(old).catch(() => undefined);
-  // Enter in an ended terminal starts a new shell below the output that is there
-  s.term.term.input('\r');
-  if (s.listed) void s.explorer.load(s.explorer.currentPath || undefined);
-  return true;
+/** One reconnection of a session at a time; the questions of all of them come one by one (see `connectFlow`). */
+function reconnect(s: Session, manual = false): Promise<boolean> {
+  if (s.reconnecting) return s.reconnecting;
+  s.release ??= holdAnswers(serverKeyOf(s.opts));
+  let given = false;
+  let why: string | undefined;
+  banner(s, t('Reconnecting…'), [stayButton(s)]);
+  const cancelled = () => given || !sessions.includes(s) || !s.release;
+  s.reconnecting = connectFlow(s.opts, { manual, quiet: true, dropped: cancelled, onError: (m) => (why = m), onAttempt: (cancel) => (s.abort = () => ((given = true), cancel())) })
+    .then((info) => {
+      if (!info) {
+        if (!cancelled()) dead(s, why);
+        return false;
+      }
+      if (!sessions.includes(s)) {
+        void api.disconnect(info.session_id).catch(() => undefined);
+        return false;
+      }
+      const old = s.info.session_id;
+      s.info = info;
+      s.explorer.setSession(info.session_id);
+      s.term.setSession(info.session_id);
+      void api.disconnect(old).catch(() => undefined);
+      back(s);
+      // Enter in an ended terminal starts a new shell below the output that is there
+      if (s.term.running === null) s.term.term.input('\r');
+      if (s.listed) void s.explorer.load(s.explorer.currentPath || undefined);
+      void openDrafts(s);
+      return true;
+    })
+    .finally(() => {
+      s.reconnecting = null;
+      s.abort = null;
+    });
+  return s.reconnecting;
 }
 
 window.addEventListener('online', () => sessions.filter((s) => s.banner.classList.contains('on')).forEach((s) => void reconnect(s)));
@@ -484,7 +536,7 @@ function keepAlive(): void {
 
 // ---------------------------------------------------------------- files
 
-const editors = new Map<string, { el: HTMLElement }>();
+const editors = new Map<string, { pane: EditorPane; session: Session; path: string }>();
 
 async function editFile(s: Session, path: string, isNew: boolean): Promise<void> {
   const id = `${s.key}:${path}`;
@@ -526,7 +578,90 @@ async function editFile(s: Session, path: string, isNew: boolean): Promise<void>
     },
   });
   view.body.append(pane.el, keys);
-  editors.set(id, view);
+  editors.set(id, { pane, session: s, path });
+}
+
+// ---------------------------------------------------------------- a page that is loaded again
+// Android may replace the window, and the renderer of the web view may die: the connections and terminals run on in the
+// core, and what the page had open is written there (memory only, no passwords) so that the new page takes it over.
+
+interface SavedSession {
+  info: Connected;
+  opts: ConnectOpts;
+  kind: ServerView['kind'];
+  view: View;
+  term: string | null;
+  path?: string;
+}
+
+interface SavedState {
+  sessions: SavedSession[];
+  current: number;
+  editors: { session: number; path: string; draft: EditorDraft | null }[];
+}
+
+interface Live {
+  sessions: string[];
+  terms: { id: string; session: string }[];
+}
+
+let restored = false;
+let written = '';
+
+function saveState(): void {
+  if (!opened || !restored) return;
+  const state: SavedState = {
+    current: current ? sessions.indexOf(current) : -1,
+    sessions: sessions.map((s) => {
+      const { label, serverId, host, port, username } = s.opts;
+      return { info: s.info, opts: { label, serverId, host, port, username }, kind: servers.find((x) => x.id === s.opts.serverId)?.kind ?? 'ssh', view: s.view, term: s.term.running, path: s.listed ? s.explorer.currentPath || undefined : s.startPath };
+    }),
+    editors: [
+      ...[...editors.values()].filter((e) => sessions.includes(e.session)).map((e) => ({ session: sessions.indexOf(e.session), path: e.path, draft: e.pane.draft() })),
+      ...sessions.flatMap((s, i) => s.drafts.map((d) => ({ session: i, path: d.path, draft: d.draft as EditorDraft | null }))),
+    ],
+  };
+  const now = JSON.stringify(state);
+  if (now === written) return;
+  written = now;
+  void api.pageStateSet(state).catch(() => (written = ''));
+}
+setInterval(saveState, 1000);
+
+/** Open the files again whose unsaved text waits in the session. */
+async function openDrafts(s: Session): Promise<void> {
+  for (const d of [...s.drafts]) {
+    await editFile(s, d.path, d.draft.isNew);
+    const open = editors.get(`${s.key}:${d.path}`);
+    if (!open) continue; // it stays waiting
+    open.pane.restore(d.draft);
+    s.drafts = s.drafts.filter((x) => x !== d);
+  }
+}
+
+async function restore(): Promise<void> {
+  const r = await api.pageStateGet<SavedState>().catch(() => null);
+  if (!r) return;
+  const saved = r.state?.sessions ?? [];
+  const kept: (Session | undefined)[] = [];
+  for (const x of saved) {
+    await openSession(x.opts, x.info, { id: x.opts.serverId ?? '', kind: x.kind }, x, r);
+    kept.push(sessions[sessions.length - 1]);
+  }
+  // what nothing of the page knows of any more is closed: no shell runs on unseen
+  for (const term of r.terms) if (!saved.some((x) => x.term === term.id)) void api.termClose(term.id).catch(() => undefined);
+  for (const id of r.sessions) if (!saved.some((x) => x.info.session_id === id)) void api.disconnect(id).catch(() => undefined);
+  const was = kept[r.state?.current ?? -1];
+  if (was) show(was);
+  else toList();
+  for (const e of r.state?.editors ?? []) {
+    const s = kept[e.session];
+    if (!s) continue;
+    if (e.draft) s.drafts.push({ path: e.path, draft: e.draft });
+    else await editFile(s, e.path, false);
+  }
+  for (const s of sessions) await openDrafts(s);
+  if (sessions.some((s) => s.drafts.length)) toast(t('Unsaved changes are kept: the file opens again after the reconnection.'));
 }
 
 async function shareFiles(s: Session, paths: string[]): Promise<void> {
@@ -831,7 +966,8 @@ async function lockNow(): Promise<void> {
 /** After a while without actions: the vault closes and the screen is covered; the sessions and their text stay. */
 async function lockIdle(): Promise<void> {
   locked = true;
-  document.querySelectorAll('.modal-back, .m-veil, .ctx-menu').forEach((e) => e.remove());
+  // a question a connection waits for stays, under the cover
+  document.querySelectorAll('.modal-back:not(.asks), .m-veil, .ctx-menu').forEach((e) => e.remove());
   await api.lock();
   showUnlock(false, async () => {
     locked = false;
@@ -880,6 +1016,10 @@ async function openApp(): Promise<void> {
   renderHead();
   renderTabs();
   await reload();
+  if (!restored) {
+    await restore();
+    restored = true;
+  }
   await takeShared();
 }
 
@@ -900,6 +1040,13 @@ export async function startMobile(): Promise<void> {
   });
   installSlider();
   installPicker();
+  setAskGate(
+    () =>
+      new Promise((resolve) => {
+        const wait = () => (locked ? void setTimeout(wait, 300) : resolve());
+        wait();
+      }),
+  );
   useTouchRows(52);
   wideScreen.addEventListener('change', () => {
     renderLists();

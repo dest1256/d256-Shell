@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 . scripts/docker.sh
 api="${1:-34}"; [ $# -gt 0 ] && shift
 steps=("$@")
-[ ${#steps[@]} -gt 0 ] || steps=(vault server connect keys jump who terminal rotate background files tablet upload download editor network back phone exchange recreate logcat)
+[ ${#steps[@]} -gt 0 ] || steps=(vault server connect keys jump who terminal rotate background files tablet upload download editor network back phone exchange recreate renderer logcat)
 apk="${APK:-dist/android/d256Shell-debug.apk}" # APK=<path inside the repository>: another build, e.g. the one of CI
 [ -f "$apk" ] || { echo "no $apk"; exit 1; }
 [ -d e2e/node_modules/playwright ] || { echo "e2e/node_modules is missing: run scripts/test-e2e.sh once"; exit 1; }

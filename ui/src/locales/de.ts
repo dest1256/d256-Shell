@@ -1488,5 +1488,13 @@ const catalog: Record<string, string> = {
   "Open the file again.": "Öffnen Sie die Datei erneut.",
   "The stored key is damaged.": "Der gespeicherte Schlüssel ist beschädigt.",
   "Unknown method.": "Unbekannte Methode.",
+  "The passphrase was not accepted.": "Die Passphrase wurde nicht akzeptiert.",
+  "The password was not accepted.": "Das Passwort wurde nicht akzeptiert.",
+  "Change the language now?": "Sprache jetzt wechseln?",
+  "The window has to be loaded again: the open sessions will be closed, the programs running in them interrupted, unsaved changes lost. After “Cancel” the language changes when these tabs are closed.": "Das Fenster muss neu geladen werden: Die offenen Sitzungen werden geschlossen, darin laufende Programme abgebrochen, ungespeicherte Änderungen gehen verloren. Nach „Abbrechen“ wechselt die Sprache, sobald diese Tabs geschlossen sind.",
+  "Close and change": "Schließen und wechseln",
+  "The output of the terminal is kept.": "Die Ausgabe des Terminals bleibt erhalten.",
+  "Reconnecting…": "Verbindung wird wiederhergestellt…",
+  "Unsaved changes are kept: the file opens again after the reconnection.": "Ungespeicherte Änderungen bleiben erhalten: Die Datei wird nach der Wiederverbindung erneut geöffnet.",
 };
 export default catalog;

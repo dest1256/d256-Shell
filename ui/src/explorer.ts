@@ -79,6 +79,8 @@ export interface ExplorerHooks {
   /** Re-open the SFTP session; true when it works again. Called by the banner button and automatically on the next operation. */
   onReconnect?: () => Promise<boolean> | void;
   onPathChange?: (path: string) => void;
+  /** The session of the panel is gone (the banner is shown). */
+  onLost?: () => void;
   /** Part of the SFTP manager: the manager shows the transfers and the log, the status line is the selection summary. */
   compact?: boolean;
   /** A transfer was queued (the manager's queue shows it). */
@@ -349,6 +351,7 @@ export class Explorer {
   }
 
   private showLost(): void {
+    this.hooks.onLost?.();
     clear(this.banner);
     this.banner.classList.add('show');
     this.banner.append(h('span', {}, t('Connection to the server lost.')), h('button', { class: 'link', onclick: () => this.hooks.onReconnect?.(), 'data-testid': 'reconnect' }, t('Reconnect')));

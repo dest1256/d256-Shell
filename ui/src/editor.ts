@@ -111,6 +111,15 @@ export interface EditorHooks {
   onClose: () => void;
 }
 
+export interface EditorDraft {
+  text: string;
+  base: EditBase | null;
+  bom: boolean;
+  eol: 'lf' | 'crlf' | 'mixed';
+  encoding: string;
+  isNew: boolean;
+}
+
 export class EditorPane {
   readonly el: HTMLElement;
   private view!: EditorView;
@@ -246,6 +255,22 @@ export class EditorPane {
 
   text(): string {
     return this.view.state.doc.toString();
+  }
+
+  /** Unsaved text with what saving it needs, to survive a page that is loaded again. */
+  draft(): EditorDraft | null {
+    return this.dirty && this.view ? { text: this.text(), base: this.base, bom: this.bom, eol: this.eol, encoding: this.encoding, isNew: this.isNew } : null;
+  }
+
+  /** Put an unsaved text back over the loaded file: saving still compares with the file as it was read then. */
+  restore(d: EditorDraft): void {
+    this.base = d.base;
+    this.bom = d.bom;
+    this.eol = d.eol;
+    this.encoding = d.encoding;
+    this.encButton.textContent = d.encoding;
+    this.view.dispatch({ changes: { from: 0, to: this.view.state.doc.length, insert: d.text } });
+    this.updateInfo();
   }
 
   private async chooseEol(): Promise<'lf' | 'crlf' | null> {

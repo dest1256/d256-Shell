@@ -420,7 +420,29 @@ impl Backend {
     }
 }
 
+/// How much of a terminal's output is kept for a page that was loaded again.
+const REPLAY_BYTES: usize = 256 * 1024;
+
+/// The last output of a terminal, in memory only, and which reader of it is the current one. The page of the program can
+/// be loaded again while its terminals run (Android replaces the window; the renderer of the web view dies): the new
+/// page shows what was there and reads on, and the reader of the old page ends.
+#[derive(Default)]
+struct Replay {
+    reader: AtomicU64,
+    log: Mutex<std::collections::VecDeque<u8>>,
+}
+
+impl Drop for Replay {
+    fn drop(&mut self) {
+        // a server can print anything, secrets among it
+        if let Ok(log) = self.log.get_mut() {
+            log.make_contiguous().zeroize();
+        }
+    }
+}
+
 struct TermEntry {
+    replay: Replay,
     session: Backend,
     ssh_session: String,
     _askpass: Option<AskpassServer>,
@@ -1817,6 +1839,7 @@ impl Hub {
         self.terms.lock().expect("lock").insert(
             term_id.clone(),
             Arc::new(TermEntry {
+                replay: Replay::default(),
                 session: Backend::Pty(session),
                 ssh_session: session_id.to_string(),
                 _askpass: server,
@@ -1865,6 +1888,7 @@ impl Hub {
         self.terms.lock().expect("lock").insert(
             term_id.clone(),
             Arc::new(TermEntry {
+                replay: Replay::default(),
                 session: Backend::Builtin(term),
                 ssh_session: session_id.to_string(),
                 _askpass: None,
@@ -1900,6 +1924,7 @@ impl Hub {
         self.terms.lock().expect("lock").insert(
             term_id.clone(),
             Arc::new(TermEntry {
+                replay: Replay::default(),
                 session: Backend::Pty(session),
                 ssh_session: String::new(),
                 _askpass: None,
@@ -2017,8 +2042,79 @@ impl Hub {
             .ok_or_else(|| api_err("no_terminal", "The terminal is closed."))
     }
 
-    pub fn term_read(&self, id: &str, timeout: Duration) -> Result<ReadResult, ApiError> {
-        Ok(self.term(id)?.session.read(timeout))
+    /// Output for `reader` (0: the one that opened the terminal; after `term_attach`: the number it gave).
+    pub fn term_read(
+        &self,
+        id: &str,
+        reader: u64,
+        timeout: Duration,
+    ) -> Result<ReadResult, ApiError> {
+        let t = self.term(id)?;
+        // held over the read: `term_attach` sees every byte either in the log or still unread
+        let mut log = t.replay.log.lock().expect("lock");
+        if t.replay.reader.load(Ordering::SeqCst) != reader {
+            return Err(api_err("no_terminal", "The terminal is closed."));
+        }
+        let r = t.session.read(timeout);
+        if let ReadResult::Data(d) = &r {
+            log.extend(d.iter().copied());
+            let extra = log.len().saturating_sub(REPLAY_BYTES);
+            log.drain(..extra);
+        }
+        Ok(r)
+    }
+
+    /// Take a terminal over: the number to read on with, and the output so far.
+    pub fn term_attach(&self, id: &str) -> Result<(u64, Vec<u8>), ApiError> {
+        let t = self.term(id)?;
+        let reader = t.replay.reader.fetch_add(1, Ordering::SeqCst) + 1;
+        let log = t.replay.log.lock().expect("lock");
+        Ok((reader, log.iter().copied().collect()))
+    }
+
+    /// The open connections and terminals (id, session): what a page that was loaded again can take over.
+    pub fn live(&self) -> (Vec<String>, Vec<(String, String)>) {
+        let sessions = self
+            .sessions
+            .lock()
+            .expect("lock")
+            .keys()
+            .cloned()
+            .collect();
+        let terms = self
+            .terms
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|(k, t)| (k.clone(), t.ssh_session.clone()))
+            .collect();
+        (sessions, terms)
+    }
+
+    /// Give up every connection attempt and question: the page that watched them is gone.
+    pub fn cancel_all_attempts(&self) {
+        let attempts: Vec<String> = self
+            .attempts
+            .lock()
+            .expect("lock")
+            .keys()
+            .cloned()
+            .collect();
+        for a in attempts {
+            self.cancel(&a);
+        }
+    }
+
+    /// Close every terminal and connection.
+    pub fn close_all(&self) {
+        self.cancel_all_attempts();
+        let (sessions, terms) = self.live();
+        for (t, _) in terms {
+            self.term_close(&t);
+        }
+        for s in sessions {
+            self.disconnect(&s);
+        }
     }
 
     pub fn term_write(&self, id: &str, data: &[u8]) -> Result<(), ApiError> {

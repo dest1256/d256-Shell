@@ -6,7 +6,7 @@ import { iconFor, iconKey, pickIcon } from './iconkit';
 import { createNotes, createScripts, createTerminals, Section } from './sections';
 import { createFolders, decorateRows, registerSpring } from './folders';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { connectFlow } from './connect';
+import { connectFlow, holdAnswers, serverKeyOf } from './connect';
 import { changeMasterDialog, serverForm, settingsDialog } from './dialogs';
 import { engineName, overridesFor, watchOverrides } from './layers';
 import { clear, confirmDialog, h, modal, popupMenu, promptDialog, toast } from './dom';
@@ -25,6 +25,7 @@ import { Titlebar } from './titlebar';
 import { attachTabDrag } from './tabdrag';
 import { pref } from './util';
 import { t, locale } from './i18n';
+import { setLanguageReload } from './platform';
 
 declare const __APP_VERSION__: string;
 
@@ -288,6 +289,32 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     ]);
   }
 
+  // ---------- a new language ----------
+  // The window is loaded again for it. That must not happen under open sessions: their tabs would be gone while the
+  // shells run on the servers, unseen.
+  let languagePending = false;
+  const somethingRuns = () => tabs.some((x) => x.closable && (x.sessions?.length || (x.state ?? 'off') !== 'off' || x.dirty?.()));
+  async function restartForLanguage(): Promise<void> {
+    languagePending = false;
+    await saveNow(); // the tabs come back when Settings say so
+    locking = true;
+    for (const x of tabs) x.dispose?.();
+    await api.closeAll().catch(() => undefined);
+    location.reload();
+  }
+  async function changeLanguage(): Promise<void> {
+    if (!somethingRuns()) return restartForLanguage();
+    const now = await confirmDialog(
+      t('Change the language now?'),
+      t('The window has to be loaded again: the open sessions will be closed, the programs running in them interrupted, unsaved changes lost. After “Cancel” the language changes when these tabs are closed.'),
+      t('Close and change'),
+      true,
+    );
+    if (now) await restartForLanguage();
+    else languagePending = true;
+  }
+  setLanguageReload(() => void changeLanguage());
+
   async function closeTab(id: string): Promise<void> {
     const tab = tabs.find((x) => x.id === id);
     if (!tab || !tab.closable) return;
@@ -299,6 +326,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     tabs.splice(tabs.indexOf(tab), 1);
     if (activeId === id) activate('home');
     else renderTabs();
+    if (languagePending && !somethingRuns()) await restartForLanguage();
   }
 
   /** The monitor column to the right of a terminal (the ticked indicators of the chosen target), folded by the button of
@@ -622,19 +650,44 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
   }
 
   // ---------- connecting ----------
+
+  /** While a part of a tab is without its server, what is typed for that server serves all its tabs. */
+  function lostParts(opts: ConnectOpts) {
+    const held = new Map<string, () => void>();
+    return {
+      lost(part: string): void {
+        if (!held.has(part)) held.set(part, holdAnswers(serverKeyOf(opts)));
+      },
+      back(part?: string): void {
+        for (const [k, release] of held) {
+          if (part && k !== part) continue;
+          release();
+          held.delete(k);
+        }
+      },
+    };
+  }
+
   async function openSession(s: ConnectOpts, info: Connected, initialDir?: string | null, restoreFiles: string[] = []): Promise<void> {
     const id = `s${++counter}`;
+    const parts = lostParts(s);
     const explorer = new Explorer(info.session_id, {
       onOpenFile: (path) => void openFile(path, false),
       onNewFile: (path) => void openFile(path, true),
       onReconnect: () => reconnect(),
+      onLost: () => parts.lost('files'),
     });
     const tab: Tab = { id, title: info.name, icon: 'terminal', iconKey: s.serverId ? iconKey('server', s.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'busy', view: h('div', { class: 'session', 'data-testid': 'session' }) };
     if (info.sftp_engine) tab.engineTitle = `${t('Files')}: ${engineName(info.sftp_engine)} · ${t('Task Manager')}: ${engineName(info.monitor_engine ?? 'builtin')}` + (info.engine_notes?.length ? ' — ' + info.engine_notes.map((n) => t(n)).join(' ') : '');
     const over = await overridesFor(s.serverId);
     let restarted = (): void => undefined; // set below, with the monitor it concerns
     const terminal = new TerminalView(info.session_id, s.serverId, {
-      onRestart: () => restarted(),
+      onRestart: () => {
+        restarted();
+        // ssh may still be logging in (and asking): the answers are kept a while longer
+        window.setTimeout(() => terminal.running !== null && parts.back('term'), 60_000);
+      },
+      onExit: (code) => code !== 0 && parts.lost('term'),
       onEngine: (e) => {
         if (tab.engine === e) return;
         tab.engine = e;
@@ -646,7 +699,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         tab.state = st;
         renderTabs();
       },
-    }, { over });
+    }, { over, label: info.name });
     const panes = new PaneSet();
     // mini task manager under the terminal (numbers, small graphs); a click opens the detailed pane
     // one monitor per server, shared by all its tabs; a quick connection has none to share
@@ -677,6 +730,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
       mcol.dispose();
       offSettings();
       side.disposeAll();
+      parts.back();
     };
     tab.dirty = () => panes.anyDirty();
     tab.restart = () => terminal.restart();
@@ -709,7 +763,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
         sessionNow(),
         s.serverId,
         { onClose: () => void side.close(pid), onState: () => undefined },
-        { over: await overridesFor(s.serverId), prefill: prefill ? prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: [], env: src.envCommands },
+        { over: await overridesFor(s.serverId), label: info.name, prefill: prefill ? prefill + note : '', testid: copies === 1 ? 'terminal-copy' : `terminal-copy-${copies}`, startup: [], env: src.envCommands },
       );
       copy.el.addEventListener('focusin', () => (source = copy));
       copyTerms.add(copy);
@@ -776,9 +830,18 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
 
     // The terminal is an independent ssh process: an SFTP reconnect only replaces the file panel's
     // session and keeps the old one alive for the running terminal.
-    async function reconnect(): Promise<boolean> {
-      const r = await connectFlow(s);
+    let reconnecting: Promise<boolean> | null = null;
+    function reconnect(): Promise<boolean> {
+      return (reconnecting ??= connectAgain().finally(() => (reconnecting = null)));
+    }
+    async function connectAgain(): Promise<boolean> {
+      const r = await connectFlow(s, { manual: true, dropped: () => !tabs.includes(tab) });
       if (!r) return false;
+      if (!tabs.includes(tab)) {
+        void api.disconnect(r.session_id).catch(() => undefined);
+        return false;
+      }
+      parts.back('files');
       tab.sessions!.push(r.session_id);
       explorer.setSession(r.session_id);
       if (!r.sftp_error) {
@@ -889,18 +952,27 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     const tab: Tab = { id, title: t('SFTP · {0}', opts.label), icon: 'upload', iconKey: opts.serverId ? iconKey('server', opts.serverId) : undefined, closable: true, sessions: [info.session_id], state: 'ok', view: h('div', { class: 'session', 'data-testid': 'sftp-tab' }) };
     let sftpOver = await overridesFor(opts.serverId);
     const offSftpOver = watchOverrides(opts.serverId, (o) => (sftpOver = o));
+    const parts = lostParts(opts);
+    let reconnecting: Promise<string | null> | null = null;
+    const connectAgain = async (): Promise<string | null> => {
+      const r = await connectFlow(opts, { manual: true, dropped: () => !tabs.includes(tab) });
+      if (!r || r.sftp_error) return null;
+      if (!tabs.includes(tab)) {
+        void api.disconnect(r.session_id).catch(() => undefined);
+        return null;
+      }
+      parts.back();
+      tab.sessions!.push(r.session_id);
+      return r.session_id;
+    };
     const mgr = new SftpManager({
+      onLost: () => parts.lost('files'),
       overrides: () => sftpOver,
       sessionId: info.session_id,
       initialDir,
       initialLocal: restore?.local,
       openFiles: restore?.files,
-      reconnect: async () => {
-        const r = await connectFlow(opts);
-        if (!r || r.sftp_error) return null;
-        tab.sessions!.push(r.session_id);
-        return r.session_id;
-      },
+      reconnect: () => (reconnecting ??= connectAgain().finally(() => (reconnecting = null))),
       closeTab: () => void closeTab(id),
       terminalFor: () => {
         // the user's own terminal of this server (an SSH tab of the same saved server)
@@ -926,7 +998,7 @@ export async function showShell({ screen, titlebar, onLock }: ShellDeps): Promis
     });
     tab.view.append(mgr.el);
     tab.onShow = () => mgr.show();
-    tab.dispose = () => (offSftpOver(), mgr.dispose());
+    tab.dispose = () => (offSftpOver(), mgr.dispose(), parts.back());
     tab.dirty = () => mgr.dirty();
     tab.saved = () => {
       if (!opts.serverId) return null;

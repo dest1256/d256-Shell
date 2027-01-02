@@ -73,9 +73,13 @@ Stuck for over an hour: write why, go on.
 - Android 7: only the start (the image's WebView is too old for the interface). arm64 APK: built, never run.
 - The 8 languages on the tablet layout.
 
+## Before the release
+- One question at a time after a break, answers reused for the server; a dead renderer on Android; a new language with
+  open sessions (decisions 30-34). Tests: `e2e/tests/reconnect.spec.ts`, one test of the terminal suite, and the steps
+  `network` and `renderer` on the emulator.
+
 ## Known
-- After a reconnection every session asks again for what is not saved (a jump host's password, a key's passphrase),
-  one dialog over another; not changed.
+- A render process of the PC's web view that dies is not restored (decision 31).
 
 ## Next
 The owner's check; then the release on "выпускай 1.12.0" (release key and APK in `release.yml` first).

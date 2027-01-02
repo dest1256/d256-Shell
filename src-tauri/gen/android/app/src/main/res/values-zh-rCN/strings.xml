@@ -2,4 +2,8 @@
 <resources>
     <string name="webview_old_title">请更新 Android System WebView</string>
     <string name="webview_old_text">d256 Shell 需要 Android System WebView %1$d 或更高版本。本机版本为 %2$s。请在应用商店中更新。</string>
+    <string name="screen_failed_title">屏幕已停止工作</string>
+    <string name="screen_failed_text">已连续多次失败。您的会话仍在运行。</string>
+    <string name="screen_failed_retry">重试</string>
+    <string name="screen_failed_background">稍后</string>
 </resources>

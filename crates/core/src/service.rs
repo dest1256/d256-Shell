@@ -136,7 +136,12 @@ pub struct Service {
     localspace: Mutex<crate::space::LocalSpace>,
     /// An export file that was opened and waits for the choices of the user.
     importing: Mutex<Option<crate::vault::VaultData>>,
+    /// What the page has open (see `page_state_set`); in memory only.
+    page_state: Mutex<Option<Value>>,
 }
+
+/// The state of the page may hold the unsaved text of open files.
+const PAGE_STATE_MAX: usize = 8 * 1024 * 1024;
 
 /// A line in the log of the data folder (never put secrets in `msg`).
 fn log_note(dirs: &DataDirs, msg: &str) {
@@ -223,6 +228,7 @@ impl Service {
             dirsizes: crate::dirsize::Jobs::with_log(log),
             localspace: Default::default(),
             importing: Default::default(),
+            page_state: Mutex::new(None),
         }
     }
 
@@ -283,13 +289,23 @@ impl Service {
         self.hub.term_pid(term_id)
     }
 
-    /// Raw terminal output for streaming transports (Tauri channel).
+    /// Raw terminal output for the reader that opened the terminal.
     pub fn term_read_raw(
         &self,
         term_id: &str,
         timeout: std::time::Duration,
     ) -> Result<ReadResult, ApiError> {
-        self.hub.term_read(term_id, timeout)
+        self.hub.term_read(term_id, 0, timeout)
+    }
+
+    /// Raw terminal output for streaming transports (Tauri channel); `reader` from `term_attach`.
+    pub fn term_read_as(
+        &self,
+        term_id: &str,
+        reader: u64,
+        timeout: std::time::Duration,
+    ) -> Result<ReadResult, ApiError> {
+        self.hub.term_read(term_id, reader, timeout)
     }
 
     fn term_open(&self, params: &Value) -> Result<Value, ApiError> {
@@ -726,9 +742,12 @@ impl Service {
                     .and_then(Value::as_u64)
                     .unwrap_or(200)
                     .min(5000);
-                let r = self
-                    .hub
-                    .term_read(&need("term_id")?, std::time::Duration::from_millis(wait))?;
+                let reader = params.get("reader").and_then(Value::as_u64).unwrap_or(0);
+                let r = self.hub.term_read(
+                    &need("term_id")?,
+                    reader,
+                    std::time::Duration::from_millis(wait),
+                )?;
                 Ok(match r {
                     ReadResult::Data(d) => {
                         json!({ "data": Base64::encode_string(&d), "exit": null })
@@ -736,6 +755,35 @@ impl Service {
                     ReadResult::Timeout => json!({ "data": null, "exit": null }),
                     ReadResult::Exited(c) => json!({ "data": null, "exit": c }),
                 })
+            }
+            "term_attach" => {
+                let (reader, log) = self.hub.term_attach(&need("term_id")?)?;
+                Ok(json!({ "reader": reader, "data": Base64::encode_string(&log) }))
+            }
+            // What the page has open, kept while the program runs: a page that is loaded again takes it over.
+            "page_state_set" => {
+                let state = params.get("state").cloned().unwrap_or(Value::Null);
+                if state.to_string().len() > PAGE_STATE_MAX {
+                    return Err(ApiError::new("invalid", "Invalid input data."));
+                }
+                *self.page_state.lock().expect("lock") = Some(state);
+                Ok(json!({}))
+            }
+            "page_state_get" => {
+                // the page that watched the questions is gone
+                self.hub.cancel_all_attempts();
+                let (sessions, terms) = self.hub.live();
+                let terms: Vec<Value> = terms
+                    .into_iter()
+                    .map(|(id, session)| json!({ "id": id, "session": session }))
+                    .collect();
+                let state = self.page_state.lock().expect("lock").clone();
+                Ok(json!({ "state": state, "sessions": sessions, "terms": terms }))
+            }
+            "close_all" => {
+                *self.page_state.lock().expect("lock") = None;
+                self.hub.close_all();
+                Ok(json!({}))
             }
             "term_write" => {
                 let data = Base64::decode_vec(&need("data_b64")?)

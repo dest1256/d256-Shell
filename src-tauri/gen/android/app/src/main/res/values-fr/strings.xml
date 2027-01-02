@@ -2,4 +2,8 @@
 <resources>
     <string name="webview_old_title">Mettez à jour Android System WebView</string>
     <string name="webview_old_text">d256 Shell nécessite Android System WebView %1$d ou plus récent. Ce téléphone a la version %2$s. Mettez-le à jour dans la boutique d’applications.</string>
+    <string name="screen_failed_title">L’écran ne fonctionne plus</string>
+    <string name="screen_failed_text">Il a échoué plusieurs fois de suite. Vos sessions continuent de fonctionner.</string>
+    <string name="screen_failed_retry">Réessayer</string>
+    <string name="screen_failed_background">Plus tard</string>
 </resources>

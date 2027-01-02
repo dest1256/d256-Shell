@@ -39,14 +39,18 @@ async fn api(
 fn term_stream(
     svc: State<'_, Arc<Service>>,
     term_id: String,
+    reader: Option<u64>,
     on_data: Channel<InvokeResponseBody>,
 ) -> Result<(), ApiError> {
     let svc = svc.inner().clone();
+    let reader = reader.unwrap_or(0);
     std::thread::spawn(move || loop {
-        match svc.term_read_raw(&term_id, Duration::from_millis(100)) {
+        match svc.term_read_as(&term_id, reader, Duration::from_millis(100)) {
             Ok(ReadResult::Data(mut d)) => {
                 std::thread::sleep(Duration::from_millis(4));
-                while let Ok(ReadResult::Data(more)) = svc.term_read_raw(&term_id, Duration::ZERO) {
+                while let Ok(ReadResult::Data(more)) =
+                    svc.term_read_as(&term_id, reader, Duration::ZERO)
+                {
                     d.extend_from_slice(&more);
                     if d.len() > 512 * 1024 {
                         break;
@@ -61,7 +65,7 @@ fn term_stream(
                 let _ = on_data.send(InvokeResponseBody::Json(format!("{{\"exit\":{code}}}")));
                 break;
             }
-            Err(_) => break, // terminal was closed
+            Err(_) => break, // terminal was closed, or taken over by a page loaded again
         }
     });
     Ok(())

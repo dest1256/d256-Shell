@@ -66,7 +66,20 @@ Each is the safer choice; change any of them later.
     menu of each server.
 29. What the demo has and the app lacked was added: the count of open sessions above the list, a "⋮" on every file row,
     the terminal font size (A−/A+) and the editor of the key row in Settings.
-30. Changing the language on Android with sessions open: the page is reloaded only when they are closed, because a
-    reload would leave their shells running on the server. The PC program behaves as before.
-31. A crash of the WebView's renderer closes the app (the window belongs to Tauri's library, which does not handle
-    it). Seen once, when the renderer was examined with `dumpsys meminfo` during a 1 GB transfer.
+30. A new language needs the window loaded again. With sessions open the PC asks: close them now, or change later
+    (when the last tab with a session or unsaved text is closed). Android does not ask and changes it when the sessions
+    are closed. Before loading, the core closes everything, so no shell is left unseen.
+31. Android: a dead render process is answered by making the activity again (a client around the one of Tauri handles
+    `onRenderProcessGone`). The core keeps the sessions and terminals; the page writes what it has open into the core's
+    memory every second, never a password, and the new page takes it over; a terminal shows the output of the shell that
+    runs, not of shells ended before it. The old WebView is destroyed with its window. A fourth death within a minute asks before
+    it draws again. Before Android 8 the system does not tell of it. On the PC nothing was done: there a dead renderer
+    does not end the program, but the screen is not restored either.
+32. What is typed during a reconnection is kept in the page's memory, at most 10 minutes, until the lost parts of that
+    server are back and a minute more (ssh of a new terminal may still ask). JavaScript strings cannot be wiped. A
+    one-time code is never reused; "save the password" is not ticked by itself.
+33. While the user has not answered, no connection waits: the attempt is given up and made again with the answer, so
+    the server's login time limit cannot fail it. A terminal of the system ssh is the exception: its process waits for
+    the answer, and the server may end the login (`LoginGraceTime`, 2 minutes by default); Enter starts it again.
+34. Connections that are made again after a break run one at a time for each server: a wrong password reaches it once,
+    not once for every session.

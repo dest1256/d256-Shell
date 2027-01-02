@@ -289,6 +289,8 @@ export interface SftpManagerOpts {
   openTerminal: (side: 'local' | 'remote') => void;
   /** Alt+X. */
   closeTab: () => void;
+  /** A file panel lost its session. */
+  onLost?: () => void;
   /** The terminal tab of this server (the user's own shell), if one is open: where the unpack command is typed. */
   terminalFor?: () => { type: (line: string) => boolean; show: () => void } | null;
   /** The folder of the server the right pane starts in. */
@@ -391,6 +393,7 @@ export class SftpManager {
         onOpenFile: (path) => void this.openFile(side, path),
         onNewFile: (path) => void this.newFile(side, path),
         onReconnect: () => this.reconnect(),
+        onLost: () => this.o.onLost?.(),
         onTransfer: () => this.queue.kick(),
         onCopy: () => void this.transfer(false),
         onMove: () => void this.transfer(true),

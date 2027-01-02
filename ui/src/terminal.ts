@@ -154,6 +154,8 @@ export class TerminalView {
   private unsub: () => void;
   /** What the folders of the server and the server itself set for the terminal (font, scheme, scrollback, cursor). */
   private over: Partial<Settings> = {};
+  /** Name of the server, for a question asked while ssh logs in. */
+  private label: string | undefined;
   /** Set for a local shell / script: no SSH session behind this terminal. */
   private local: { profile?: string; script?: string } | null;
 
@@ -161,9 +163,10 @@ export class TerminalView {
     private sessionId: string,
     private serverId: string | undefined,
     private hooks: TerminalHooks,
-    opts: { over?: Partial<Settings>; prefill?: string; testid?: string; startup?: string[]; env?: string[]; local?: { profile?: string; script?: string } } = {},
+    opts: { over?: Partial<Settings>; prefill?: string; testid?: string; startup?: string[]; env?: string[]; local?: { profile?: string; script?: string }; label?: string } = {},
   ) {
     this.local = opts.local ?? null;
+    this.label = opts.label;
     this.over = opts.over ?? {};
     this.host = h('div', { class: 'term-host', 'data-testid': opts.testid ?? 'terminal' });
     this.prefill = opts.prefill ?? null;
@@ -216,7 +219,7 @@ export class TerminalView {
     (this.host as HTMLElement & { __term?: Terminal }).__term = this.term; // handle for tests
 
     this.term.onData((d) => this.onInput(d));
-    this.term.onBinary((d) => this.send(Uint8Array.from(d, (c) => c.charCodeAt(0))));
+    this.term.onBinary((d) => !this.replaying && this.send(Uint8Array.from(d, (c) => c.charCodeAt(0))));
     this.term.onResize(({ cols, rows }) => {
       if (this.termId && !this.exited) void api.termResize(this.termId, cols, rows).catch(() => undefined);
     });
@@ -299,36 +302,19 @@ export class TerminalView {
       this.armStartup();
       // askpass may ask questions (2FA code, a second password) while ssh logs in
       this.stopPrompts?.();
-      this.stopPrompts = this.local ? null : watchPrompts(r.term_id, { serverId: this.serverId, maxMs: 120_000, onAsk: () => this.heard() });
+      this.stopPrompts = this.local ? null : watchPrompts(r.term_id, { serverId: this.serverId, server: this.serverId, label: this.label, maxMs: 120_000, onAsk: () => this.heard() });
       this.heard();
       if ('forwarding_ignored' in r && r.forwarding_ignored && !forwardingTold.has(this.serverId ?? this.sessionId)) {
         forwardingTold.add(this.serverId ?? this.sessionId);
         toast(t('Port forwarding from the additional OpenSSH arguments does not work with the “Built-in” terminal engine. Choose “System OpenSSH” to use it.'));
       }
-      let start = '';
       if ('silence_hint' in r && r.silence_hint) {
         this.silenceTimer = window.setTimeout(() => {
           this.silenceTimer = 0;
           this.term.write(`\r\n\x1b[33m${t('No answer from ssh for 20 seconds: no output and no question. The “Built-in” terminal engine works through a jump host named in the arguments of the server (-J); it applies neither global nor other additional arguments, port forwarding among them.')}\x1b[0m\r\n`);
         }, SILENCE_MS);
       }
-      this.stopStream?.();
-      this.stopStream = termStream(
-        r.term_id,
-        (b) => {
-          if (gen !== this.gen) return;
-          if (this.silenceTimer) {
-            start = withoutEscapes(start + new TextDecoder().decode(b));
-            if (readable(start)) this.heard();
-            else start = start.slice(start.indexOf('\x1b') < 0 ? start.length : start.indexOf('\x1b'));
-          }
-          this.term.write(b);
-          this.hooks.onState('ok');
-          this.lastOutput = Date.now();
-          this.armStartup();
-        },
-        (code) => gen === this.gen && this.onExit(code),
-      );
+      this.listen(r.term_id, gen, 0);
       this.hooks.onState('ok');
     } catch (e) {
       this.exited = true;
@@ -338,6 +324,55 @@ export class TerminalView {
     } finally {
       this.starting = false;
     }
+  }
+
+  private listen(termId: string, gen: number, reader: number): void {
+    let start = '';
+    this.stopStream?.();
+    this.stopStream = termStream(
+      termId,
+      (b) => {
+        if (gen !== this.gen) return;
+        if (this.silenceTimer) {
+          start = withoutEscapes(start + new TextDecoder().decode(b));
+          if (readable(start)) this.heard();
+          else start = start.slice(start.indexOf('\x1b') < 0 ? start.length : start.indexOf('\x1b'));
+        }
+        this.term.write(b);
+        this.hooks.onState('ok');
+        this.lastOutput = Date.now();
+        this.armStartup();
+      },
+      (code) => gen === this.gen && this.onExit(code),
+      reader,
+    );
+  }
+
+  /** True while old output is written again: the questions a program asked then are not answered twice. */
+  private replaying = false;
+
+  /** Take over a terminal that runs on: in a page that was loaded again. Throws when it is gone. */
+  async attach(termId: string): Promise<void> {
+    const r = await api.termAttach(termId);
+    const gen = ++this.gen;
+    this.termId = termId;
+    this.exited = false;
+    this.startedAt = Date.now();
+    this.fitNow();
+    this.replaying = true;
+    await new Promise<void>((done) => this.term.write(r.data, done));
+    this.replaying = false;
+    this.listen(termId, gen, r.reader);
+    this.hooks.onState('ok');
+    // a full-screen program draws itself again when the size changes
+    const { cols, rows } = this.term;
+    await api.termResize(termId, Math.max(2, cols - 1), rows).catch(() => undefined);
+    await api.termResize(termId, cols, rows).catch(() => undefined);
+  }
+
+  /** The id of the terminal that runs here, for `attach` after the page is loaded again. */
+  get running(): string | null {
+    return this.exited ? null : this.termId;
   }
 
   /** Stop what runs in this terminal and start it again in the same place: a script is read from its file again, a
@@ -546,6 +581,7 @@ export class TerminalView {
   }
 
   private onInput(d: string): void {
+    if (this.replaying) return;
     if (this.transform) d = this.transform(d);
     if (this.exited) {
       if (this.starting) return;

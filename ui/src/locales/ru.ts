@@ -1488,5 +1488,13 @@ const catalog: Record<string, string> = {
   "Open the file again.": "Откройте файл ещё раз.",
   "The stored key is damaged.": "Сохранённый ключ повреждён.",
   "Unknown method.": "Неизвестный метод.",
+  "The passphrase was not accepted.": "Парольная фраза не принята.",
+  "The password was not accepted.": "Пароль не принят.",
+  "Change the language now?": "Сменить язык сейчас?",
+  "The window has to be loaded again: the open sessions will be closed, the programs running in them interrupted, unsaved changes lost. After “Cancel” the language changes when these tabs are closed.": "Окно нужно загрузить заново: открытые сеансы будут закрыты, запущенные в них программы прерваны, несохранённые изменения потеряны. После «Отмены» язык сменится, когда эти вкладки будут закрыты.",
+  "Close and change": "Закрыть и сменить",
+  "The output of the terminal is kept.": "Вывод терминала сохранён.",
+  "Reconnecting…": "Переподключение…",
+  "Unsaved changes are kept: the file opens again after the reconnection.": "Несохранённые изменения сохранены: файл откроется снова после переподключения.",
 };
 export default catalog;

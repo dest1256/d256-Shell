@@ -2,4 +2,8 @@
 <resources>
     <string name="webview_old_title">Обновите Android System WebView</string>
     <string name="webview_old_text">Для d256 Shell нужен Android System WebView %1$d или новее. На телефоне версия %2$s. Обновите его в магазине приложений.</string>
+    <string name="screen_failed_title">Экран перестал работать</string>
+    <string name="screen_failed_text">Он не смог восстановиться несколько раз подряд. Ваши сеансы продолжают работать.</string>
+    <string name="screen_failed_retry">Повторить</string>
+    <string name="screen_failed_background">Позже</string>
 </resources>

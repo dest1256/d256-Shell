@@ -6,6 +6,7 @@ mod common;
 #[path = "harness/mod.rs"]
 mod harness;
 
+use base64ct::{Base64, Encoding};
 use common::*;
 use d256shell_core::service::Service;
 use d256shell_core::terminal::args::{build_args, SshTarget};
@@ -292,6 +293,51 @@ fn closing_the_terminal_kills_ssh() {
         thread::sleep(Duration::from_millis(100));
     }
     panic!("ssh process {pid} is still running after term_close");
+}
+
+/// A page that is loaded again: the terminal runs on, its last output is given again, the reader before it is over.
+#[test]
+fn a_new_page_takes_the_terminal_over_and_close_all_ends_everything() {
+    need_servers!();
+    let svc = builtin_service("tr1");
+    let sid = add_server(&svc, "sshd-password", PASS);
+    let session = connect(&svc, &sid, |_| None);
+    let (mut t, _) = Term::open(&svc, &session);
+    t.expect(READY, 0, T);
+    let at = t.out.len();
+    t.send("echo before-$((20+1))\r");
+    t.expect("before-21", at, T);
+    svc.call("page_state_set", json!({"state": {"tabs": 1}}))
+        .unwrap();
+
+    let state = svc.call("page_state_get", json!({})).unwrap();
+    assert_eq!(state["state"]["tabs"], 1);
+    assert_eq!(state["sessions"], json!([session]));
+    assert_eq!(state["terms"], json!([{"id": t.id, "session": session}]));
+
+    let attached = svc.call("term_attach", json!({"term_id": t.id})).unwrap();
+    let old = Base64::decode_vec(attached["data"].as_str().unwrap()).unwrap();
+    assert!(String::from_utf8_lossy(&old).contains("before-21"));
+    let reader = attached["reader"].as_u64().unwrap();
+    assert!(reader > 0);
+    // the page before this one gets nothing more
+    assert!(svc.term_read_raw(&t.id, Duration::from_millis(50)).is_err());
+    t.send("echo after-$((20+2))\r");
+    let mut out = Vec::new();
+    let t0 = Instant::now();
+    while !String::from_utf8_lossy(&out).contains("after-22") {
+        assert!(t0.elapsed() < T, "nothing for the new reader");
+        if let ReadResult::Data(d) = svc
+            .term_read_as(&t.id, reader, Duration::from_millis(100))
+            .unwrap()
+        {
+            out.extend(d);
+        }
+    }
+
+    svc.call("close_all", json!({})).unwrap();
+    let state = svc.call("page_state_get", json!({})).unwrap();
+    assert_eq!(state, json!({"state": null, "sessions": [], "terms": []}));
 }
 
 fn svc_pid(svc: &Service, term_id: &str) -> u32 {

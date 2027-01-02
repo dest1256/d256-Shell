@@ -22,7 +22,13 @@
   the copy of a key file made for "Load into the vault" is removed right after reading.
 - Deleting a folder that holds a name that is not UTF-8 says why it cannot, instead of "No such file".
 - Import of servers: a wrong password or a broken file is told in words about the file.
-- Android: changing the language with sessions open keeps them and applies the language when they are closed.
+- Changing the language with sessions open no longer leaves their shells running on the servers: the computer asks
+  whether to close them now or to change the language when they are closed; Android changes it when they are closed.
+- After a lost connection the questions no longer lie on each other: one at a time, with the name of the server; a
+  password or passphrase typed once serves every session of that server in that reconnection (kept in memory, not
+  saved); the sessions not answered for yet wait.
+- Android: when the render process of the WebView dies, the app stays: the screen is made again and takes over the
+  sessions, their terminals (the last 256 KB of output) and unsaved files of the editor.
 
 **Changed**
 - CI also builds a test APK for Android (artifact `d256Shell-android`: “d256 Shell Test”, package

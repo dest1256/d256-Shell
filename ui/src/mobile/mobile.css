@@ -50,6 +50,8 @@
 .m-selbar.on { display: flex; }
 .m-lost { display: none; position: absolute; left: 8px; right: 8px; top: 8px; z-index: 6; background: var(--chrome-2); border: 1px solid var(--danger-bg); border-radius: var(--r-m); padding: 12px; }
 .m-lost.on { display: block; }
+/* the lock cover hides a question that was already asked (it stays above everything else) */
+.is-mobile:has(.m-cover) .modal-back.asks { z-index: 8; }
 .m-session { position: relative; }
 
 .m-files .explorer { flex: 1; min-height: 0; }

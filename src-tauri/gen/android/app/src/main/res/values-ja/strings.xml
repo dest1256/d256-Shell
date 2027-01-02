@@ -2,4 +2,8 @@
 <resources>
     <string name="webview_old_title">Android System WebView を更新してください</string>
     <string name="webview_old_text">d256 Shell には Android System WebView %1$d 以降が必要です。この端末のバージョンは %2$s です。アプリストアで更新してください。</string>
+    <string name="screen_failed_title">画面が停止しました</string>
+    <string name="screen_failed_text">続けて何度も失敗しました。セッションは動作を続けています。</string>
+    <string name="screen_failed_retry">再試行</string>
+    <string name="screen_failed_background">後で</string>
 </resources>

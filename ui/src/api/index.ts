@@ -538,6 +538,14 @@ export const api = {
   termWrite: (term_id: string, bytes: Uint8Array) => call<object>('term_write', { term_id, data_b64: toBase64(bytes) }),
   termResize: (term_id: string, cols: number, rows: number) => call<object>('term_resize', { term_id, cols, rows }),
   termClose: (term_id: string) => call<object>('term_close', { term_id }),
+  /** Take a running terminal over in a page that was loaded again: what it said so far, and the number to read on with. */
+  termAttach: async (term_id: string) => {
+    const r = await call<{ reader: number; data: string }>('term_attach', { term_id });
+    return { reader: r.reader, data: fromBase64(r.data) };
+  },
+  pageStateSet: (state: unknown) => call<object>('page_state_set', { state }),
+  pageStateGet: <T>() => call<{ state: T | null; sessions: string[]; terms: { id: string; session: string }[] }>('page_state_get'),
+  closeAll: () => call<object>('close_all'),
   /** Pack files / folders of this computer (UI paths) into one tar.gz in the temporary folder. */
   archiveCreate: (paths: string[], name: string) => call<{ path: string; dir: string; files: number; dirs: number; skipped: number; bytes_in: number; bytes_out: number }>('archive_create', { paths, name }),
   lfsList: (path?: string) => call<Listing>('lfs_list', { path }),
@@ -598,7 +606,7 @@ function fromBase64(s: string): Uint8Array {
  * Receive terminal output. In the app: raw bytes over a Tauri channel. In a browser (e2e via devbridge):
  * long polling. Returns a function that stops the stream.
  */
-export function termStream(termId: string, onData: (b: Uint8Array) => void, onExit: (code: number) => void): () => void {
+export function termStream(termId: string, onData: (b: Uint8Array) => void, onExit: (code: number) => void, reader = 0): () => void {
   let stopped = false;
   if (inTauri) {
     const ch = new Channel<ArrayBuffer | { exit: number }>();
@@ -607,7 +615,7 @@ export function termStream(termId: string, onData: (b: Uint8Array) => void, onEx
       if (m instanceof ArrayBuffer) onData(new Uint8Array(m));
       else if (m && typeof (m as { exit?: number }).exit === 'number') onExit((m as { exit: number }).exit);
     };
-    void invoke('term_stream', { termId, onData: ch }).catch(() => undefined);
+    void invoke('term_stream', { termId, reader, onData: ch }).catch(() => undefined);
     return () => {
       stopped = true;
     };
@@ -615,7 +623,7 @@ export function termStream(termId: string, onData: (b: Uint8Array) => void, onEx
   void (async () => {
     while (!stopped) {
       try {
-        const r = await call<{ data: string | null; exit: number | null }>('term_read', { term_id: termId, wait_ms: 300 });
+        const r = await call<{ data: string | null; exit: number | null }>('term_read', { term_id: termId, reader, wait_ms: 300 });
         if (r.data) onData(fromBase64(r.data));
         if (r.exit !== null) {
           onExit(r.exit);

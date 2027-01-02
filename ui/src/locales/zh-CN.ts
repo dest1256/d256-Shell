@@ -1488,5 +1488,13 @@ const catalog: Record<string, string> = {
   "Open the file again.": "请重新打开文件。",
   "The stored key is damaged.": "已保存的密钥已损坏。",
   "Unknown method.": "未知的方法。",
+  "The passphrase was not accepted.": "密钥口令未被接受。",
+  "The password was not accepted.": "密码未被接受。",
+  "Change the language now?": "现在更改语言吗？",
+  "The window has to be loaded again: the open sessions will be closed, the programs running in them interrupted, unsaved changes lost. After “Cancel” the language changes when these tabs are closed.": "需要重新加载窗口：打开的会话将被关闭，其中运行的程序将被中断，未保存的更改将丢失。选择“取消”后，将在这些标签页关闭时更改语言。",
+  "Close and change": "关闭并更改",
+  "The output of the terminal is kept.": "终端输出已保留。",
+  "Reconnecting…": "正在重新连接…",
+  "Unsaved changes are kept: the file opens again after the reconnection.": "未保存的更改已保留：重新连接后文件会再次打开。",
 };
 export default catalog;
