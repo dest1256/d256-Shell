@@ -34,6 +34,7 @@
   capitals, and not to learn what is typed there.
 - Android: the fields (address, user, path, search and the others) are no longer capitalized or corrected by the
   keyboard.
+- Monitor column: two indicators ticked one after the other no longer lose the first tick while it is being saved.
 
 **Changed**
 - CI also builds a test APK for Android (artifact `d256Shell-android`: “d256 Shell Test”, package

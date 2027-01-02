@@ -115,6 +115,11 @@ test('local monitor: the indicators are chosen with ticks and remembered', async
   // only RAM + 3D (+ the network); CUDA is not offered where only nvidia-smi is the source (Linux)
   await col.getByTestId('mon-col-pick').click();
   await expect(col.getByTestId('mon-pick-net')).toBeVisible();
+  // a slow save: the next tick comes before the answer, and must not bring back what the one before took away
+  await page.route('**/rpc', async (route) => {
+    if (route.request().postDataJSON().method === 'set_settings') await new Promise((r) => setTimeout(r, 400));
+    await route.continue();
+  });
   await col.getByTestId('mon-pick-cpu').uncheck();
   await col.getByTestId('mon-pick-vram').uncheck();
   await col.getByTestId('mon-pick-net').check();

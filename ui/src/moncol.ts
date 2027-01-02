@@ -235,7 +235,7 @@ export class MonitorColumn {
   }
 
   private save(next: Set<string>): void {
-    void updateSettings({ monitor_cols: { ...getSettings().monitor_cols, [this.key]: sorted(next) } });
+    void updateOrder({ monitor_cols: { ...getSettings().monitor_cols, [this.key]: sorted(next) } });
   }
 
   /** Targets, selected target and the indicator list may have changed. */
