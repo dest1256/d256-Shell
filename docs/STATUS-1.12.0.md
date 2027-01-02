@@ -67,8 +67,17 @@ Stuck for over an hour: write why, go on.
   the on-screen keyboard, the 8 languages on a phone, fingerprint (right and wrong finger, after a restart), "Share"
   both ways, 1 GB up and down (SHA-256 equal; app memory about 100 MB, WebView under 100 MB), tablet screens.
 
+## The keyboard (decision 35)
+- Emulator, Android 14, its own keyboard, the bytes that reached the test server compared: Latin and Cyrillic, fast
+  typing, Backspace inside a word, Shift and punctuation, Ctrl and Alt of the key row, Enter right after a word; the
+  line that failed 1 time of 8 sent 200 times with nothing repeated or lost.
+- Through the input method interface of the web view: Japanese composition, a suggestion taken, voice-like phrases,
+  rotation and background in the middle of a word. Paste through the button. The editor: the keyboard's typing,
+  Cyrillic, composition, rotation.
+
 ## Not checked
-- A real phone or tablet, a real fingerprint sensor, a real Android keyboard of another maker.
+- A real phone or tablet, a real fingerprint sensor, a real Android keyboard of another maker (Gboard, Samsung), a
+  real Japanese keyboard, real voice typing.
 - Windows by hand: find by window, publisher, Store tasks, disconnect session, export/import.
 - Android 7: only the start (the image's WebView is too old for the interface). arm64 APK: built, never run.
 - The 8 languages on the tablet layout.
@@ -80,9 +89,6 @@ Stuck for over an hour: write why, go on.
 
 ## Known
 - A render process of the PC's web view that dies is not restored (decision 31).
-- Android, on-screen keyboard: now and then a word typed before is sent again into a later line of the terminal
-  (seen on the emulator's keyboard, 1 of 8 identical lines, without any crash or reconnection: `echo $MARK-$((30+3))`
-  arrived as `echo $MARK-$((30+3) MARK)`). Not looked into yet; not tried on a real phone.
 
 ## Next
 The owner's check; then the release on "выпускай 1.12.0" (release key and APK in `release.yml` first).

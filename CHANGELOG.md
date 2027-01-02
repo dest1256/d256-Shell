@@ -29,6 +29,11 @@
   saved); the sessions not answered for yet wait.
 - Android: when the render process of the WebView dies, the app stays: the screen is made again and takes over the
   sessions, their terminals (the last 256 KB of output) and unsaved files of the editor.
+- Android, on-screen keyboard in the terminal: a word typed before is no longer sent a second time into a later
+  command, and a letter is no longer lost now and then. The keyboard is asked for no suggestions, no correction, no
+  capitals, and not to learn what is typed there.
+- Android: the fields (address, user, path, search and the others) are no longer capitalized or corrected by the
+  keyboard.
 
 **Changed**
 - CI also builds a test APK for Android (artifact `d256Shell-android`: “d256 Shell Test”, package

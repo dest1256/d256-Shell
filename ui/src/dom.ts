@@ -1,9 +1,16 @@
 import { t } from './i18n';
+import { isMobile } from './platform';
 // Tiny DOM helpers (no framework).
 type Attrs = Record<string, string | boolean | ((e: Event) => void) | undefined>;
 
 export function h(tag: string, attrs: Attrs = {}, ...kids: (Node | string | null | undefined)[]): HTMLElement {
   const el = document.createElement(tag);
+  // A phone keyboard capitalizes and corrects what is typed unless told not to, and nearly every field here holds a
+  // host, a login, a path or a file name.
+  if (isMobile && (tag === 'input' || tag === 'textarea')) {
+    el.setAttribute('autocapitalize', 'off');
+    el.setAttribute('autocorrect', 'off');
+  }
   for (const [k, v] of Object.entries(attrs)) {
     if (v === undefined || v === false) continue;
     if (typeof v === 'function') el.addEventListener(k.replace(/^on/, ''), v);

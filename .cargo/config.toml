@@ -1,0 +1,14 @@
+# Kotlin of ours inside the WebView class that the wry crate generates for Android (other targets do not read it).
+# Here and not in scripts/build-android.sh: the Tauri CLI gives cargo its own environment for an Android build.
+[env]
+WRY_RUSTWEBVIEW_CLASS_EXTENSION = '''
+    // d256 Shell (from .cargo/config.toml): a field
+    // that asks for no suggestions (the terminal, passwords) is not learned from by the keyboard either.
+    override fun onCreateInputConnection(outAttrs: android.view.inputmethod.EditorInfo): android.view.inputmethod.InputConnection? {
+        val connection = super.onCreateInputConnection(outAttrs)
+        if (outAttrs.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0) {
+            outAttrs.imeOptions = outAttrs.imeOptions or android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        }
+        return connection
+    }
+'''

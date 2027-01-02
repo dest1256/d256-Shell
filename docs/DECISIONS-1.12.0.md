@@ -83,3 +83,17 @@ Each is the safer choice; change any of them later.
     the answer, and the server may end the login (`LoginGraceTime`, 2 minutes by default); Enter starts it again.
 34. Connections that are made again after a break run one at a time for each server: a wrong password reaches it once,
     not once for every session.
+35. Android keyboard in the terminal (`phoneKeyboard` in `ui/src/terminal.ts`). The cause of the repeated word: xterm
+    left what it had sent (a space, a capital, a composed word) in its hidden field, the keyboard took the word up
+    again as its composition, and it was sent once more. A second fault: for a soft key (code 229) xterm compares the
+    field before and after in a timer and now and then loses a letter. On the phone the text is now taken from the
+    input events and the field is emptied after each sending, except for one line break (in an empty field Backspace
+    reaches nobody). Compositions stay with xterm; a word whose composition is cut by a lost focus is sent by us.
+    `autocomplete="off"` gives `TYPE_TEXT_FLAG_NO_SUGGESTIONS`; "do not learn" (`IME_FLAG_NO_PERSONALIZED_LEARNING`)
+    is added in `onCreateInputConnection` through wry's `WRY_RUSTWEBVIEW_CLASS_EXTENSION` (`.cargo/config.toml`).
+    Events recorded on the emulator for `echo $MARK-$((30+3))`, the field holding ` MARK` after the last `)`:
+    the keyboard takes the word up (`compositionstart`, `compositionupdate "MARK"`), then Enter. Good run: xterm sends
+    nothing and `\r`. Bad run: the release of Shift comes between the composition and Enter, and xterm sends `K` and
+    `\r`; in longer cases the whole word went again.
+    No delays, no filtering of repeats. The PC is as it was. Text fields of the phone have `autocapitalize` and
+    `autocorrect` off (`h` in `ui/src/dom.ts`).

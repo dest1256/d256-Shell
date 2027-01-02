@@ -112,6 +112,76 @@ async function confirmPaste(text: string, lines: number): Promise<string | null>
   return r;
 }
 
+/**
+ * The phone keyboard. It types into xterm's hidden field, and xterm's own reading of that field fails there twice:
+ * - what it has sent stays in the field (a space, a capital letter, composed words); the keyboard sees a word, takes it
+ *   up again as its composition, and it is sent a second time;
+ * - a soft key has no code (229): xterm compares the field before and after in a timer, and now and then loses a letter.
+ * So here the text is taken from the input events, one sending for each, and nothing sent stays in the field. The
+ * keyboard is asked for no suggestions (`autocomplete="off"` is what Android's web view turns into that; the
+ * application adds "do not learn the words"). One line break always stays in the field: in an empty one Backspace changes
+ * nothing and reaches nobody. No keyboard takes a line break for a word.
+ * A composition (Japanese, voice typing) is xterm's, which sends the word when it ends.
+ * xterm's handling of code 229 is turned off by the caller (`onKey`).
+ */
+function phoneKeyboard(field: HTMLTextAreaElement, around: HTMLElement, send: (data: string) => void): void {
+  field.setAttribute('autocomplete', 'off');
+  const REST = '\n';
+  let composing = false;
+  /** A key with its own code is held: what it puts into the field was already sent by xterm. */
+  let sentByKey = false;
+  const reset = () => {
+    if (!composing && field.value !== REST) field.value = REST;
+  };
+  // after the event and what xterm does with it in zero timeouts (a composition that ends)
+  const resetLater = () => void window.setTimeout(reset, 0);
+  field.addEventListener('compositionstart', () => (composing = true));
+  // A focus taken away ends the composition and empties the field before xterm has read the word from it.
+  let ended = '';
+  field.addEventListener('compositionend', (e) => {
+    composing = false;
+    ended = e.data;
+    window.setTimeout(() => (ended = ''), 0);
+    resetLater();
+  });
+  field.addEventListener('blur', () => {
+    if (ended) send(ended);
+    ended = '';
+  });
+  for (const type of ['focus', 'paste']) field.addEventListener(type, resetLater);
+  field.addEventListener('keyup', () => ((sentByKey = false), resetLater()));
+  field.addEventListener(
+    'keydown',
+    (e) => {
+      sentByKey = e.keyCode !== 229;
+      if (!sentByKey || [16, 17, 18, 20].includes(e.keyCode)) return;
+      // A key with its own code ends a composition in xterm, which sends the word at once and would send it again at
+      // the keyboard's compositionend. xterm also empties the field on Enter and Ctrl+C: this runs after it.
+      composing = false;
+      reset();
+    },
+    true,
+  );
+  // on the element around the field: before xterm's listener on the field itself, which must not see these events
+  around.addEventListener(
+    'input',
+    (e) => {
+      const ev = e as InputEvent;
+      if (ev.target !== field) return;
+      if (composing || ev.isComposing || ev.inputType === 'insertCompositionText') return;
+      ev.stopPropagation();
+      if (!sentByKey) {
+        if (ev.inputType.startsWith('delete')) send('\x7f');
+        else if (ev.inputType === 'insertLineBreak' || ev.inputType === 'insertParagraph') send('\r');
+        else if (ev.data) send(ev.data.replace(/\r?\n/g, '\r'));
+      }
+      resetLater();
+    },
+    true,
+  );
+  reset();
+}
+
 export class TerminalView {
   readonly el: HTMLElement;
   private host: HTMLElement;
@@ -211,6 +281,7 @@ export class TerminalView {
     this.applyScheme();
 
     this.term.open(this.host);
+    if (isMobile && this.term.textarea) phoneKeyboard(this.term.textarea, this.host, (d) => this.term.input(d, true));
     // WebGL renderer with automatic fallback to the DOM renderer (e.g. no GPU, headless). Only a terminal that is on
     // screen has one: a hidden tab gives its GPU context and glyph atlas back (each costs tens of megabytes with
     // several tabs open) and takes a new one when it is shown again.
@@ -647,6 +718,7 @@ export class TerminalView {
 
   private onKey(e: KeyboardEvent): boolean {
     if (e.type !== 'keydown') return true;
+    if (isMobile && e.keyCode === 229) return false; // a soft key: read from the input event (`phoneKeyboard`)
     if (!['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) this.lastUserInput = performance.now();
     const k = e.key.toLowerCase();
     if (e.ctrlKey && e.shiftKey && !e.altKey) {

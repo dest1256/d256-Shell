@@ -327,6 +327,9 @@ const steps = {
     await attach();
     await finger(page.locator('.m-session:visible .term-host').first());
     await until('the phone keyboard', keyboardShown);
+    // no suggestions, no capitals, no correcting, and the words are not learnt (TYPE_TEXT_FLAG_NO_SUGGESTIONS and
+    // IME_FLAG_NO_PERSONALIZED_LEARNING; the second comes from .cargo/config.toml and is lost without it)
+    await until('the keyboard told what the terminal is', () => /mInputEditorInfo:\s+inputType=0xa00a1 imeOptions=0x13000001/.test(sh('dumpsys input_method')));
     run('echo mob-$((6*7))');
     await inTerminal('mob-42');
     run('sleep 100');
