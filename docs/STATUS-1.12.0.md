@@ -67,6 +67,13 @@ Stuck for over an hour: write why, go on.
   the on-screen keyboard, the 8 languages on a phone, fingerprint (right and wrong finger, after a restart), "Share"
   both ways, 1 GB up and down (SHA-256 equal; app memory about 100 MB, WebView under 100 MB), tablet screens.
 
+## Checked on `524ac36` (the latest code)
+- `check-all.sh` green: core 312; integration 93 (91 and 2 listed skips); terminal 62; old OpenSSH clients 33; e2e 232
+  (231 and 1 listed skip). Before that, three faults of PC browser tests were found and removed: two races in the tests
+  and one in the program (a tick of the monitor column lost while it was being saved).
+- CI: `build` and `arm64` green. The APK of CI on the emulator (Android 14): `scripts/android-test.sh`, 21 steps of 21;
+  the byte checks of the keyboard below, Latin and Cyrillic, and the 200 repeats.
+
 ## The keyboard (decision 35)
 - Emulator, Android 14, its own keyboard, the bytes that reached the test server compared: Latin and Cyrillic, fast
   typing, Backspace inside a word, Shift and punctuation, Ctrl and Alt of the key row, Enter right after a word; the
