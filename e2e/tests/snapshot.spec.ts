@@ -203,15 +203,27 @@ test('duplication: the commands are not inserted when the user already typed in 
   await page.keyboard.type('cd /usr');
   await page.keyboard.press('Enter');
   await page.waitForTimeout(300);
+  // what was found on the server is held back until the user has typed: a quick answer would put the question over
+  // the copy first, which is another case
+  let answer = (): void => undefined;
+  const typed = new Promise<void>((resolve) => (answer = resolve));
+  await page.route('**/rpc', async (route) => {
+    if (route.request().postDataJSON().method === 'term_context') await typed;
+    await route.continue();
+  });
+  const asked = page.waitForRequest((r) => r.url().endsWith('/rpc') && r.postDataJSON().method === 'term_context');
   await page.keyboard.press('Control+Shift+d');
   await expect(page.getByTestId('terminal-copy')).toBeAttached({ timeout: 5_000 });
+  await asked;
   await page.getByTestId('terminal-copy').click();
   await page.keyboard.type('echo MINE-$((1+1))');
   await page.keyboard.press('Enter');
-  const dlg = page.getByTestId('clone-dialog');
-  if (await dlg.isVisible().catch(() => false)) await page.getByTestId('clone-ok').click();
   await expect.poll(() => text(page, 'terminal-copy'), { timeout: 30_000 }).toContain('MINE-2');
+  const found = page.waitForResponse((r) => r.url().endsWith('/rpc') && r.request().postDataJSON().method === 'term_context');
+  answer();
+  await found;
   await page.waitForTimeout(3000);
+  await expect(page.getByTestId('clone-dialog')).toHaveCount(0);
   expect(await text(page, 'terminal-copy')).not.toMatch(/new shell[\s\S]*cd \/usr/);
 });
 

@@ -151,6 +151,8 @@ test('dragging from one pane of the SFTP manager to the other copies, as F5 does
   await addServer(page, { name: 'Mgr', host: 'sshd-password', password: PASS });
   await connectFirst(page);
   await acceptHostKey(page);
+  // the button acts on the active tab: pressed before the session's tab is there, it only says to open one
+  await expect(page.getByTestId('tab-s1')).toBeVisible();
   await page.getByTestId('sftp-open').click();
   await expect(page.getByTestId('sftp-manager')).toBeVisible({ timeout: 20_000 });
   const tag = `d${Date.now()}`;
@@ -194,6 +196,8 @@ test('the owner of the selected files and folders is changed from the manager, a
   await addServer(page, { name: 'Root', host: 'sshd-password', password: 'rootpass', user: 'root' });
   await connectFirst(page);
   await acceptHostKey(page);
+  // the button acts on the active tab: pressed before the session's tab is there, it only says to open one
+  await expect(page.getByTestId('tab-s1')).toBeVisible();
   await page.getByTestId('sftp-open').click();
   await expect(page.getByTestId('sftp-manager')).toBeVisible({ timeout: 20_000 });
   const tag = `o${Date.now()}`;
